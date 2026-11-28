@@ -62,6 +62,102 @@ node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" autopilot-preflight \
 ```
 <!-- pipeline:end decide-phase-0 -->
 
+### Phase 0.5 — Resolve business decision axes from the registry (ADR-0036 SD3 / ADR-0027 §5.6)
+
+This step runs after the read above and before any write: the bootstrap's
+`create` and the resume's `append` come in Phase 0.6 below, only once the
+resolver has exited 0. An argument list it rejects (exit 2), or a
+resolver that fails, stops the command here, with no new workflow bootstrapped
+and an existing one left untouched. A preset the registry does not know is not
+a rejection: the resolver falls back (`registry_fallback: true`) with a
+diagnostic, exits 0, and the command goes on. This order is this command's: a
+start lifecycle's Decide sub-phase follows its own runbook's order.
+
+<!-- pipeline:begin decide-resolve -->
+Parse the arguments into flags + body and resolve the preset from
+`core/skills/decide/references/decision-axes.yml`. The block prints the
+resulting `ResolvedDecisionContext` JSON on stdout, and the skill body reads
+it from that output. Nothing is written to disk: the context stays in the
+session for the duration of the command (ADR-0027 §4.3), and no later Bash
+call has to find a file whose path lived only in an earlier call's shell.
+
+The CLI reuses `scripts/lib/decide-args.mjs` internally so the same flag
+grammar applies: unknown flags, invalid `--size=<tier>` values, or
+malformed `--weights=<spec>` (non-numeric/negative/exponent weight,
+uppercase or duplicate axis-id, empty spec, whitespace) produce a parser
+error and exit 2 (we halt). `--preset=<id>` is passed through by the parser
+(not shape-validated there) and semantically resolved by the registry per
+ADR-0027 §1.6 graceful-degradation — an unknown preset id triggers
+`context.registry_fallback = true` + fall-back to the
+`default` preset with a diagnostic (no halt), while an empty one
+counts as no `--preset` at all. The body — everything after the flags, byte
+for byte — is threaded into `context.body`.
+
+The arguments above reach the resolver through an args file, never
+through the shell (ADR-0059): typed text spliced into a command line is cut
+at `;`, expanded at `$(…)` and redirected at `>`, and the damage can exit
+zero. Before the block below:
+
+1. Create a private directory for the file, and note the path it prints:
+
+   ```bash
+   mktemp -d "${TMPDIR:-/tmp}/agentic-args.XXXXXX"
+   ```
+
+2. With your file-writing tool, not the shell, create `args.json` in that
+   directory holding `{"agentic_args": 1, "text": "…"}`, with `text` set to
+   the arguments above exactly as typed, as a JSON string (`""` when there
+   are none).
+
+Then run the block with `ARGS_DIR` set to that directory. The resolver reads
+leading `--key=value` flags and takes the rest, byte for byte, as the
+decision body — a lone `--` ends the flags, and nothing in the body is
+quoted, expanded or split. The command removes the args file and its
+directory once it has read them.
+
+```bash
+ARGS_DIR='<directory from step 1>'
+ROOT_OVERRIDE="$(printenv 'AGENTIC_FOUNDER_ROOT' || true)"
+CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
+[ -n "$CLAUDE_PLUGIN_ROOT" ] || CLAUDE_PLUGIN_ROOT="$(find ~/.claude/plugins/cache/agentic-plugins/'founder' -mindepth 1 -maxdepth 1 -type d 2>/dev/null | grep -E '/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$' | sort -V | tail -1)"
+# stdout: the ResolvedDecisionContext JSON. stderr: the resolver's warnings
+# and diagnostics, shown as they are written.
+node "$CLAUDE_PLUGIN_ROOT/scripts/decide-registry.mjs" resolve --args-file "$ARGS_DIR/args.json"
+RESOLVE_RC=$?
+
+if [ "$RESOLVE_RC" -eq 2 ]; then
+  echo "✗ decide-registry rejected the argument list — fix the invocation and rerun." >&2
+  exit 1
+elif [ "$RESOLVE_RC" -ne 0 ]; then
+  echo "✗ decide-registry failed with exit $RESOLVE_RC; see diagnostics above." >&2
+  exit 1
+fi
+```
+<!-- pipeline:end decide-resolve -->
+
+The skill body reads the `ResolvedDecisionContext` Phase 0.5 printed to obtain:
+
+- `axes[]` — ordered axis descriptors (id, en/ko labels, question, role,
+  `gate`) for the resolved preset. `gate: true` marks a **veto gate**
+  (규제노출 / 안전리스크) — a hard fail vetoes the option regardless of the
+  decisive axes (see `core/skills/decide/SKILL.md` @decide:recommendation-rule).
+- `preset_id` — the active preset id (default | compact).
+- `size` / `size_explicit` — the resolved ritual tier (minor | standard |
+  major). When `--size` was not passed, `size` defaults to `"standard"`.
+- `weights` — `Record<string, number>` from `--weights=<spec>`. Empty `{}`
+  is the sentinel for "no `--weights` flag" (uniform 1.0 downstream).
+- `weights_explicit` — boolean; `true` iff the user passed `--weights`.
+
+If the file is missing or the JSON is unparseable, fall back to the
+in-code default preset (the 6-axis business matrix — market-attractiveness
++ unit-economics decisive, regulatory-exposure + safety-risk gates) — the
+registry is a graceful-degradation artifact per ADR-0027 §1.6.
+
+### Phase 0.6 — Bootstrap or resume the workflow
+
+Only once Phase 0.5's resolver has exited 0; `$ACTIVE` is the one the read
+above found.
+
 Empty `$ACTIVE` → bootstrap with verb=decide:
 
 <!-- pipeline:begin decide-bootstrap -->
@@ -274,90 +370,6 @@ node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
 
 ---
 
-## Phase 0.5 — Resolve business decision axes from the registry (ADR-0036 SD3 / ADR-0027 §5.6)
-
-<!-- pipeline:begin decide-resolve -->
-Parse the arguments into flags + body and resolve the preset from
-`core/skills/decide/references/decision-axes.yml`. The block prints the
-resulting `ResolvedDecisionContext` JSON on stdout, and the skill body reads
-it from that output. Nothing is written to disk: the context stays in the
-session for the duration of the command (ADR-0027 §4.3), and no later Bash
-call has to find a file whose path lived only in an earlier call's shell.
-
-The CLI reuses `scripts/lib/decide-args.mjs` internally so the same flag
-grammar applies: unknown flags, invalid `--size=<tier>` values, or
-malformed `--weights=<spec>` (non-numeric/negative/exponent weight,
-uppercase or duplicate axis-id, empty spec, whitespace) produce a parser
-error and exit 2 (we halt). `--preset=<id>` is passed through by the parser
-(not shape-validated there) and semantically resolved by the registry per
-ADR-0027 §1.6 graceful-degradation — an unknown preset id triggers
-`context.registry_fallback = true` + fall-back to the
-`default` preset with a diagnostic (no halt), while an empty one
-counts as no `--preset` at all. The body — everything after the flags, byte
-for byte — is threaded into `context.body`.
-
-The arguments above reach the resolver through an args file, never
-through the shell (ADR-0059): typed text spliced into a command line is cut
-at `;`, expanded at `$(…)` and redirected at `>`, and the damage can exit
-zero. Before the block below:
-
-1. Create a private directory for the file, and note the path it prints:
-
-   ```bash
-   mktemp -d "${TMPDIR:-/tmp}/agentic-args.XXXXXX"
-   ```
-
-2. With your file-writing tool, not the shell, create `args.json` in that
-   directory holding `{"agentic_args": 1, "text": "…"}`, with `text` set to
-   the arguments above exactly as typed, as a JSON string (`""` when there
-   are none).
-
-Then run the block with `ARGS_DIR` set to that directory. The resolver reads
-leading `--key=value` flags and takes the rest, byte for byte, as the
-decision body — a lone `--` ends the flags, and nothing in the body is
-quoted, expanded or split. The command removes the args file and its
-directory once it has read them.
-
-```bash
-ARGS_DIR='<directory from step 1>'
-ROOT_OVERRIDE="$(printenv 'AGENTIC_FOUNDER_ROOT' || true)"
-CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
-[ -n "$CLAUDE_PLUGIN_ROOT" ] || CLAUDE_PLUGIN_ROOT="$(find ~/.claude/plugins/cache/agentic-plugins/'founder' -mindepth 1 -maxdepth 1 -type d 2>/dev/null | grep -E '/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$' | sort -V | tail -1)"
-# stdout: the ResolvedDecisionContext JSON. stderr: the resolver's warnings
-# and diagnostics, shown as they are written.
-node "$CLAUDE_PLUGIN_ROOT/scripts/decide-registry.mjs" resolve --args-file "$ARGS_DIR/args.json"
-RESOLVE_RC=$?
-
-if [ "$RESOLVE_RC" -eq 2 ]; then
-  echo "✗ decide-registry rejected the argument list — fix the invocation and rerun." >&2
-  exit 1
-elif [ "$RESOLVE_RC" -ne 0 ]; then
-  echo "✗ decide-registry failed with exit $RESOLVE_RC; see diagnostics above." >&2
-  exit 1
-fi
-```
-<!-- pipeline:end decide-resolve -->
-
-The skill body reads the `ResolvedDecisionContext` Phase 0.5 printed to obtain:
-
-- `axes[]` — ordered axis descriptors (id, en/ko labels, question, role,
-  `gate`) for the resolved preset. `gate: true` marks a **veto gate**
-  (규제노출 / 안전리스크) — a hard fail vetoes the option regardless of the
-  decisive axes (see `core/skills/decide/SKILL.md` @decide:recommendation-rule).
-- `preset_id` — the active preset id (default | compact).
-- `size` / `size_explicit` — the resolved ritual tier (minor | standard |
-  major). When `--size` was not passed, `size` defaults to `"standard"`.
-- `weights` — `Record<string, number>` from `--weights=<spec>`. Empty `{}`
-  is the sentinel for "no `--weights` flag" (uniform 1.0 downstream).
-- `weights_explicit` — boolean; `true` iff the user passed `--weights`.
-
-If the file is missing or the JSON is unparseable, fall back to the
-in-code default preset (the 6-axis business matrix — market-attractiveness
-+ unit-economics decisive, regulatory-exposure + safety-risk gates) — the
-registry is a graceful-degradation artifact per ADR-0027 §1.6.
-
----
-
 ## Phase 1 — Execute decide
 
 Follow the decide skill's command-invoked mode at
@@ -531,9 +543,17 @@ merge orchestrator + peer direction sets. PEER-ONLY directions → add.
 AGREED → elevate confidence. CONFLICT → present both with evidence and ask
 the user.
 
-Graceful degradation: companion missing or exit code 3
-(`peer_cli_not_found` / `peer_unauthenticated` / `peer_invocation_error`)
-→ proceed local-only and record "### Ensemble degraded:" in the body.
+Graceful degradation: when the peer cannot help, proceed local-only; Phase
+2's finalize records which of three outcomes it was, with no heading of its
+own for the degradation. No run launched (the companion or the peer's CLI
+was not found, or could not run, before any run): `NO_RUN_REASON` is
+`peer-unavailable`, and the note's first heading is the
+`### Ensemble skipped:` one, naming that reason in its parentheses. A run
+launched and failed (a companion missing at launch, or exit code 3:
+`peer_cli_not_found` / `peer_unauthenticated` / `peer_invocation_error`):
+`settle` records `failed`. A run completed with an empty, unreadable or
+unusable answer: the verdict is `degraded`. A usable answer is synthesized
+as always.
 
 ---
 
@@ -1037,8 +1057,10 @@ ported by ADR-0066 Decision 9), in either of two ways:
   (an earlier session stopped on it): present the directions recorded at the
   gate's pointer, the latest `Ensemble synthesis: decide verdict=conflict`
   note, and ask the user to choose instead of running a new comparison. If
-  they want a fresh comparison, clear the gate first and run the phases above
-  as usual.
+  they want a fresh comparison, run Phase 0.5's resolver on their arguments
+  first, and clear the gate only once it has exited 0: an argument list it
+  rejects, or a resolver that fails, leaves the gate and the workflow as they
+  were (C73). Then run Phase 0.6 and the phases after it as usual.
 
 Once they choose, write their selection as a file, never into the block: in
 shell source a quote, `$`, backtick or line of it would be read as code
