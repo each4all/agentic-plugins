@@ -228,7 +228,10 @@ const ALLOWED_INLINE = [
   ['--next-action', '"Multi-perspective code review + Codex working-tree review"'],
   ['--next-action', '"Address findings; converge or escalate same-finding recurrence"'],
   ['--phase-note', '"Resumed from prior verb."'],
-  ['--phase-note', '"Resumed from prior verb. Profile=<...>."'],
+  // A profiled resume's note: the expansion of the profile the block read
+  // (AGENTIC_PROFILE, else profile.txt) and checked as one word before any
+  // write (C133), never a placeholder in double quotes.
+  ['--phase-note', '"Resumed from prior verb. Profile=${PROFILE:-(default)}."'],
   // peer-now's note: the run's ids and the head of the peer's stdout, which
   // the block reads from the run ledger (a program's output, not re-read).
   ['--phase-note', '"peer: $PEER\nrun_id: $RUN_ID\nhandle: $HANDLE_PATH\nprompt-mode: verbatim\n\n### Response\n\n$(head -c 4000 "$STDOUT_PATH")"'],

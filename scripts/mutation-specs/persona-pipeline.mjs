@@ -100,6 +100,7 @@ const T_COMMIT = 'tests/persona-pipeline/test-commit-surface.mjs';
 const T_VERB_RB = 'tests/persona-pipeline/test-verb-runbook-runs.mjs';
 // The text-file transport guard (C130, ADR-0059's amendment of 2026-10-10).
 const T_GUARD = 'tests/plugin-shape/test-persona-text-file-transport.mjs';
+const T_UNLINKED = 'tests/persona-pipeline/test-hold-unlinked-bootstrap.mjs';
 const GUARD_RULES = /^persona text-file transport \(C130, ADR-0059 amendment of 2026-10-10\) > no block splices agent text into shell source/;
 // orchestration-failure.md whole (N90 wraps it in two capability blocks).
 const ORCH_FAILURE = readFileSync(new URL('../../persona-pipeline/regions/orchestration-failure.md', import.meta.url), 'utf8');
@@ -749,6 +750,24 @@ export const MUTATIONS = [
     why: 'state.mjs writes without validating the declaration at entry',
   },
   {
+    id: 'A4', tests: [T_UNLINKED],
+    prepare: (copy, tools) => canonicalDefect(copy, tools, {
+      dest: 'scripts/state.mjs',
+      from: '    if (requireOpen && frontmatter.terminal_marker === true && lifecycleEnded(frontmatter)) {\n',
+      to: '    if (false) {\n',
+    }),
+    why: 'C109: append --require-open writes into a workflow whose lifecycle ended, so the start resumes it',
+  },
+  {
+    id: 'A4b', tests: [T_UNLINKED],
+    prepare: (copy, tools) => canonicalDefect(copy, tools, {
+      dest: 'scripts/state.mjs',
+      from: '    if ((clearTerminalMarker || requireOpen) && frontmatter.terminal_marker === true) frontmatter.terminal_marker = false;\n',
+      to: '    if (clearTerminalMarker && frontmatter.terminal_marker === true) frontmatter.terminal_marker = false;\n',
+    }),
+    why: 'C109: the start resumes a lifecycle a verb marked terminal and leaves the marker on, so the Stop hook archives the lifecycle mid-way',
+  },
+  {
     id: 'A3', tests: [T_DECL, T_CROSS],
     prepare: (copy, tools) => canonicalDefect(copy, tools, {
       dest: 'scripts/lib/persona.mjs',
@@ -872,10 +891,28 @@ export const MUTATIONS = [
     id: 'G35', tests: [T_CONTRACT],
     prepare: (copy, tools) => templateDefect(copy, tools, {
       template: 'regions/start-resume.md',
-      from: "    --clear-next-step true --event resumed || exit $?\n",
-      to: "    --clear-next-step true --event resumed\n",
+      from: "    --clear-next-step true --event resumed \"$@\" || exit $?\n",
+      to: "    --clear-next-step true --event resumed \"$@\"\n",
     }),
     why: "start's lifecycle goes on after its resume clear failed",
+  },
+  {
+    id: 'G35b', tests: [T_UNLINKED],
+    prepare: (copy, tools) => templateDefect(copy, tools, {
+      template: 'regions/start-resume.md',
+      from: "  set -- --require-open true\n",
+      to: "  set --\n",
+    }),
+    why: 'C109: start resumes a start workflow whose lifecycle ended (terminal_marker set, not yet archived)',
+  },
+  {
+    id: 'G35c', tests: [T_VERB_RB],
+    prepare: (copy, tools) => templateDefect(copy, tools, {
+      template: 'regions/verb-resume-profiled.md',
+      from: 'case "$PROFILE" in\n',
+      to: 'case "" in\n',
+    }),
+    why: "C133: a profiled resume passes a profile that is not one word (an apostrophe in profile.txt) to --profile and the phase note, where the check was to stop it",
   },
 
   {
@@ -3283,9 +3320,9 @@ export const MUTATIONS = [
   },
   {
     id: 'G84', tests: [T_SKILL],
-    prepare: (copy, tools) => templateDefect(copy, tools, { template: START_FINISH, from: 'session context. The workflow is then terminal, and the Stop hook archives it\nonce every archive gate passes; until then `/{{persona}}:start` on this branch\nfinds it and resumes it, so start the next deliverable after the archive, or\non another branch.', to: 'session context. The workflow is then terminal, so the next deliverable starts\na new `/{{persona}}:start`.' }),
+    prepare: (copy, tools) => templateDefect(copy, tools, { template: START_FINISH, from: 'session context. The workflow is then terminal, and the Stop hook archives it\nonce every archive gate passes; until then `${{persona}}:start` on this branch\n(`/{{persona}}:start` on Claude) finds it and refuses to resume it (C109), so\nstart the next deliverable after the archive (`${{persona}}:resume archive`,\n`/{{persona}}:resume archive` on Claude, archives it at once), or on another\nbranch.', to: 'session context. The workflow is then terminal, so the next deliverable starts\na new `/{{persona}}:start`.' }),
     killed_by: templateCaught(START_FINISH, START_FINISH_CONTRACT),
-    why: "founder's start skill sends the next deliverable to a new start while the terminal workflow is still on the branch, where start resumes it",
+    why: "founder's start skill sends the next deliverable to a new start while the terminal workflow is still on the branch, where start refuses it (C109)",
   },
   // PC3b U4: the commit surface's runbook and skill, generated for every persona
   // that declares commit_surface on.

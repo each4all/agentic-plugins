@@ -8,6 +8,15 @@
 // /start never writes a macro's child: its bootstrap carries no linkage (so a
 // held lane refuses it, as below), and its resume writes a start workflow
 // only, refusing any other before it writes.
+//
+// C109: nor does it resume a start workflow whose lifecycle ended and the Stop
+// hook has not archived yet: Phase 7 recorded its commit or closed without one
+// or, without a commit surface, the lifecycle's last write left the owner's
+// publish (or nothing) as its next step. The append's --require-open refuses
+// it under the write's own lock, writing nothing, and the block names the
+// archive. A marker a verb's finish-verb left mid-lifecycle (the designer
+// pause path, then a standalone verb) is turned off in the resume; an unmarked
+// start and a legacy file without the marker resume as before.
 
 import { describe, it } from 'node:test';
 import { deepStrictEqual, ok, rejects, strictEqual } from 'node:assert/strict';
@@ -322,4 +331,103 @@ describe("engineer: /start's resume leaves a macro's child as it is", () => {
     ok(r.stderr.includes('is workflow_type=verb-chain, not start'), r.stderr);
     strictEqual(readFileSync(filePath, 'utf8'), before);
   }));
+});
+
+// C109 — a start whose lifecycle ended is not resumed; the rule in process,
+// then the block that passes it (once per persona, since each start.md is
+// generated).
+describe('the start resume refuses a start workflow whose lifecycle ended, and resumes one a verb marked (C109)', () => {
+  const setMarker = (p, line) => writeFileSync(p, readFileSync(p, 'utf8').replace(/^terminal_marker: .*\n/m, '').replace(/^(current_phase: .*\n)/m, `$1${line}`));
+  const verbStep = { kind: 'verb', verb: 'critique', confidence: 'HIGH' };
+  const resumeOf = (state, filePath, host = 'claude') => () => state.appendPhase({ workflowPath: filePath, host, clearNextStep: true, event: 'resumed', requireOpen: true, env: cleanEnv() });
+  const refused = (persona) => new RegExp(`lifecycle has ended \\(terminal_marker is set, current_phase .*\\) and is not resumed \\(C109\\).*/${persona}:resume archive`);
+
+  it('the lifecycle that ended is told from what the record holds, by commit surface', () => {
+    const ended = (persona, f) => states[persona].lifecycleEnded({ terminal_marker: true, ...f });
+    for (const persona of PERSONAS) {
+      strictEqual(ended(persona, { current_phase: 'commit-complete' }), true, `${persona}: Phase 7 recorded its commit`);
+      strictEqual(ended(persona, { current_phase: 'close-complete' }), true, `${persona}: closed without one`);
+      strictEqual(ended(persona, { current_phase: 'summary-complete', next_step_kind: 'verb' }), false, `${persona}: a verb left it, its next step a verb`);
+      strictEqual(ended(persona, { current_phase: 'summary-complete', next_step_kind: 'owner-decision' }), false, `${persona}: an owner decision`);
+      strictEqual(ended(persona, { current_phase: 'summary-complete' }), false, `${persona}: a legacy file with no next step`);
+      strictEqual(states[persona].lifecycleEnded({ terminal_marker: false, current_phase: 'commit-complete' }), false, `${persona}: the marker off`);
+      strictEqual(states[persona].lifecycleEnded({ current_phase: 'commit-complete' }), false, `${persona}: no marker`);
+    }
+    // With a commit surface Phase 7 ends the lifecycle; a commit a verb asked
+    // for is still to be made. Without one, the owner's publish is its end.
+    strictEqual(ended('engineer', { current_phase: 'summary-complete', next_step_kind: 'commit' }), false);
+    strictEqual(ended('engineer', { current_phase: 'summary-complete', next_step_kind: 'done' }), false);
+    for (const persona of ['designer', 'founder']) {
+      strictEqual(ended(persona, { current_phase: 'summary-complete', next_step_kind: 'commit' }), true, `${persona}: the owner publishes`);
+      strictEqual(ended(persona, { current_phase: 'summary-complete', next_step_kind: 'done' }), true, `${persona}: nothing remains`);
+    }
+  });
+
+  it("appendPhase's requireOpen refuses an ended lifecycle under its lock, writing nothing; it resumes one marked off, one without the marker, and one a verb marked, turning the marker off", () => withRepo(async ({ dir, head }) => {
+    const state = states.engineer;
+    const { filePath } = await create('engineer', dir, head, { workflowType: 'start' });
+    const resume = resumeOf(state, filePath);
+    setMarker(filePath, 'terminal_marker: false\n');
+    strictEqual(fm(state, filePath).terminal_marker, false, 'a marker explicitly off');
+    await resume();
+    strictEqual(fm(state, filePath).host_history.at(-1).event, 'resumed');
+    setMarker(filePath, '');
+    ok(!('terminal_marker' in fm(state, filePath)), 'a legacy file without the marker');
+    await resume();
+    // A verb's own finish-verb on the start workflow, its next step a verb
+    // and then a commit Phase 7 has not made: resumed, the marker turned off.
+    for (const nextStep of [verbStep, { kind: 'commit', confidence: 'HIGH' }]) {
+      await state.finishVerb({ workflowPath: filePath, host: 'claude', nextStep, env: cleanEnv() });
+      deepStrictEqual([fm(state, filePath).terminal_marker, fm(state, filePath).current_phase], [true, 'summary-complete']);
+      await resume();
+      strictEqual(fm(state, filePath).terminal_marker, false, `${nextStep.kind}: the marker is off`);
+      strictEqual(fm(state, filePath).host_history.at(-1).event, 'resumed');
+    }
+    for (const terminalPhase of ['commit-complete', 'close-complete']) {
+      await state.setTerminal({ workflowPath: filePath, host: 'claude', terminalPhase, env: cleanEnv() });
+      const before = readFileSync(filePath, 'utf8');
+      await rejects(resume(), refused('engineer'));
+      strictEqual(readFileSync(filePath, 'utf8'), before, `${terminalPhase}: nothing written`);
+    }
+    const before = readFileSync(filePath, 'utf8');
+    // On Codex the refusal names the skill mention; no write that may be
+    // refused opens an operation, whose transport precedes the lock.
+    await rejects(resumeOf(state, filePath, 'codex')(), /Archive it \(\$engineer:resume archive\)/);
+    await rejects(state.appendPhase({ workflowPath: filePath, host: 'claude', requireOpen: true, operationDir: tempDir(), openOperation: 'verb', env: cleanEnv() }), /opens, closes or joins no operation/);
+    strictEqual(readFileSync(filePath, 'utf8'), before);
+    // Without the flag the write is as before.
+    await state.appendPhase({ workflowPath: filePath, host: 'claude', event: 'resumed', env: cleanEnv() });
+  }));
+
+  for (const persona of PERSONAS) {
+    it(`${persona}: the resume block resumes a start a verb marked after a pause, turning the marker off, and refuses one whose lifecycle ended before any write, naming the archive`, () => withRepo(async ({ dir, head }) => {
+      const state = states[persona];
+      const block = regionBlocks(persona, 'commands/start.md', 'start-resume').find((b) => b.includes('WF_TYPE'));
+      ok(block, 'the resume block');
+      const { filePath } = await create(persona, dir, head, { workflowType: 'start' });
+      const open = runBlock(dir, block, persona);
+      strictEqual(open.status, 0, open.stderr);
+      strictEqual(fm(state, filePath).host_history.at(-1).event, 'resumed');
+      // The pause path (an unconverged Phase 4 turns the marker off with the
+      // next step that resolves it), then that step run as a standalone verb,
+      // whose interactive finish-verb marks the workflow terminal.
+      await state.appendPhase({ workflowPath: filePath, host: 'claude', nextStep: { kind: 'verb', verb: 'refine', confidence: 'HIGH' }, clearTerminalMarker: true, event: 'updated', env: cleanEnv() });
+      await state.finishVerb({ workflowPath: filePath, host: 'claude', nextStep: verbStep, env: cleanEnv() });
+      strictEqual(fm(state, filePath).terminal_marker, true);
+      const back = runBlock(dir, block, persona);
+      strictEqual(back.status, 0, back.stderr);
+      strictEqual(fm(state, filePath).terminal_marker, false, 'the lifecycle resumes, the marker off');
+      strictEqual(fm(state, filePath).host_history.at(-1).event, 'resumed');
+      // The lifecycle's own end: Phase 7's set-terminal, or the finish-verb
+      // whose next step is the owner's publish.
+      if (persona === 'engineer') await state.setTerminal({ workflowPath: filePath, host: 'claude', terminalPhase: 'commit-complete', env: cleanEnv() });
+      else await state.finishVerb({ workflowPath: filePath, host: 'claude', nextStep: { kind: 'commit', confidence: 'HIGH' }, env: cleanEnv() });
+      const before = readFileSync(filePath, 'utf8');
+      const r = runBlock(dir, block, persona);
+      strictEqual(r.status, 1, r.stderr);
+      ok(r.stderr.includes('is not resumed (C109)'), r.stderr);
+      ok(r.stderr.includes(`Archive it (/${persona}:resume archive), then start again.`), r.stderr);
+      strictEqual(readFileSync(filePath, 'utf8'), before);
+    }));
+  }
 });

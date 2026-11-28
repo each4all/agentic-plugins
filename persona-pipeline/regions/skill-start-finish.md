@@ -71,9 +71,11 @@ The write fires the session-handoff sidecar, which renders the runtime
 `footer.mjs`, the ADR-0031 continue-vs-fresh session handoff included, on that
 command's stderr. It is advisory and pointer-only, and never mutates host
 session context. The workflow is then terminal, and the Stop hook archives it
-once every archive gate passes; until then `/{{persona}}:start` on this branch
-finds it and resumes it, so start the next deliverable after the archive, or
-on another branch. Do not hand-compose a second footer or hand-pass the
+once every archive gate passes; until then `${{persona}}:start` on this branch
+(`/{{persona}}:start` on Claude) finds it and refuses to resume it (C109), so
+start the next deliverable after the archive (`${{persona}}:resume archive`,
+`/{{persona}}:resume archive` on Claude, archives it at once), or on another
+branch. Do not hand-compose a second footer or hand-pass the
 projection; surface the emitted one. On a detached HEAD the branch-based
 preflight reports "no active branch context" and never recommends a fresh
 session (ADR-0018 §sub-2); the path-targeted terminal sidecar renders the

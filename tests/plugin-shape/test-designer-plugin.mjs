@@ -588,7 +588,16 @@ describe('plugins/designer — what the runbooks run, with which arguments', () 
       ok(/state\.mjs" create[\s\S]*?--profile\s+"\$\{?AGENTIC_PROFILE/.test(text),
         `commands/${command}.md create path must forward --profile from AGENTIC_PROFILE`);
       if (spec.resume) {
-        ok(/--profile\s+"<profile/.test(text), `commands/${command}.md append/resume path must carry --profile`);
+        // The profile is read into PROFILE (AGENTIC_PROFILE, else the
+        // profile.txt the agent wrote in TEXT_DIR) and checked, and --profile
+        // reads that variable (C133): no text the agent fills sits in the
+        // block. Held to the resume region and the append command itself (its
+        // backslash-continued lines), so a comment elsewhere cannot carry it.
+        const region = new RegExp(`<!-- pipeline:begin ${command}-resume -->([\\s\\S]*?)<!-- pipeline:end ${command}-resume -->`).exec(text)?.[1] ?? '';
+        const append = /^node "\$CLAUDE_PLUGIN_ROOT\/scripts\/state\.mjs" append(?:[^\n]*\\\r?\n)*[^\n]*$/m.exec(region)?.[0] ?? '';
+        ok(/^PROFILE="\$\{AGENTIC_PROFILE:-\}"\r?$/m.test(region) && /^  PROFILE="\$\(cat "\$TEXT_DIR\/profile\.txt"\)" \|\| exit 1\r?$/m.test(region)
+          && !/^PROFILE='/m.test(region) && /^\s+--profile "\$PROFILE" \\\r?$/m.test(append),
+          `commands/${command}.md append/resume path must carry --profile from PROFILE`);
       }
     });
   }

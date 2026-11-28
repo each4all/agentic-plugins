@@ -62,6 +62,8 @@ import {
 import { MANIFEST } from './_personas.mjs';
 
 const shell = 'bash';
+// A profiled resume's TEXT_DIR line, the directory holding profile.txt or empty (C133).
+const PROFILE_DIR_LINE = "TEXT_DIR='<directory from step 1, or empty>'";
 
 describe('the verb runbook runs reach every persona (guards a vacuous pass)', () => {
   it('the personas the verb regions are generated into are the personas on disk, and each verb runbook holds generated regions', () => {
@@ -89,7 +91,7 @@ function releaseWithoutPreflight(persona) {
 
 for (const persona of PERSONAS) {
   const fx = await verbRunbookFixture(persona);
-  const { P, readWorkflow, dispatchOn, commitOn, convergent, DOCUMENTS, runBlock, state, withTexts, dispatched, filled, withRepo, createWorkflow, archive, stubCompanions, launch } = fx;
+  const { P, readWorkflow, dispatchOn, commitOn, convergent, DOCUMENTS, runBlock, state, withTexts, makeTextDir, dispatched, filled, withRepo, createWorkflow, archive, stubCompanions, launch } = fx;
   // One verb per finalize region this persona's verbs are generated from.
   const BRANCH_VERBS = ['compose', 'critique', ...(convergent('refine') ? ['refine'] : [])];
 
@@ -203,10 +205,62 @@ for (const persona of PERSONAS) {
         await withRepo(async (dir) => {
           const wf = createWorkflow(dir, 'critique');
           state('append', '--workflow-path', wf, '--host', 'claude', '--next-step-kind', 'verb', '--next-step-verb', 'critique', '--next-step-confidence', 'HIGH');
-          const r = runBlock(shell, dir, fill(verbBlocks('critique').resume, '"<profile or empty>"', '""'), { ACTIVE: wf });
+          const r = runBlock(shell, dir, fill(verbBlocks('critique').resume, PROFILE_DIR_LINE, "TEXT_DIR=''"), { ACTIVE: wf });
           strictEqual(r.status, 0, r.stderr);
           const fm = (await readWorkflow(wf)).frontmatter;
           deepStrictEqual([fm.next_step_kind, fm.current_phase], [undefined, 'phase-0-resume']);
+        });
+      });
+
+      // C133 item 6: the profile is a value the block reads, never text the agent
+      // fills into it: the dispatcher's AGENTIC_PROFILE, else profile.txt the
+      // agent wrote in TEXT_DIR, else empty (the verb's default). Each is
+      // recorded as given in --profile and the note; a dispatched reattach
+      // keeps its named profile (M2); a file that is not one word, and an
+      // unfilled TEXT_DIR, stop the block before any write.
+      it('resume takes the profile from AGENTIC_PROFILE, else profile.txt, else the default, and refuses one that is not a word before any write (C133)', skip('critique'), async () => {
+        await withRepo(async (dir) => {
+          const wf = createWorkflow(dir, 'critique');
+          const { resume } = verbBlocks('critique');
+          const profileOf = async () => (await readWorkflow(wf)).frontmatter.profile;
+          const withProfile = async (content) => {
+            const textDir = await makeTextDir();
+            if (content !== null) await writeFile(join(textDir, 'profile.txt'), content);
+            return fill(resume, PROFILE_DIR_LINE, `TEXT_DIR='${textDir}'`);
+          };
+          const named = runBlock(shell, dir, await withProfile('full-codebase:security\n'));
+          strictEqual(named.status, 0, named.stderr);
+          strictEqual(await profileOf(), 'full-codebase:security');
+          ok((await readFile(wf, 'utf8')).includes('Resumed from prior verb. Profile=full-codebase:security.'));
+          // A dispatched reattach: AGENTIC_PROFILE, with no directory, and over a file.
+          const dispatchedRun = runBlock(shell, dir, fill(resume, PROFILE_DIR_LINE, "TEXT_DIR=''"), { AGENTIC_PROFILE: 'security' });
+          strictEqual(dispatchedRun.status, 0, dispatchedRun.stderr);
+          strictEqual(await profileOf(), 'security');
+          ok((await readFile(wf, 'utf8')).includes('Resumed from prior verb. Profile=security.'));
+          const over = runBlock(shell, dir, await withProfile('code\n'), { AGENTIC_PROFILE: 'security' });
+          strictEqual(over.status, 0, over.stderr);
+          strictEqual(await profileOf(), 'security');
+          for (const block of [fill(resume, PROFILE_DIR_LINE, "TEXT_DIR=''"), await withProfile('')]) {
+            const empty = runBlock(shell, dir, block, { AGENTIC_PROFILE: '' });
+            strictEqual(empty.status, 0, empty.stderr);
+            strictEqual(await profileOf(), '');
+            ok((await readFile(wf, 'utf8')).endsWith('Resumed from prior verb. Profile=(default).\n\n'));
+          }
+          const before = await readFile(wf, 'utf8');
+          for (const value of ["it's\n", '$(touch pwned)\n', 'two words\n', '--profile\n', 'a\nb\n']) {
+            const bad = runBlock(shell, dir, await withProfile(value));
+            strictEqual(bad.status, 1, `${JSON.stringify(value)}: ${bad.stderr}`);
+            ok(bad.stderr.includes('is not one word'), bad.stderr);
+          }
+          const unfilled = runBlock(shell, dir, resume);
+          strictEqual(unfilled.status, 1, unfilled.stderr);
+          ok(unfilled.stderr.includes('TEXT_DIR is not set to the directory step 1 printed'), unfilled.stderr);
+          // A directory made for the file, the file never written: refused, so
+          // a named profile is never dropped for the default.
+          const missing = runBlock(shell, dir, await withProfile(null));
+          strictEqual(missing.status, 1, missing.stderr);
+          ok(missing.stderr.includes('profile.txt in TEXT_DIR'), missing.stderr);
+          strictEqual(await readFile(wf, 'utf8'), before);
         });
       });
 
@@ -225,7 +279,7 @@ for (const persona of PERSONAS) {
           await mkdir(holds, { recursive: true });
           await writeFile(join(holds, 'protocol.json'), JSON.stringify({ schema: 'agentic-holds-protocol-1', protocol: 1, written_by: 'test', at: '2026-10-25T00:00:00Z' }));
           const wf = createWorkflow(dir, 'compose', { parent: true });
-          const r = runBlock(shell, dir, fill(resume, '"<profile or empty>"', '""'));
+          const r = runBlock(shell, dir, fill(resume, PROFILE_DIR_LINE, "TEXT_DIR=''"));
           strictEqual(r.status, 0, r.stderr);
           const opDir = /^OP_DIR=(.+)$/m.exec(r.stdout)?.[1];
           ok(opDir && existsSync(join(opDir, 'operation.json')), r.stdout);

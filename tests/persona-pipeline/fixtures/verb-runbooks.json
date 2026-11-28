@@ -9174,6 +9174,52 @@
       "from": "<the operation directory Phase 0 of this run printed as OP_DIR; empty when it printed none or the finalize of this refine already ran>",
       "to": "${GATE_OP_DIR:-<the operation directory Phase 0 of this run printed as OP_DIR; empty when it printed none or the finalize of this refine already ran>}",
       "why": "C175 ADR-0059 Decision 10: an operation directory the resolution makes is its own variable, released on each of the block's exits, never Phase 0's OP_DIR line reassigned; the terminal write closes whichever the clear wrote through"
+    },
+    {
+      "runbooks": [
+        "designer/compose",
+        "designer/critique",
+        "designer/investigate",
+        "engineer/compose",
+        "engineer/critique",
+        "engineer/investigate",
+        "founder/compose",
+        "founder/critique",
+        "founder/investigate"
+      ],
+      "where": "call:state.mjs append#1:--phase-note",
+      "from": "Profile=<...>.",
+      "to": "Profile=${PROFILE:-(default)}.",
+      "why": "C133 item 6: the profiled resume's note names the profile from the PROFILE word the block checks before any write, never a placeholder the agent fills inside double quotes; --profile reads the same variable, whose literal the characterization expands, so its recorded value is unchanged"
+    },
+    {
+      "runbooks": [
+        "designer/start",
+        "engineer/start",
+        "founder/start"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs append#1",
+      "from": "--event",
+      "to": "$@",
+      "why": "C109 the start resume passes --require-open true, so the append refuses under its own lock a start workflow whose terminal_marker is set; the flag is a positional parameter (\"$@\", no array: the block runs in any POSIX shell), set only when the installed state.mjs names it, so an older install resumes as before"
+    },
+    {
+      "runbooks": [
+        "designer/compose",
+        "designer/critique",
+        "designer/investigate",
+        "engineer/compose",
+        "engineer/critique",
+        "engineer/investigate",
+        "founder/compose",
+        "founder/critique",
+        "founder/investigate"
+      ],
+      "where": "call:state.mjs append#1:--profile",
+      "from": "<profile or empty>",
+      "to": "$PROFILE",
+      "why": "C133 item 6: the profiled resume reads the profile into PROFILE (AGENTIC_PROFILE, else profile.txt the agent wrote in TEXT_DIR, else empty) and checks it before any write; no placeholder the agent fills stays in the block"
     }
   ],
   "runbooks": {

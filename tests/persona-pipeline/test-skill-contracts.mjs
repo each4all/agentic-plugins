@@ -580,9 +580,10 @@ describe('skill regions: the contracts hold for every enrolled persona', () => {
               strictEqual(fin.includes('`phase7-commit.mjs`'), commitSurface, 'the Phase 7 driver, exactly where the persona has a commit surface');
               strictEqual(fin.includes('no `finish-verb` runs'), commitSurface, 'no finish-verb after the driver');
               // Contract: the hand-off to the next deliverable — until the Stop hook archives the
-              // terminal workflow, start on this branch finds and resumes it, so a next start there
-              // reopens the finished lifecycle instead of beginning a new one.
-              ok(fin.includes('so start the next deliverable after the archive, or on another branch'), 'the next deliverable waits for the archive, or takes another branch');
+              // terminal workflow, start on this branch finds it and refuses it (C109), so the next
+              // deliverable waits for the archive, which the skill names in the host's own form.
+              ok(fin.includes(`until then \`$${persona}:start\` on this branch (\`/${persona}:start\` on Claude) finds it and refuses to resume it (C109), so start the next deliverable after the archive (\`$${persona}:resume archive\`, \`/${persona}:resume archive\` on Claude, archives it at once), or on another branch`), 'the next deliverable waits for the archive, or takes another branch');
+              ok(!fin.includes('finds it and resumes it'), 'no sentence still says start resumes the finished lifecycle');
               // Contract: the agent running the skill's terminal write — the runbook's call, with
               // the same next action, kind commit, and a stop when the write fails.
               const runbook = readFileSync(join(pluginRoot(persona), 'commands', 'start.md'), 'utf8');
