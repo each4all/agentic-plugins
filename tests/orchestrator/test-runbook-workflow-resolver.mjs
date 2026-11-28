@@ -193,7 +193,12 @@ describe('the Codex skills take their arguments from a file (C134(a))', () => {
   for (const name of CODEX_PHASE0) {
     for (const shell of SHELLS) {
       it(`${name}/SKILL.md Phase 0 (${shell}): the args file's --workflow finds the macro from a linked worktree, no argument finds it on its branch, and a refused argument runs nothing`, () => {
-        const block = codexBlock(name, 'command-args');
+        // abort and finalize run Phases 0-3 as one block (C146): only its Phase 0
+        // runs here, up to the line that opens Phase 1, which joins and writes.
+        const whole = codexBlock(name, 'command-args');
+        const cut = whole.indexOf('# --- Phase 1: ');
+        ok(name === 'approve' || cut > 0, `${name}: the block marks where Phase 1 begins`);
+        const block = cut > 0 ? whole.slice(0, cut) : whole;
         ok(block.startsWith(`${CODEX_ARGS_LINE}\n`), `${name}: the block opens with its ARGS_DIR line`);
         const phase0 = (cwd, text) => runIn(shell, cwd, withArgs(block, text, { line: CODEX_ARGS_LINE }));
         const byId = phase0(lane, `--workflow=${macroId}`);
