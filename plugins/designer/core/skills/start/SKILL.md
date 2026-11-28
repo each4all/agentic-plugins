@@ -99,7 +99,16 @@ follows the same operational sequence inline, in this order, using the same
    before any write: it reports a pending owner gate and writes nothing.
 2. **Active-workflow branching.** `workflow_type` `start` → resume:
    `state.mjs append --workflow-path <found> --host codex --clear-next-step
-   true --event resumed`; put an owner gate step 1 reported to the user
+   true --event resumed --require-open true` (the last flag only when the
+   `state.mjs` usage names `--require-open`; an older one resumes without it).
+   It refuses, under its own lock and writing nothing, a start whose
+   lifecycle has ended and is not yet archived (C109: Phase 7 recorded its
+   commit or closed without one or, without a commit surface, the last write
+   left the owner's publish as the next step): the user archives it
+   (`$designer:resume archive`), then runs `$designer:start` again.
+   A marker a verb's finish-verb left mid-lifecycle is turned off in the
+   write, and the lifecycle resumes; so does a file without the marker. Otherwise
+   put an owner gate step 1 reported to the user
    first (once it is resolved, clear it with the phase the lifecycle
    continues at and that phase's next action, the owner's decision and the
    action each a file written with the file-writing tool:
@@ -616,9 +625,11 @@ The write fires the session-handoff sidecar, which renders the runtime
 `footer.mjs`, the ADR-0031 continue-vs-fresh session handoff included, on that
 command's stderr. It is advisory and pointer-only, and never mutates host
 session context. The workflow is then terminal, and the Stop hook archives it
-once every archive gate passes; until then `/designer:start` on this branch
-finds it and resumes it, so start the next deliverable after the archive, or
-on another branch. Do not hand-compose a second footer or hand-pass the
+once every archive gate passes; until then `$designer:start` on this branch
+(`/designer:start` on Claude) finds it and refuses to resume it (C109), so
+start the next deliverable after the archive (`$designer:resume archive`,
+`/designer:resume archive` on Claude, archives it at once), or on another
+branch. Do not hand-compose a second footer or hand-pass the
 projection; surface the emitted one. On a detached HEAD the branch-based
 preflight reports "no active branch context" and never recommends a fresh
 session (ADR-0018 §sub-2); the path-targeted terminal sidecar renders the
