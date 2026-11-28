@@ -23,7 +23,7 @@
 import { describe, it } from 'node:test';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -800,6 +800,39 @@ describe('the consensus variant is the plain finalize plus the conflict branch, 
     const variant = Object.fromEntries(regions.filter((r) => r.template === 'regions/verb-finalize-consensus.md')
       .map((r) => [r.id.replace('-finalize', ''), [r.substitutions.conflict_gate?.value, r.substitutions.conflict_gate_word?.value]]));
     deepStrictEqual(variant, Object.fromEntries(Object.entries(CONFLICT_GATES).map(([v, g]) => [v, [g, g]])));
+  });
+});
+
+// Contract (C111): a degraded ensemble is recorded as the generated finalize
+// says, one of three outcomes (no run launched: the skip heading; launched and
+// failed: settle's `failed`; completed with an unusable answer: `degraded`),
+// never under an "### Ensemble degraded:" heading a runbook or skill told the
+// agent to write by hand. The sentences that told it so now point at those
+// outcomes; the scan covers every persona markdown file and the pipeline's
+// sources, and names the files the rewrite touched so it cannot pass empty.
+describe('no persona text records a degraded ensemble under a heading of its own (C111)', () => {
+  const REWRITTEN = [
+    'founder/commands/compose.md', 'founder/commands/decide.md', 'founder/commands/frame.md', 'founder/commands/critique.md',
+    'founder/commands/refine.md', 'founder/commands/investigate.md', 'designer/commands/compose.md', 'designer/commands/decide.md',
+    'designer/commands/frame.md', 'designer/commands/critique.md', 'designer/commands/refine.md', 'designer/commands/investigate.md',
+    'designer/core/skills/frame/SKILL.md', 'engineer/commands/frame.md', 'engineer/commands/investigate.md',
+  ];
+  const markdown = (dir) => readdirSync(join(REPO_ROOT, dir), { recursive: true, encoding: 'utf8' })
+    .filter((rel) => rel.endsWith('.md')).map((rel) => join(dir, rel));
+  it('the heading appears nowhere, and each rewritten sentence names the three outcomes', () => {
+    const scanned = [...['engineer', 'designer', 'founder'].flatMap((p) => markdown(join('plugins', p))), ...markdown('persona-pipeline')];
+    for (const rel of REWRITTEN) ok(scanned.includes(join('plugins', rel)), `${rel} is scanned`);
+    deepStrictEqual(scanned.filter((rel) => readFileSync(join(REPO_ROOT, rel), 'utf8').includes('### Ensemble degraded')), []);
+    for (const rel of REWRITTEN) {
+      const flat = readFileSync(join(REPO_ROOT, 'plugins', rel), 'utf8').replace(/\s+/g, ' ');
+      // Local-only only when the peer cannot help: a usable answer is still
+      // synthesized, and the skip heading names the reason, not the verb's
+      // default skip label.
+      ok(!/whatever the peer does/i.test(flat), `${rel}: a usable answer is not discarded`);
+      for (const part of ['when the peer cannot help', 'records which of three outcomes it was', '`NO_RUN_REASON` is `peer-unavailable`', 'the `### Ensemble skipped:` one, naming that reason in its parentheses', '`settle` records `failed`', 'the verdict is `degraded`', 'A usable answer is synthesized as always.']) {
+        ok(flat.toLowerCase().includes(part.toLowerCase()), `${rel}: ${part}`);
+      }
+    }
   });
 });
 
@@ -2517,22 +2550,43 @@ describe('runbook regions: the contracts hold for every enrolled persona', { con
             });
 
             if (verb === 'decide') {
-              it('Phase 0.5: between the resume and the dispatch, the resolver reads the args file the agent wrote, and either failure stops the block', async () => {
+              it('Phase 0.5: before the bootstrap and the resume, the resolver reads the args file the agent wrote, and either failure stops the block (C73)', async () => {
                 const block = blockWith(/decide-registry\.mjs" resolve /);
                 const lines = block.text.split('\n');
                 // Contract: the agent running Phase 0.5 — the typed arguments reach
                 // the resolver only through the args file named on the first line
                 // (the test fills it to run the block), its status read right after,
-                // between the resume and the dispatch.
+                // after Phase 0's read and before either workflow write, so a
+                // rejected argument list leaves no new workflow and an existing one
+                // untouched.
                 strictEqual(lines[0], ARGS_DIR_LINE, 'the block names the args directory first');
                 const call = lines.indexOf('node "$CLAUDE_PLUGIN_ROOT/scripts/decide-registry.mjs" resolve --args-file "$ARGS_DIR/args.json"');
                 ok(call > 0, 'the resolver is given the args file');
                 strictEqual(lines[call + 1], 'RESOLVE_RC=$?', 'its status is read right after it');
+                const preflight = shellSites(text, /state\.mjs" autopilot-preflight /);
+                const create = shellSites(text, /state\.mjs" create \\/);
                 const resume = shellSites(text, /--event resumed/);
                 const resolve = shellSites(text, /decide-registry\.mjs" resolve /);
                 const run = shellSites(text, /peer-runner\.mjs" run \\/);
-                deepStrictEqual([resume.length, resolve.length, run.length], [1, 1, 1], 'site counts');
-                ok(resume[0] < resolve[0] && resolve[0] < run[0], 'resume, resolve, dispatch in that order');
+                deepStrictEqual([preflight.length, create.length, resume.length, resolve.length, run.length], [1, 1, 1, 1, 1], 'site counts');
+                ok(preflight[0] < resolve[0], 'Phase 0 reads before the resolver');
+                ok(resolve[0] < create[0] && resolve[0] < resume[0], 'the resolver precedes both the bootstrap create and the resume append');
+                ok(create[0] < run[0] && resume[0] < run[0], 'both workflow writes precede the dispatch');
+                // The Owner selection's fresh comparison writes too (the gate
+                // clear), so it runs the resolver first and clears only on its
+                // exit 0, never the clear before the phases.
+                const owner = text.slice(text.indexOf('\n## Owner selection (decide-conflict)'));
+                const fresh = owner.slice(0, owner.indexOf('\nOnce they choose')).replace(/\s+/g, ' ');
+                ok(fresh.includes("If they want a fresh comparison, run Phase 0.5's resolver on their arguments first, and clear the gate only once it has exited 0"), 'a fresh comparison resolves before the gate clear');
+                ok(fresh.includes('Then run Phase 0.6 and the phases after it as usual.'), 'and writes the workflow only after both');
+                ok(!/clear the gate first/.test(fresh), 'no clear before the resolver');
+                // The block that prints OP_DIR moved out of Phase 0's first block
+                // into Phase 0.6: the finalize's "Phase 0 block" must still lead
+                // the agent to it, or a macro child's operation stays open.
+                if (text.includes('echo "OP_DIR=$OP_DIR"')) {
+                  const p06 = text.slice(text.indexOf('\n### Phase 0.6'), text.indexOf('<!-- pipeline:begin decide-bootstrap -->')).replace(/\s+/g, ' ');
+                  ok(p06.includes('keep the `OP_DIR=<path>` it prints for the finalize\'s `OP_DIR`'), 'Phase 0.6 names its OP_DIR for the finalize');
+                }
                 const script = block.text.replace(ARGS_DIR_LINE, () => "ARGS_DIR='/agentic-args.x'");
                 const after = "\nprintf '%s' reached > out\n";
                 const passed = await runBlock('bash', script, persona, { after });

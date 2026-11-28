@@ -16,16 +16,21 @@ Q2), in either of two ways:
   (an earlier session stopped on it): present the directions recorded at the
   gate's pointer, the latest `Ensemble synthesis: decide verdict=conflict`
   note, and ask the user to choose instead of running a new comparison. If
-  they want a fresh comparison, clear the gate first and run the phases above
-  as usual.
+  they want a fresh comparison, run Phase 0.5's resolver on their arguments
+  first, and clear the gate only once it has exited 0: an argument list it
+  rejects, or a resolver that fails, leaves the gate and the workflow as they
+  were (C73). Then run Phase 0.6 and the phases after it as usual.
 {{/capability}}
 {{#capability dispatch_target}}
 - **Later**, when Phase 0's preflight reports a pending `decide-conflict` gate
   (an autopilot run, or an earlier session, stopped on it): present the
   directions recorded at the gate's pointer, the latest `Ensemble synthesis:
   decide verdict=conflict` note, and ask the user to choose instead of running
-  a new comparison. If they want a fresh comparison, clear the gate first and
-  run the phases above as usual.
+  a new comparison. If they want a fresh comparison, run Phase 0.5's resolver
+  on their arguments first, and clear the gate only once it has exited 0: an
+  argument list it rejects, or a resolver that fails, leaves the gate and the
+  workflow as they were (C73). Then run Phase 0.6 and the phases after it as
+  usual.
 {{/capability}}
 
 Once they choose, write their selection as a file, never into the block: in
