@@ -88,8 +88,8 @@ pointers, recommended next work, and the continue-vs-fresh session handoff —
 on this command's **stderr**. The workflow is then terminal, and the Stop hook
 archives it once every archive gate passes (here, once the owner's commit
 moves HEAD); until then `/{{persona}}:start` on this branch finds it and
-resumes it, so start the next deliverable after the archive, or on another
-branch. Do **not** hand-compose a
+refuses to resume it (C109), so start the next deliverable after the archive
+(`/{{persona}}:resume archive` archives it at once), or on another branch. Do **not** hand-compose a
 second footer; surface the emitted one. It is advisory, pointer-only and
 fail-closed (a missing or too-old runtime emits nothing, and the SessionStart
 backstop still re-surfaces the handoff); it never mutates host session

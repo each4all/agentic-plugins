@@ -2683,6 +2683,10 @@
         "name": {
           "field": "name",
           "context": "shell"
+        },
+        "persona": {
+          "field": "name",
+          "context": "markdown"
         }
       }
     },

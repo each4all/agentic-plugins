@@ -145,7 +145,7 @@ export async function verifyFixture(persona, tmpDirs) {
   // Phase 0's resume, as the step runs it: it opens the verb's operation on
   // the macro's child and prints its directory.
   fx.resume = (dir, verb, env) => {
-    const b = resumeOf(verb).replaceAll('"<profile or empty>"', '""');
+    const b = resumeOf(verb).replaceAll("TEXT_DIR='<directory from step 1, or empty>'", "TEXT_DIR=''");
     const r = fx.runBlock(dir, b, env);
     strictEqual(r.status, 0, r.stderr);
     const opDir = /^OP_DIR=(.+)$/m.exec(r.stdout)?.[1];

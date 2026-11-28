@@ -85,7 +85,32 @@
     },
     {
       "templates": [
-        "regions/verb-resume.md",
+        "regions/verb-resume.md"
+      ],
+      "blocks": {
+        "resume": "--event resumed"
+      },
+      "directories": [
+        {
+          "variable": "OP_DIR",
+          "capability": "dispatch_target",
+          "made": "resume",
+          "consumers": [
+            "resume"
+          ],
+          "release": {
+            "block": "resume",
+            "at": "exit-failed"
+          },
+          "paths": {
+            "the block fails after the make": "release: every run makes it afresh (an operation append opened is refused, and kept)",
+            "append succeeded": "keep: printed as OP_DIR, the finalize's OP_DIR line releases it after the operation's last write"
+          }
+        }
+      ]
+    },
+    {
+      "templates": [
         "regions/verb-resume-profiled.md"
       ],
       "blocks": {
@@ -106,6 +131,22 @@
           "paths": {
             "the block fails after the make": "release: every run makes it afresh (an operation append opened is refused, and kept)",
             "append succeeded": "keep: printed as OP_DIR, the finalize's OP_DIR line releases it after the operation's last write"
+          }
+        },
+        {
+          "variable": "TEXT_DIR",
+          "made": "step",
+          "consumers": [
+            "resume"
+          ],
+          "release": {
+            "block": "resume",
+            "at": "end"
+          },
+          "paths": {
+            "append succeeded, the profile read from profile.txt, from AGENTIC_PROFILE or empty": "release: no later block reads profile.txt (an empty TEXT_DIR releases nothing)",
+            "TEXT_DIR unfilled or not a directory, profile.txt missing in it, or the profile not one word": "keep: the message directs fixing profile.txt or TEXT_DIR and running the block again",
+            "find-active, a make or the append failed": "keep: the block's rerun reads profile.txt"
           }
         }
       ]

@@ -1369,12 +1369,12 @@ describe('runbook regions: the contracts hold for every enrolled persona', { con
               }
               // Contract: the hand-off to the next deliverable, where the owner
               // commits — the terminal workflow stays on the branch until the Stop
-              // hook archives it, and a `/<persona>:start` there resumes it instead
-              // of bootstrapping, so the next deliverable waits for the archive or
-              // takes another branch.
+              // hook archives it, and a `/<persona>:start` there refuses it (C109)
+              // rather than bootstrapping, so the next deliverable waits for the
+              // archive or takes another branch.
               if (!commits) {
                 const terminal = squash(region(text, id));
-                ok(terminal.includes(`until then \`/${persona}:start\` on this branch finds it and resumes it, so start the next deliverable after the archive, or on another branch`), `${persona}/start: the next deliverable waits for the archive, or takes another branch`);
+                ok(terminal.includes(`until then \`/${persona}:start\` on this branch finds it and refuses to resume it (C109), so start the next deliverable after the archive (\`/${persona}:resume archive\` archives it at once), or on another branch`), `${persona}/start: the next deliverable waits for the archive, or takes another branch`);
               }
             });
 
@@ -2395,7 +2395,10 @@ describe('runbook regions: the contracts hold for every enrolled persona', { con
             // dispatched or written.
             if (VERB_DESTS.includes(dest)) it('the dispatch and the resume append, run: each finds the workflow in a fresh shell; none found, nothing is dispatched or written (R4)', async () => {
               const dispatch = blockWith(/peer-runner\.mjs" run \\/).text;
-              const resume = blockWith(/--event resumed/).text;
+              // A profiled resume's TEXT_DIR, filled as the agent fills it with
+              // no profile named (empty: the verb's default); unfilled, its check
+              // refuses (C133).
+              const resume = blockWith(/--event resumed/).text.replace("TEXT_DIR='<directory from step 1, or empty>'", "TEXT_DIR=''");
               for (const shell of SHELLS) {
                 const sent = await runBlock(shell, `${STALE}${dispatch}`, persona, { active: FOUND, after: '\nprintf "RECORD=%s" "$(cat "$TEXT_DIR/prompt.xml.dispatch.json")"' });
                 deepStrictEqual([sent.status, sent.log], [0, ['find-active', 'new-run-id', 'run']], `${shell}: ${sent.stderr}`);

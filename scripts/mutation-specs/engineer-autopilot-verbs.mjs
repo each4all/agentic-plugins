@@ -73,7 +73,7 @@ export const MUTATIONS = [
   },
   {
     id: 'S3', file: STATE, tests: [T_AV],
-    from: '    if (clearTerminalMarker && frontmatter.terminal_marker === true) frontmatter.terminal_marker = false;',
+    from: '    if ((clearTerminalMarker || requireOpen) && frontmatter.terminal_marker === true) frontmatter.terminal_marker = false;',
     to: '',
     why: 'an interactive verb\'s terminal marker survives into an autopilot step or an owner pause',
   },

@@ -104,8 +104,15 @@ export function bootstrap(lane, env) {
   const block = fill(regionBlock('commands/compose.md', 'compose-bootstrap'), [["TEXT_DIR='<directory from step 1>'", `TEXT_DIR='${textDir({ 'request.txt': 'the topic' })}'`]]);
   return runBlock(lane, block, { ...env, AGENTIC_PROFILE: 'code' });
 }
-// A verb's Phase 0 resume (compose's unless named).
-export const resumeVerb = (lane, env, verb = 'compose') => runBlock(lane, regionBlock(`commands/${verb}.md`, `${verb}-resume`), env);
+// A verb's Phase 0 resume (compose's unless named). A profiled verb's reads
+// its profile from a profile.txt in TEXT_DIR, which the block refuses as the
+// placeholder (C133): empty, the verb's default, as when the arguments name
+// none (AGENTIC_PROFILE, when the env sets it, takes its place).
+const PROFILE_SLOT = "TEXT_DIR='<directory from step 1, or empty>'";
+export const resumeVerb = (lane, env, verb = 'compose') => {
+  const block = regionBlock(`commands/${verb}.md`, `${verb}-resume`);
+  return runBlock(lane, block.includes(PROFILE_SLOT) ? fill(block, [[PROFILE_SLOT, "TEXT_DIR=''"]]) : block, env);
+};
 // compose's ensemble dispatch, the peer launched through the real runner; left
 // running, its result is `done`.
 export function dispatchEnsemble(lane, env) {
