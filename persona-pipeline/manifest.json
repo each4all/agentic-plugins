@@ -1577,6 +1577,30 @@
       }
     },
     {
+      "id": "decide-resolve",
+      "template": "regions/decide-resolve.md",
+      "dest": "commands/decide.md",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "substitutions": {
+        "root_env": {
+          "field": "derived.root_env",
+          "context": "shell"
+        },
+        "name": {
+          "field": "name",
+          "context": "shell"
+        },
+        "fallback_preset": {
+          "field": "decide.fallback.preset_id",
+          "context": "markdown"
+        }
+      }
+    },
+    {
       "id": "decide-bootstrap",
       "template": "regions/verb-bootstrap.md",
       "dest": "commands/decide.md",
@@ -1625,30 +1649,6 @@
         "verb": {
           "value": "decide",
           "context": "shell"
-        }
-      }
-    },
-    {
-      "id": "decide-resolve",
-      "template": "regions/decide-resolve.md",
-      "dest": "commands/decide.md",
-      "personas": [
-        "designer",
-        "engineer",
-        "founder"
-      ],
-      "substitutions": {
-        "root_env": {
-          "field": "derived.root_env",
-          "context": "shell"
-        },
-        "name": {
-          "field": "name",
-          "context": "shell"
-        },
-        "fallback_preset": {
-          "field": "decide.fallback.preset_id",
-          "context": "markdown"
         }
       }
     },

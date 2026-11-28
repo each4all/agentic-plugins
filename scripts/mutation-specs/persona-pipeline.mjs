@@ -193,7 +193,7 @@ const OPEN_CONFLICT_RUN = /^the finalize, run: a recorded conflict no gate names
 const PEER_NOW_RC_STOP = '[ "$RUN_RC" -eq 0 ] || { echo "✗ peer-now run $RUN_ID failed (exit $RUN_RC${ERROR_KIND:+, $ERROR_KIND}); $RUN_ERR${STDERR_PATH:+ and $STDERR_PATH} say why. No note is appended for it." >&2; exit "$RUN_RC"; }\n';
 // PC2a2c: decide's Phase 0.5 template and the contract that runs its block.
 const RESOLVE = 'regions/decide-resolve.md';
-const PHASE_05_RUN = /^Phase 0\.5: between the resume and the dispatch, the resolver reads the args file/;
+const PHASE_05_RUN = /^Phase 0\.5: before the bootstrap and the resume, the resolver reads the args file/;
 const COMMIT_STEP = [
   '# ADR-0066 PC2b — settle the ensemble attempt from its ledger: the first write',
   '# and the one judge of the run. Its refusal stops the block before any write.',

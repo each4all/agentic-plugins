@@ -9220,6 +9220,48 @@
       "from": "<profile or empty>",
       "to": "$PROFILE",
       "why": "C133 item 6: the profiled resume reads the profile into PROFILE (AGENTIC_PROFILE, else profile.txt the agent wrote in TEXT_DIR, else empty) and checks it before any write; no placeholder the agent fills stays in the block"
+    },
+    {
+      "runbooks": [
+        "designer/decide",
+        "engineer/decide",
+        "founder/decide"
+      ],
+      "where": "call:decide-registry.mjs resolve",
+      "op": "remove-call",
+      "from": {
+        "script": "decide-registry.mjs",
+        "sub": "resolve",
+        "args": [
+          [
+            "--args-file",
+            "<directory from step 1>/args.json"
+          ]
+        ]
+      },
+      "to": null,
+      "why": "C73 Phase 0.5 resolves the arguments before any workflow write: the resolve call leaves its place after the resume, so a rejected argument list leaves no new workflow and an existing one untouched."
+    },
+    {
+      "runbooks": [
+        "designer/decide",
+        "engineer/decide",
+        "founder/decide"
+      ],
+      "where": "call:state.mjs autopilot-preflight",
+      "op": "insert-call",
+      "from": "state.mjs create",
+      "to": {
+        "script": "decide-registry.mjs",
+        "sub": "resolve",
+        "args": [
+          [
+            "--args-file",
+            "<directory from step 1>/args.json"
+          ]
+        ]
+      },
+      "why": "C73 the resolve call now runs right after Phase 0's read (find-active, autopilot-preflight) and before the bootstrap create and the resume append."
     }
   ],
   "runbooks": {
