@@ -279,6 +279,35 @@ export const TERMINAL_PHASES = new Set([
   'fix-complete',
 ]);
 
+/**
+ * C109 — whether a start workflow's lifecycle has ended: the state its own
+ * last write leaves, which /<persona>:start refuses to take up again. Phase 7
+ * recorded its commit (`commit-complete`) or closed without one
+ * (`close-complete`); a persona without its own commit surface ends with
+ * the owner's publish, `summary-complete` with the next step `commit` or
+ * `done`. Any other marked state is one a verb's finish-verb left on the
+ * workflow mid-lifecycle — its next step a verb or an owner decision or, with
+ * a commit surface, a commit Phase 7 has not made — or a legacy file with no
+ * next step recorded, and the start resumes it. A file without the marker,
+ * or with it off, has not ended.
+ *
+ * A known limit (C109, a rare path): without a commit surface the record does
+ * not tell the lifecycle's own last write from a standalone verb's finish-verb
+ * on the start workflow that selected `commit` or `done` (both write
+ * summary-complete with that next step), so a start re-entered after such a
+ * verb is refused, and the owner archives it once the deliverable is
+ * published; and a legacy lifecycle that ended with no next step recorded is
+ * resumed, as before C109. Telling them apart needs the lifecycle's terminal
+ * write to record its end in a field of its own.
+ */
+export function lifecycleEnded(frontmatter) {
+  if (frontmatter?.terminal_marker !== true) return false;
+  const phase = frontmatter.current_phase;
+  if (phase === 'commit-complete' || phase === 'close-complete') return true;
+  if (capabilityOn('commit_surface')) return false;
+  return phase === 'summary-complete' && ['commit', 'done'].includes(frontmatter.next_step_kind);
+}
+
 // commit_surface (ADR-0063): `close-complete` records a workflow that the
 // persona's /commit closed without a commit (the no-changes close), so the
 // archived record stays distinct from `commit-complete`. That close archives
@@ -3385,6 +3414,12 @@ export async function appendPhase({
   dropVerifyRequest = false,
   // finish-verb's (C176): count the critique run in progress in this write.
   countCritique = false,
+  // C109 — /<persona>:start passes it when it resumes a start workflow:
+  // under this write's own lock, a lifecycle that ended (lifecycleEnded, and
+  // waits for the Stop hook's archive) is refused, writing nothing, and a
+  // terminal marker a verb's finish-verb left mid-lifecycle is turned off in
+  // the write, as clearTerminalMarker does. A file without the marker is open.
+  requireOpen = false,
   event = 'resumed',
   // ADR-0068 Decision 2 (N4) — the command's operation directory, and whether
   // this write opens its operation (`openOperation`, the kind) or closes it
@@ -3413,6 +3448,14 @@ export async function appendPhase({
   if (typeof clearTerminalMarker !== 'boolean') {
     throw new Error(`clearTerminalMarker must be a boolean (got ${typeof clearTerminalMarker})`);
   }
+  if (typeof requireOpen !== 'boolean') {
+    throw new Error(`requireOpen must be a boolean (got ${typeof requireOpen})`);
+  }
+  // The refusal writes nothing: an operation's transport is prepared before
+  // the lock, so a write that may be refused there opens or closes none.
+  if (requireOpen && (openOperation !== undefined || closeOperation || childOperation !== undefined)) {
+    throw new Error('a write that requires an open workflow opens, closes or joins no operation');
+  }
   const nextStepWrite = resolveNextStepWrite(nextStep, clearNextStep);
   const gateFields = ownerGate === undefined ? null : resolveOwnerGateFields({ workflowPath, ownerGate, now });
   const operation = childOperation !== undefined
@@ -3426,6 +3469,14 @@ export async function appendPhase({
   return withOperation(operation, () => withFileLock(workflowPath, async (ownership) => {
     const text = await readFile(workflowPath, 'utf8');
     const { frontmatter, body } = parseWorkflowFile(text);
+    if (requireOpen && frontmatter.terminal_marker === true && lifecycleEnded(frontmatter)) {
+      throw new Error(
+        `append: this workflow's lifecycle has ended (terminal_marker is set, current_phase ` +
+          `${JSON.stringify(frontmatter.current_phase)}, next step ${JSON.stringify(frontmatter.next_step_kind ?? null)}) ` +
+          `and is not resumed (C109); nothing was written. ` +
+          `Archive it (${host === 'codex' ? `$${personaName()}:` : commandPrefix()}resume archive), then start again.`,
+      );
+    }
     const nowIso = isoUtc(now);
     operation.inLock(frontmatter);
 
@@ -3435,7 +3486,9 @@ export async function appendPhase({
     if (nextAction !== undefined) frontmatter.next_action = nextAction;
     applyNextStepWrite(frontmatter, nextStepWrite, { dropVerify: dropVerifyRequest });
     const replacedRunId = gateFields ? applyOwnerGate(frontmatter, gateFields) : null;
-    if (clearTerminalMarker && frontmatter.terminal_marker === true) frontmatter.terminal_marker = false;
+    // C109 — a requireOpen write that got here found the lifecycle open: a
+    // marker a verb left mid-lifecycle is turned off with it.
+    if ((clearTerminalMarker || requireOpen) && frontmatter.terminal_marker === true) frontmatter.terminal_marker = false;
     if (countCritique) countCritiqueRound(frontmatter, body, { env, host, nextStep });
     frontmatter.updated_at = nowIso;
     frontmatter.host_history = [
@@ -8444,6 +8497,7 @@ function cliPrintHelp() {
       '         [--next-step-kind verb|commit|owner-decision|done',
       '          --next-step-confidence HIGH|MEDIUM|LOW [--next-step-verb <verb>]]',
       '         [--clear-next-step true|false] [--clear-terminal-marker true|false]',
+      '         [--require-open true|false]',
       '         [--event created|updated|snapshot|resumed]',
       '    Append a phase note to an existing workflow. Default event=resumed.',
       '    ADR-0063 D6 — the --next-step-* flags replace all three next_step_*',
@@ -8453,6 +8507,11 @@ function cliPrintHelp() {
       '    --clear-terminal-marker true turns off a terminal marker an earlier',
       '    verb left, in the same write: a refine or start that did not converge',
       '    is not complete, so the Stop hook must not archive it (PC2b).',
+      '    --require-open true (C109: the start resume), under the write lock,',
+      '    refuses a workflow whose lifecycle ended (commit-complete or',
+      '    close-complete; without a commit surface, summary-complete with the next',
+      '    step commit or done), writing nothing, and turns off a terminal marker',
+      '    a verb left mid-lifecycle in the write; a file without the marker is open.',
       '',
       '  snapshot --workflow-path <path> --host <host> --trigger pre-compact|stop',
       '           [--status-digest <hex>]',
@@ -8983,6 +9042,8 @@ async function cliRun(subcommand, flags) {
           nextStep: cliNextStep(flags),
           clearNextStep: cliBoolean(flags, 'clear-next-step', false),
           clearTerminalMarker: cliBoolean(flags, 'clear-terminal-marker', false),
+          // C109 — the start resume's: a lifecycle that ended is refused.
+          requireOpen: cliBoolean(flags, 'require-open', false),
           event: flags.event ?? 'resumed',
           // ADR-0068 Decision 2 (N4).
           operationDir: flags['operation-dir'],
