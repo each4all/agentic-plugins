@@ -662,9 +662,18 @@ visual re-critique **UNVERIFIED**, set `CONVERGED=no`, and do NOT claim full
 convergence — a code/text-only pass is not a substitute for the visual re-critique
 on a post-code change.
 
-Graceful degradation: companion missing or exit code 3
-(`peer_cli_not_found` / `peer_unauthenticated` / `peer_invocation_error`)
-→ proceed local-only and record "### Ensemble degraded:" in the body.
+Graceful degradation: when the peer cannot help, proceed local-only; the
+step that settles the run (Phase 2's finalize, or a looping pass's own
+settle) records which of three outcomes it was, with no heading of its own
+for the degradation. No run launched (the companion or the peer's CLI was
+not found, or could not run, before any run): `NO_RUN_REASON` is
+`peer-unavailable`, and the note's first heading is the
+`### Ensemble skipped:` one, naming that reason in its parentheses. A run
+launched and failed (a companion missing at launch, or exit code 3:
+`peer_cli_not_found` / `peer_unauthenticated` / `peer_invocation_error`):
+`settle` records `failed`. A run completed with an empty, unreadable or
+unusable answer: the verdict is `degraded`. A usable answer is synthesized
+as always.
 
 ---
 
