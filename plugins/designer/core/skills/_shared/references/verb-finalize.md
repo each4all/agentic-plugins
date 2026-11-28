@@ -106,6 +106,23 @@ to every reader's rule before any write (strict UTF-8, no NUL byte, text left
 once blanks are trimmed), since the append reads the note only after settle
 has written.
 
+A limit (C148): the block's writes are not one transaction. Settle, the append
+and the last write each land on their own, so a block that stops between them
+leaves a partial write: the run settled, perhaps the note appended, and no
+last write. Only the same finalize run again completes it. Keep the text
+directory as it is, `finalize-run.json` and every file you wrote there with
+it, and the dispatch's directory (and the operation directory, where the block
+has one); fix what the message names, correcting a value it names (after a
+recorded `failed`, `VERDICT` and the note's heading); and run the block again
+with the same `TEXT_DIR` and the same run in `DISPATCH_DIR` (its ledger
+directory when the dispatch's is gone). While the workflow still holds the
+run's recorded result, it settles nothing twice and ends with the last write;
+the note may be appended a second time, as above. A fresh `TEXT_DIR` loses
+the record that binds the rerun to its run, and for a review that launched no
+run records the attempt again, under another id. No such
+failure has been measured since the rerun became idempotent, so this stays a
+documented limit rather than a transaction.
+
 Once the last write succeeded, whatever form it took, the block releases its
 text directory and the dispatch's (`DISPATCH_TEXT_DIR`)
 (ADR-0059 Decision 10): no block, rerun or continuation reads them again, so

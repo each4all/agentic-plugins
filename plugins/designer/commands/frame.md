@@ -454,9 +454,17 @@ records the matching `pending_ensemble` row before spawning the companion
 and writes raw peer output under the hidden peer-run ledger. Synthesize per
 the AGREED / LOCAL-ONLY / PEER-ONLY / CONFLICT base categories.
 
-Graceful degradation: companion missing or exit code 3
-(`peer_cli_not_found` / `peer_unauthenticated` / `peer_invocation_error`)
-→ proceed local-only and record "### Ensemble degraded:" in the body.
+Graceful degradation: when the peer cannot help, proceed local-only; Phase
+2's finalize records which of three outcomes it was, with no heading of its
+own for the degradation. No run launched (the companion or the peer's CLI
+was not found, or could not run, before any run): `NO_RUN_REASON` is
+`peer-unavailable`, and the note's first heading is the
+`### Ensemble skipped:` one, naming that reason in its parentheses. A run
+launched and failed (a companion missing at launch, or exit code 3:
+`peer_cli_not_found` / `peer_unauthenticated` / `peer_invocation_error`):
+`settle` records `failed`. A run completed with an empty, unreadable or
+unusable answer: the verdict is `degraded`. A usable answer is synthesized
+as always.
 
 ---
 
