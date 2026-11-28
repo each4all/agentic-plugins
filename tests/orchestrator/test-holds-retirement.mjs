@@ -514,26 +514,28 @@ describe('done, abort, finalize and the Stop sweep beside holds (CLI and runbook
       });
     }
 
+    // C146 — the Codex mirror's one block, Phases 0-3 in one shell call.
     it(`${name} (Codex mirror): the check runs before the bulk write and releases the admission; the holds retire after set-terminal`, async () => {
       const skill = readFileSync(join(ORCH_ROOT, 'core/skills', name, 'SKILL.md'), 'utf8');
       const blocks = [...skill.matchAll(/^```bash\n([\s\S]*?)^```$/gm)].map((m) => m[1].replaceAll('<orchestrator-plugin-root>', ORCH_ROOT));
-      const [phase1] = blocks.filter((b) => b.includes('admission join'));
-      const [phase3] = blocks.filter((b) => b.includes('set-terminal'));
-      const vars = `MACRO_ID='${macroId}'\nMACRO_PATH='${macroPath}'\n`;
+      const joining = blocks.filter((b) => b.includes('admission join'));
+      strictEqual(joining.length, 1, `${name} SKILL.md: one block joins`);
+      const [block] = joining;
+      ok(block.includes('set-terminal'), 'the joining block sets the marker');
+      const codexTyped = (text) => withArgs(block, text, { line: "ARGS_DIR='<directory from mktemp>'" });
       H.writeProtocol(main, macroId, { writtenBy: 'test' });
       opRecord(main, OP, macroId, 'T2');
-      const refused = runIn(SHELLS[0], vars + phase1);
+      const refused = runIn(SHELLS[0], codexTyped(`--workflow=${macroId}`));
       strictEqual(refused.status, 1, refused.stdout);
       match(refused.stderr, /a persona operation is open in subtask T2's lane/);
       strictEqual((await subtask('T2')).status, 'pending', 'nothing written');
       deepStrictEqual(readdirSync(RL.macroLockPath(main, macroId)).filter((x) => x.startsWith('s-')), [], 'the admission released');
       H.clearOperation(main, macroId, 'T2', OP, { by: 'owner' });
-      const joined = runIn(SHELLS[0], `${vars}${phase1}\necho "ADMISSION=$ADMISSION"`);
-      strictEqual(joined.status, 0, joined.stderr);
-      const id = joined.stdout.match(/^ADMISSION=([0-9a-f]{32})$/m)[1];
-      const closed = runIn(SHELLS[0], `${vars}ADMISSION='${id}'\nREPO_ROOT='${lane}'\n${phase3}`);
+      const closed = runIn(SHELLS[0], codexTyped(`--workflow=${macroId}`));
       strictEqual(closed.status, 0, closed.stderr);
+      strictEqual((await subtask('T2')).status, status);
       strictEqual(existsSync(H.holdsDir(main, macroId)), false, 'retired after the terminal write');
+      deepStrictEqual(readdirSync(RL.macroLockPath(main, macroId)).filter((x) => x.startsWith('s-')), [], 'released after the last write');
     });
 
     // Phase 2 of the Codex mirror is the agent's to run: it routes every
@@ -550,6 +552,11 @@ describe('done, abort, finalize and the Stop sweep beside holds (CLI and runbook
       const runbook = phase2(readFileSync(join(ORCH_ROOT, 'commands', `${name}.md`), 'utf8'));
       ok(/if \(envelope\.archived\) \{[\s\S]*?\} else \{\s*\n\s*process\.stdout\.write\(`  · child \$\{name\} not archivable[^\n]*\n\s*await detachArchive\(childPath\);|if \(envelope\.archived\) \{[\s\S]*?continue;\s*\n\s*\}[\s\S]*?not archivable[^\n]*\n\s*await detachArchive\(childPath\);/.test(runbook),
         `${name}.md sends every envelope that did not archive to detach-archive`);
+      // C146 — the mirror's one block runs Phase 2 as code too: it must route
+      // the same way the prose and the Claude runbook do.
+      const block = readFileSync(join(ORCH_ROOT, 'core/skills', name, 'SKILL.md'), 'utf8').split('## The block')[1] ?? '';
+      ok(/if \(envelope\.archived\) \{[^\n]*\n[^\n]*\n\s*\} else \{\s*\n(?:\s*\/\/[^\n]*\n)*\s*process\.stdout\.write\(`  · child \$\{name\} not archivable \(\$\{envelope\.reason\}\) → detach-archive\\n`\);\n\s*await detachArchive\(childPath\);\n\s*\}/.test(block),
+        `the ${name} skill's block sends every envelope that did not archive to detach-archive`);
     });
   }
 

@@ -9,7 +9,7 @@
 //   fixture (two-byte characters across a pipe's chunk boundary at both
 //   parities).
 // - /orchestrator:finalize and :abort (Phases 0-3, one shell), and their Codex
-//   mirrors (each phase a shell call of its own), close the macro,
+//   mirrors (Phases 0-3, one block in one shell call, C146), close the macro,
 //   and /orchestrator:resume's archive block archives it, each releasing the
 //   macro lock, in bash and zsh.
 //
@@ -25,7 +25,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileTmpDirs } from '../_tmp.mjs';
 import {
-  CODEX_TEXT_BLOCKS, NEXT_BLOCKS, TOPICS, closeFixture, dispatchEndToEnd, nextFixture, phases, resumeArchiveBlock, skillBlocks, withTyped,
+  CODEX_TEXT_BLOCKS, NEXT_BLOCKS, TOPICS, closeBlock, closeFixture, dispatchEndToEnd, nextFixture, phases, resumeArchiveBlock, withTyped,
 } from './_admission-runbooks-fixture.mjs';
 
 const makeDir = fileTmpDirs();
@@ -80,25 +80,14 @@ describe('/orchestrator:finalize, :abort and :resume archive close the macro end
       });
     }
 
-    // The Codex mirrors run each phase in a shell call of its own, the
-    // admission carried from Phase 1's join to Phase 3's release.
-    for (const [name, status] of [['finalize', 'deferred'], ['abort', 'abandoned']]) {
-      it(`${name} (Codex mirror, ${shell}), end to end: Phases 1-3, each a shell call, close the macro and release the macro lock`, { skip: skipped(shell) }, async () => {
-        const blocks = skillBlocks(name);
-        const [phase1] = blocks.filter((b) => b.includes('admission join'));
-        const [phase2] = blocks.filter((b) => b.includes('admission check') && !b.includes('set-terminal'));
-        const [phase3] = blocks.filter((b) => b.includes('set-terminal'));
-        const vars = { MACRO_ID: f.macroId, MACRO_PATH: f.macroPath, REPO_ROOT: f.lane };
-        const joined = f.runIn(shell, `${phase1}\necho "ADMISSION=$ADMISSION"`, vars);
-        strictEqual(joined.status, 0, joined.stderr);
-        const id = joined.stdout.match(/^ADMISSION=([0-9a-f]{32})$/m)?.[1];
-        ok(id, joined.stdout);
-        for (const block of [phase2, phase3]) {
-          const r = f.runIn(shell, block, { ...vars, ADMISSION: id });
-          strictEqual(r.status, 0, r.stderr);
-        }
+    // The Codex mirrors run Phases 0-3 as one block in one shell call (C146),
+    // given only the args file.
+    for (const [name, status, phase] of [['finalize', 'deferred', 'finalized'], ['abort', 'abandoned', 'aborted']]) {
+      it(`${name} (Codex mirror, ${shell}), end to end: the one block closes the macro and releases the macro lock`, { skip: skipped(shell) }, async () => {
+        const closed = f.runIn(shell, withTyped(closeBlock(name), `--workflow=${f.macroId}`));
+        strictEqual(closed.status, 0, closed.stderr);
         const fm = (await f.macro()).frontmatter;
-        deepStrictEqual([fm.plan.subtasks[0].status, fm.terminal_marker], [status, true]);
+        deepStrictEqual([fm.plan.subtasks[0].status, fm.current_phase, fm.terminal_marker], [status, phase, true]);
         deepStrictEqual(f.sessionEntries(), [], 'released after the last write');
       });
     }

@@ -72,7 +72,8 @@
 // reconciling write is bound to the ledger it read (its run id and start).
 // A21-A27 (U7d): next reads the selected subtask again after its join, on both
 // hosts; the Codex done --no-commit block scans for an active child after its
-// join; the Codex finalize and abort check the admission in Phases 2 and 3. M
+// join; the Codex finalize and abort join, close and release in one block
+// (re-anchored by C146). M
 // (U4l, U4m): a prune's claim, named from its run id with a bounded name, is
 // that run id's ledger in every ownership check; the sweep puts back one an
 // interrupted prune left; every prune failure names where the claim is; and
@@ -2074,27 +2075,36 @@ export const MUTATIONS = [
     why: "the Codex done --no-commit does not read the active children again after the join",
     killed_by: /--no-commit reads the active children again after the join/,
   },
+  // C146: the Codex finalize and abort run Phases 0-3 as one block in one
+  // shell call, the admission held from the join to the last line.
   ...['finalize', 'abort'].flatMap((name, i) => [
     {
       id: `A${24 + 2 * i}`, file: `plugins/orchestrator/core/skills/${name}/SKILL.md`, tests: [T_ADMISSION_CLOSE],
-      from: "trap 'release_admission' EXIT\nnode \"<orchestrator-plugin-root>/scripts/state.mjs\" admission check \\\n  --macro \"$MACRO_ID\" --checkout \"$REPO_ROOT\" --admission \"$ADMISSION\" || exit 1\n# ARCHIVE TIMING",
-      to: "trap 'release_admission' EXIT\n# ARCHIVE TIMING",
-      why: `the Codex ${name} sets the macro terminal after its admission was released`,
-      killed_by: new RegExp(`${name} \\(Codex mirror\\): an admission released after Phase 1 stops Phases 2 and 3`),
+      from: `ADMISSION="$(node "<orchestrator-plugin-root>/scripts/state.mjs" admission join \\\n  --macro "$MACRO_ID" --checkout "$REPO_ROOT" --command ${name} --host`,
+      to: `ADMISSION="$(true \\\n  --macro "$MACRO_ID" --checkout "$REPO_ROOT" --command ${name} --host`,
+      why: `the Codex ${name} writes beside a session holding the macro lock`,
+      killed_by: new RegExp(`${name} \\(Codex mirror\\): one block joins, refuses beside a session holding the macro lock`),
     },
     {
       id: `A${25 + 2 * i}`, file: `plugins/orchestrator/core/skills/${name}/SKILL.md`, tests: [T_ADMISSION_CLOSE],
-      from: '--admission "$ADMISSION" || {\n  node "<orchestrator-plugin-root>/scripts/state.mjs" admission release \\\n    --macro "$MACRO_ID" --checkout "$REPO_ROOT" --admission "$ADMISSION"\n  exit 1\n}\n```\n\n---\n\n## Phase 3',
-      to: '--admission "$ADMISSION" || true\n```\n\n---\n\n## Phase 3',
-      why: `the Codex ${name} archives children after its admission was released`,
-      killed_by: new RegExp(`${name} \\(Codex mirror\\): an admission released after Phase 1 stops Phases 2 and 3`),
+      from: "}\ntrap 'release_admission' EXIT\n# ADR-0068 Decision 2, item 8",
+      to: "}\n# ADR-0068 Decision 2, item 8",
+      why: `the Codex ${name} leaves its admission behind on a failure after the bulk write`,
+      killed_by: new RegExp(`${name} \\(Codex mirror\\): a failure after the bulk write releases the admission|${name} \\(Codex mirror\\): one block joins`),
     },
     {
       id: `A${28 + i}`, file: `plugins/orchestrator/core/skills/${name}/SKILL.md`, tests: [T_ADMISSION_CLOSE],
-      from: '--admission "$ADMISSION" || {\n  node "<orchestrator-plugin-root>/scripts/state.mjs" admission release \\\n    --macro "$MACRO_ID" --checkout "$REPO_ROOT" --admission "$ADMISSION"\n  exit 1\n}\n```\n\n---\n\n## Phase 3',
-      to: '--admission "$ADMISSION" || exit 1\n```\n\n---\n\n## Phase 3',
-      why: `the Codex ${name} leaves its admission behind when the Phase 2 check fails on a permission error`,
-      killed_by: new RegExp(`${name} \\(Codex mirror\\): a Phase 2 check that fails on a permission error releases the admission`),
+      from: 'if [ "$STEP2_RC" -ne 0 ]; then',
+      to: 'if false; then',
+      why: `the Codex ${name} sets the macro terminal over a child it failed to archive`,
+      killed_by: new RegExp(`${name} \\(Codex mirror\\): a failure after the bulk write releases the admission`),
+    },
+    {
+      id: `A${32 + i}`, file: `plugins/orchestrator/core/skills/${name}/SKILL.md`, tests: [T_ADMISSION_CLOSE],
+      from: '\n# --- Phase 2: the engineer children, no parent lock held ---\n',
+      to: '\nrelease_admission\n# --- Phase 2: the engineer children, no parent lock held ---\n',
+      why: `the Codex ${name} releases its admission after the bulk write, before the child pass and the terminal write`,
+      killed_by: new RegExp(`${name} \\(Codex mirror\\): one block joins, refuses beside a session holding the macro lock`),
     },
   ]),
   {

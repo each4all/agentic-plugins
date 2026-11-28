@@ -1057,8 +1057,8 @@ export const MUTATIONS = [
     },
     {
       id: `X${31 + i * 4}`, file: `${SKILLS}/${name}/SKILL.md`, tests: [TX],
-      from: 'node "<orchestrator-plugin-root>/scripts/state.mjs" holds-preflight \\\n  --workflow-path "$MACRO_PATH" --engineer-root "$HOLDS_ENGINEER_ROOT" || {\n',
-      to: 'true || {\n',
+      from: 'node "<orchestrator-plugin-root>/scripts/state.mjs" holds-preflight \\\n  --workflow-path "$MACRO_PATH" --engineer-root "$HOLDS_ENGINEER_ROOT" || exit 1\n',
+      to: '',
       why: `the Codex ${name} closes the macro beside an open persona operation`,
       killed_by: new RegExp(`${name} \\(Codex mirror\\): the check runs before the bulk write`),
     },
@@ -2051,18 +2051,27 @@ export const MUTATIONS = [
   },
   {
     id: 'P2', file: `${SKILLS}/finalize/SKILL.md`, tests: [TX],
-    from: "- when `stop-archive` answers with an envelope of `archived: false`, whatever\n  its `reason` (`gate-not-met`, or `held-lane` for a child in a held lane,\n  ADR-0068 Decision 2, item 7), invoke engineer `state.mjs detach-archive`\n  for that child, as `commands/finalize.md` does: that answer is not a\n  failure;\n",
+    from: "- when `stop-archive` answers with an envelope of `archived: false`, whatever\n  its `reason` (`gate-not-met`, or `held-lane` for a child in a held lane,\n  ADR-0068 Decision 2, item 7), it invokes engineer `state.mjs detach-archive`\n  for that child, as `commands/finalize.md` does: that answer is not a\n  failure;\n",
     to: '',
-    why: "the Codex finalize counts the engineer's held-lane answer as a failure and stops before Phase 3, its subtasks already deferred and the child still active",
+    why: "the Codex finalize's Phase 2 prose no longer says a held-lane answer is detached, not a failure: an agent following it stops before Phase 3, its subtasks already deferred (the block's code is P12's)",
     killed_by: /finalize \(Codex mirror\): Phase 2 routes any archived: false from stop-archive/,
   },
   {
     id: 'P3', file: `${SKILLS}/abort/SKILL.md`, tests: [TX],
-    from: "   `state.mjs detach-archive`, and every child whose `stop-archive` answers\n   with an envelope of `archived: false`, whatever its `reason`\n   (`gate-not-met`, or `held-lane` for a child in a held lane, ADR-0068\n   Decision 2, item 7), as `commands/abort.md` does: that answer is not a\n   failure;\n",
-    to: '   `state.mjs detach-archive`, and gate-not-met children too;\n',
-    why: "the Codex abort names only gate-not-met: a held lane's terminal child stops it before Phase 3, its subtasks already abandoned",
+    from: "- when `stop-archive` answers with an envelope of `archived: false`, whatever\n  its `reason` (`gate-not-met`, or `held-lane` for a child in a held lane,\n  ADR-0068 Decision 2, item 7), it invokes engineer `state.mjs detach-archive`\n  for that child, as `commands/abort.md` does: that answer is not a\n  failure;\n",
+    to: "- when `stop-archive` answers `gate-not-met`, it invokes engineer\n  `state.mjs detach-archive` for that child;\n",
+    why: "the Codex abort's Phase 2 prose names only gate-not-met: an agent following it stops on a held lane's terminal child before Phase 3, its subtasks already abandoned (the block's code is P11's)",
     killed_by: /abort \(Codex mirror\): Phase 2 routes any archived: false from stop-archive/,
   },
+  // C146 — the Codex mirror's one block runs Phase 2 as code: its else branch
+  // counting a held lane's answer as a failure strands the close.
+  ...[['P11', 'abort'], ['P12', 'finalize']].map(([id, name]) => ({
+    id, file: `${SKILLS}/${name}/SKILL.md`, tests: [TX],
+    from: '            process.stdout.write(`  · child ${name} not archivable (${envelope.reason}) → detach-archive\\n`);\n            await detachArchive(childPath);\n',
+    to: '            process.stdout.write(`  · child ${name} not archivable (${envelope.reason}) → detach-archive\\n`);\n            failures += 1;\n',
+    why: `the Codex ${name} block counts a held lane's archived: false as a failure and stops before Phase 3, the child still active`,
+    killed_by: new RegExp(`${name} \\(Codex mirror\\): Phase 2 routes any archived: false from stop-archive`),
+  })),
   {
     id: 'P4', file: OPS, tests: [TK],
     from: '    const foreign = lane.laneRoot ? laneRefusal(lane.laneRoot) : null;\n',

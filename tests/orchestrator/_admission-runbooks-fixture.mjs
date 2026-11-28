@@ -295,6 +295,18 @@ export function resumeArchiveBlock() {
 }
 /** The bash blocks of core/skills/<name>/SKILL.md, root filled in. */
 export const skillBlocks = (name) => blocksOf(readFileSync(join(ORCH_ROOT, 'core/skills', name, 'SKILL.md'), 'utf8')).map((b) => b.replaceAll('<orchestrator-plugin-root>', ORCH_ROOT));
+/**
+ * The Codex finalize or abort skill's one block (C146): Phases 0-3, the join,
+ * the bulk write, the child pass and the terminal write in one shell call.
+ */
+export function closeBlock(name) {
+  const blocks = skillBlocks(name).filter((b) => b.includes('admission join'));
+  // Contract: one block joins, and it is the one that sets the marker — a
+  // split into several calls must fail here.
+  strictEqual(blocks.length, 1, `${name} SKILL.md: one block joins`);
+  ok(blocks[0].includes('bulk-subtask-status') && blocks[0].includes('scan-roots') && blocks[0].includes('set-terminal'), `${name} SKILL.md: the joining block runs every phase`);
+  return blocks[0];
+}
 
 /**
  * finalize, abort and resume's fixture: a macro under the main checkout,
@@ -315,6 +327,17 @@ export function closeFixture(makeDir) {
     env: cleanEnv({ HOME: f.dir, AGENTIC_ORCHESTRATOR_ROOT: ORCH_ROOT, AGENTIC_ENGINEER_ROOT: ENGINEER_ROOT }),
   });
   f.macro = async () => readWorkflow(f.macroPath).catch(() => null);
+  /**
+   * An active engineer child of the macro for subtask T1, created by the real
+   * engineer CLI in the lane, on a branch that does not exist (so the close
+   * routes it to detach-archive); returns its workflow file's path.
+   */
+  f.child = () => execFileSync(process.execPath, [
+    ENG_STATE, 'create', '--repo-root', f.lane, '--verb', 'compose', '--host', 'codex', '--persona', 'engineer',
+    '--git-baseline-branch', 'feat/t1', '--git-baseline-head', git(f.lane, 'rev-parse', 'HEAD'), '--status-digest', '',
+    '--profile', 'code', '--original-request', 'admission close child', '--current-phase', 'phase-0-bootstrap',
+    '--next-action', 'Run compose skill', '--parent-workflow', f.macroId, '--originating-subtask', 'T1',
+  ], { encoding: 'utf8', env: cleanEnv({ HOME: f.dir }), stdio: 'pipe' }).trim();
 
   before(() => {
     f.dir = realpathSync(makeDir('admission-close-'));
