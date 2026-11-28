@@ -315,6 +315,17 @@ request instead, with the second block, and leave the active workflow as it is
 (ADR-0067 Decision 8, item 3). When the arguments are empty, or continue that
 workflow, the ordinary resume is the selection: run the first block.
 
+The first block refuses, writing nothing, a start workflow whose lifecycle has
+ended and that the Stop hook has not archived yet (C109): Phase 7 recorded its
+commit or closed without one or, for a persona without a commit surface, the
+lifecycle's last write left the owner's publish (or nothing) as its next step.
+Archive it with `/engineer:resume archive`, then run the start again. A
+terminal marker a verb's own finish-verb left on the workflow mid-lifecycle,
+its next step still open, does not stop it: the block resumes the lifecycle
+and turns the marker off in the same write. Without a commit surface, a verb
+whose finish-verb selected the commit (the owner's publish) or done reads as
+the lifecycle's end, and is refused the same way (a known limit).
+
 ```bash
 ROOT_OVERRIDE="$(printenv 'AGENTIC_ENGINEER_ROOT' || true)"
 CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
@@ -334,10 +345,20 @@ WF_TYPE="$(printf '%s' "$WF_JSON" | node -e 'let s="";process.stdin.on("data",d=
 # D6); the position (verb, phase, next action) is kept. Any other workflow is
 # refused, unwritten: the lifecycle never takes a single-verb workflow into
 # its phase space (ADR-0020 §Sub-decision 4).
+# C109 — a start whose lifecycle ended (not yet archived) is refused too,
+# under the append's own lock, writing nothing: archive it, then start again;
+# a marker a verb left mid-lifecycle is turned off in the write. The flag is a
+# positional parameter ("$@", no array: the block runs in any POSIX shell),
+# passed only to a state.mjs that names it (ADR-0059), so an older install
+# resumes as before.
+set --
+if grep -q -e "'require-open'" "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" 2>/dev/null; then
+  set -- --require-open true
+fi
 if [ "$WF_TYPE" = start ]; then
   node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
     --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
-    --clear-next-step true --event resumed || exit $?
+    --clear-next-step true --event resumed "$@" || exit $?
 else
   echo "✗ The active workflow on this branch is workflow_type=${WF_TYPE}, not start: /${PERSONA}:start does not take a single-verb workflow into its lifecycle." >&2
   echo "  Active workflow: $ACTIVE" >&2

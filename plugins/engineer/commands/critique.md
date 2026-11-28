@@ -361,7 +361,78 @@ there is the evidence to work from, and a check with no evidence (a timeout,
 one cut short or never reached) says nothing about the code. A read that fails
 prints a warning and the verb goes on without them.
 
+The profile reaches the block as a value a program reads, never as text you
+fill into it (C133): `AGENTIC_PROFILE` when a dispatcher exported one (a
+dispatched run, `/orchestrator:next`), else a file you write. When the
+arguments name a profile and `AGENTIC_PROFILE` is unset or empty:
+
+1. Create a private directory for it, and note the path it prints:
+
+   ```bash
+   # Step 1: a private text directory, marked so that the step that reads it
+   # last releases it (ADR-0059 Decisions 9 and 10).
+   ROOT_OVERRIDE="$(printenv 'AGENTIC_ENGINEER_ROOT' || true)"
+   CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
+   [ -n "$CLAUDE_PLUGIN_ROOT" ] || CLAUDE_PLUGIN_ROOT="$(find ~/.claude/plugins/cache/agentic-plugins/'engineer' -mindepth 1 -maxdepth 1 -type d 2>/dev/null | grep -E '/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$' | sort -V | tail -1)"
+   MAKE_KIND='text'
+   MAKE_PARENT=''
+   # ADR-0059 Decision 9: make and mark the directory MAKE_KIND names (text or
+   # op; MAKE_PARENT, when set, for an op nested in it); its path is MADE_DIR.
+   # The fallbacks of Decision 10, item 4 make it the old way: an older
+   # state.mjs, lacking tmpdir-make, and a platform where the make is unsupported
+   # with mktemp -d, a nested op in a parent made the old way with mkdir. A fallback's path is
+   # checked for what a single-quoted shell literal cannot carry, as the make
+   # checks its own. Each status is read in a condition, so errexit changes
+   # nothing here.
+   MADE_DIR=''
+   if grep -q -e "'tmpdir-make'" "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" 2>/dev/null; then
+     if [ -n "${MAKE_PARENT:-}" ]; then
+       MADE_DIR="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" tmpdir-make --kind op --parent "$MAKE_PARENT")" && MAKE_RC=0 || MAKE_RC=$?
+     else
+       MADE_DIR="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" tmpdir-make --kind "$MAKE_KIND")" && MAKE_RC=0 || MAKE_RC=$?
+     fi
+   elif [ -r "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" ]; then
+     MAKE_RC=old
+   else
+     echo "✗ Cannot read $CLAUDE_PLUGIN_ROOT/scripts/state.mjs; no directory was made." >&2
+     exit 1
+   fi
+   case "$MAKE_RC" in
+     0) ;;
+     3|4|old)
+       if [ -n "${MAKE_PARENT:-}" ]; then
+         MADE_DIR="$MAKE_PARENT/op"
+         mkdir -m 700 "$MADE_DIR" || { echo "✗ $MADE_DIR already holds an operation directory, or cannot be made: run from a fresh directory. No directory was made." >&2; exit 1; }
+       else
+         MADE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agentic-$MAKE_KIND.XXXXXX")" || exit 1
+         [ "$MAKE_RC" != 3 ] || echo "agentic-dir make: unsupported on this platform; $MADE_DIR was made with mktemp -d and will not be released" >&2
+       fi
+       node -e 'process.exit(/[\x00-\x1f\x7f\x27]/.test(process.argv[1])?1:0)' "$MADE_DIR" \
+         || { echo "✗ The directory made holds a quote or a control character, which a single-quoted shell literal cannot carry; set TMPDIR to a path without one." >&2; exit 1; }
+       ;;
+     5) echo "✗ TMPDIR (${TMPDIR:-/tmp}) holds a quote or a control character, which a single-quoted shell literal cannot carry; set TMPDIR to a path without one. No directory was made." >&2; exit 1 ;;
+     *) exit 1 ;;
+   esac
+   [ -n "$MADE_DIR" ] || { echo "✗ The make printed no directory; nothing can be written." >&2; exit 1; }
+   printf '%s\n' "$MADE_DIR"
+   ```
+
+2. With your file-writing tool, not the shell, create `profile.txt` in that
+   directory holding the profile alone, ending with one newline.
+
+Then run the block with `TEXT_DIR` set to that directory, or empty when the
+arguments name no profile (the verb's default) or `AGENTIC_PROFILE` names
+one. The block takes the profile from `AGENTIC_PROFILE`, else from
+`profile.txt` (empty: the verb's default; a directory without it stops the
+block, so a profile you meant to write is never dropped), and checks it before
+any write: one word of letters, digits, `.`, `_`, `:` and `-`, not starting with
+`-`. Anything else stops it with nothing written, and the directory is kept
+for the rerun once `profile.txt` is fixed. The block passes the profile to
+`--profile` and into the phase note from its own variable, and releases the
+directory once the append succeeded.
+
 ```bash
+TEXT_DIR='<directory from step 1, or empty>'
 ROOT_OVERRIDE="$(printenv 'AGENTIC_ENGINEER_ROOT' || true)"
 CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
 [ -n "$CLAUDE_PLUGIN_ROOT" ] || CLAUDE_PLUGIN_ROOT="$(find ~/.claude/plugins/cache/agentic-plugins/'engineer' -mindepth 1 -maxdepth 1 -type d 2>/dev/null | grep -E '/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$' | sort -V | tail -1)"
@@ -372,6 +443,22 @@ REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
 ACTIVE="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
 [ -n "$ACTIVE" ] || { echo "✗ No active ${PERSONA} workflow on this branch." >&2; exit 1; }
 VERB='critique'
+case "$TEXT_DIR" in
+  '<directory from step 1'*) echo "✗ TEXT_DIR is not set to the directory step 1 printed (empty when the arguments name no profile); nothing was written." >&2; exit 1 ;;
+esac
+[ -z "$TEXT_DIR" ] || [ -d "$TEXT_DIR" ] || { echo "✗ TEXT_DIR ($TEXT_DIR) is not a directory; nothing was written." >&2; exit 1; }
+[ -z "$TEXT_DIR" ] || [ -f "$TEXT_DIR/profile.txt" ] || { echo "✗ profile.txt in TEXT_DIR ($TEXT_DIR) is missing; write it with the file tool (empty for the default), or leave TEXT_DIR empty. Nothing was written." >&2; exit 1; }
+# C133 — the profile, a value read here, never text in the block: the
+# dispatcher's AGENTIC_PROFILE, else profile.txt the agent wrote in TEXT_DIR,
+# else empty (the verb's default). It is checked before any write, its
+# alphabet spelled out (a bracket range follows the locale).
+PROFILE="${AGENTIC_PROFILE:-}"
+if [ -z "$PROFILE" ] && [ -n "$TEXT_DIR" ]; then
+  PROFILE="$(cat "$TEXT_DIR/profile.txt")" || exit 1
+fi
+case "$PROFILE" in
+  -*|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-]*) echo "✗ The profile (AGENTIC_PROFILE, else profile.txt in TEXT_DIR) is not one word of letters, digits, '.', '_', ':' and '-', not starting with '-' (empty for the default); nothing was written." >&2; exit 1 ;;
+esac
 # ADR-0068 Decision 2, item 7 — this command's operation directory, which
 # every run makes afresh: released here when the block fails (ADR-0059
 # Decision 10, item 1), and otherwise by the finalize after the operation's
@@ -444,12 +531,30 @@ OP_DIR="$MADE_DIR"
 node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
   --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" --verb 'critique' \
   --operation-dir "$OP_DIR" --open-operation verb \
-  --profile "<profile or empty>" \
+  --profile "$PROFILE" \
   --phase-label "Phase 0: Resume into ${VERB}" \
-  --phase-note "Resumed from prior verb. Profile=<...>." \
+  --phase-note "Resumed from prior verb. Profile=${PROFILE:-(default)}." \
   --current-phase phase-0-resume \
   --clear-next-step true \
   --next-action "Run ${VERB} skill" --event resumed || exit $?
+# ADR-0059 Decision 10, item 1 — the append recorded the profile: no block,
+# rerun or continuation reads the directory again (nothing when it is empty).
+RELEASE_PATH="$TEXT_DIR"
+# ADR-0059 Decision 10, item 4: release RELEASE_PATH (nothing when it is
+# empty), cleanup only. On standard error the CLI's own line, or one of these
+# when its result cannot be read; the block's standard output and exit status
+# stay what its own work set, errexit or not.
+if [ -n "${RELEASE_PATH:-}" ]; then
+  if grep -q -e "'tmpdir-release'" "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" 2>/dev/null; then
+    RELEASE_REPORT="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" tmpdir-release --path "$RELEASE_PATH")" || :
+    node -e 'let r=null;try{r=JSON.parse(process.argv[1])}catch{}process.exit(r!==null&&typeof r==="object"&&typeof r.outcome==="string"?0:1)' "$RELEASE_REPORT" 2>/dev/null \
+      || echo "agentic-dir release: the result is unknown; the directory may remain at $RELEASE_PATH or at its .removing- path" >&2
+  elif [ -r "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" ]; then
+    echo "agentic-dir release: no tmpdir-release in this state.mjs; the directory is kept at $RELEASE_PATH" >&2
+  else
+    echo "agentic-dir release: the result is unknown (cannot read $CLAUDE_PLUGIN_ROOT/scripts/state.mjs); the directory may remain at $RELEASE_PATH" >&2
+  fi
+fi
 echo "OP_DIR=$OP_DIR"
 # ADR-0068 Decision 5 — the results a verification step recorded, read
 # against the tree as it is now; nothing when the workflow holds no request.
