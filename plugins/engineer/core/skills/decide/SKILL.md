@@ -489,6 +489,14 @@ ARGS_DIR='<directory mktemp printed>'
 node "<engineer-plugin-root>/scripts/decide-registry.mjs" resolve --args-file "$ARGS_DIR/args.json"
 ```
 
+When this path also writes the persona's workflow (a bootstrap or a resume),
+resolve first, as the command runs Phase 0.5 before its Phase 0.6 write: an
+argument list the resolver rejects (exit 2) or a resolver that fails then
+leaves no new workflow and an existing one untouched, while a registry
+fallback (`registry_fallback: true`, exit 0) goes on. That order is
+best-effort here as the resolution itself is: no command file holds a Codex
+turn to it.
+
 ### Pre-decide: Task Profile
 
 Build the Task Profile per
