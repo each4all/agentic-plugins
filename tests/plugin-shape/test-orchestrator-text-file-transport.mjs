@@ -389,16 +389,34 @@ test('the corpus is the orchestrator package, and the conversions are there (gua
     ],
     'plugins/orchestrator/commands/resume.md': ['--phase-note-file "$TEXT_DIR/note.md"'],
     'plugins/orchestrator/commands/checkpoint.md': ['--summary-file "$TEXT_DIR/summary.txt"'],
-    'plugins/orchestrator/commands/peer-now.md': ['--prompt-file "$PROMPT_FILE"', 'PROMPT_FILE="$(cat "$TEXT_DIR/prompt-path.txt")"'],
+    'plugins/orchestrator/commands/peer-now.md': ['--prompt-file "$PROMPT_FILE"', 'PROMPT_FILE="$TEXT_DIR/prompt.xml"'],
     'plugins/orchestrator/core/skills/resume/SKILL.md': ['--phase-note-file "$TEXT_DIR/note.md"'],
     'plugins/orchestrator/core/skills/checkpoint/SKILL.md': ['--summary-file "$TEXT_DIR/summary.txt"'],
-    'plugins/orchestrator/core/skills/peer-now/SKILL.md': ['--prompt-file "$PROMPT_FILE"'],
+    'plugins/orchestrator/core/skills/peer-now/SKILL.md': ['--prompt-file "$PROMPT_FILE"', 'PROMPT_FILE="$TEXT_DIR/prompt.xml"'],
     'plugins/orchestrator/core/skills/plan/SKILL.md': ['--decision-file <file>', '--architecture-file <file>', '--summary-file <summary file>', '--phase-note-file <note file>', '--original-request-file <file>'],
     'plugins/orchestrator/core/skills/_shared/references/ensemble-protocol.md': ['`--summary-file`'],
     'plugins/orchestrator/core/skills/peer-now/agents/openai.yaml': ['dispatch it with --prompt-file'],
   };
   for (const [f, needles] of Object.entries(uses)) {
     for (const needle of needles) ok(read(f).includes(needle), `${f} passes ${needle}`);
+  }
+  // C132 m4: peer-now dispatches only the prompt.xml the agent wrote, never a
+  // path a shell read from prompt-path.txt (where ~, quotes, a leading space,
+  // CRLF and relative paths were reported as "missing or empty"); a directory
+  // holding only that earlier form is refused with what to do.
+  for (const f of ['plugins/orchestrator/commands/peer-now.md', 'plugins/orchestrator/core/skills/peer-now/SKILL.md']) {
+    const text = read(f);
+    ok(!text.includes('$(cat "$TEXT_DIR/prompt-path.txt")'), `${f} reads no prompt path in a shell`);
+    ok(text.includes('holds prompt-path.txt, the form an earlier release wrote, and no prompt.xml'), `${f} refuses a directory holding only prompt-path.txt`);
+    ok(/which you read with your\s+file-reading tool/.test(text), `${f} has the agent read the --prompt-file`);
+    // Both checks stop the block, and before the run id is allocated; a
+    // prompt.xml written beside a stale prompt-path.txt is dispatched.
+    const guard = text.indexOf('if [ ! -e "$PROMPT_FILE" ] && [ -f "$TEXT_DIR/prompt-path.txt" ]; then');
+    const blank = text.indexOf('grep -q \'[^[:space:]]\' "$PROMPT_FILE" 2>/dev/null || {');
+    const alloc = text.indexOf('new-run-id --prefix peer-now');
+    ok(guard >= 0 && blank > guard && alloc > blank, `${f} checks the prompt before it allocates a run id`);
+    ok(/Nothing was dispatched\." >&2\n  exit 1\nfi\n/.test(text.slice(guard, blank)), `${f} stops on a directory holding only prompt-path.txt`);
+    ok(text.slice(blank, alloc).includes('Nothing was dispatched." >&2; exit 1; }'), `${f} stops on a missing or blank prompt.xml`);
   }
 });
 

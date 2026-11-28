@@ -98,6 +98,8 @@ const read = (p) => {
 };
 
 // Each probe names the surface, where it lives, and the release that ships it.
+// Its token is a string, or a list of spellings any one of which shows the
+// surface (an older and a generated form of the same runbook line).
 const PROBES = Object.freeze({
   orchestrator: [
     ['scripts/state.mjs', "'next-ready'", 'next-ready'],
@@ -114,7 +116,9 @@ const PROBES = Object.freeze({
     ['scripts/state.mjs', "'finish-verb'", 'finish-verb (S3+S4, engineer 0.24.0)'],
     ['scripts/phase7-commit.mjs', "'autopilot'", 'phase7-commit --mode autopilot (S3+S4, engineer 0.24.0)'],
     ['commands/commit.md', '/engineer:commit', 'the /engineer:commit command (S3+S4, engineer 0.24.0)'],
-    ['commands/compose.md', '${AGENTIC_ENGINEER_ROOT:-', 'runbooks that honor AGENTIC_ENGINEER_ROOT (S0)'],
+    // The hand-written resolver (S0), or the one persona-pipeline generates
+    // (ADR-0066), which reads the variable with printenv (C106).
+    ['commands/compose.md', ['${AGENTIC_ENGINEER_ROOT:-', "printenv 'AGENTIC_ENGINEER_ROOT'"], 'runbooks that honor AGENTIC_ENGINEER_ROOT (S0)'],
     ['scripts/peer-runner.mjs', "opts.subcommand === 'settle'", 'peer-runner settle, which settles the peers a step closed on its report left (C127; ADR-0066 PC2b)'],
     ['scripts/state.mjs', "case 'review-accept'", 'the review gate, with the owner\'s review-accept and Phase 7\'s refusal (C163 A1b)'],
   ],
@@ -132,7 +136,7 @@ export async function capabilityProblems(roots) {
     for (const [file, token, what] of PROBES[plugin]) {
       const text = read(join(root, file));
       if (text === null) problems.push(`${plugin} at ${root} has no ${file}, so it lacks ${what}`);
-      else if (!text.includes(token)) problems.push(`${plugin} at ${root} lacks ${what} (${file})`);
+      else if (![token].flat().some((t) => text.includes(t))) problems.push(`${plugin} at ${root} lacks ${what} (${file})`);
     }
   }
   if (roots.engineer) {

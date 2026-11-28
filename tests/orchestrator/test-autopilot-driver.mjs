@@ -786,6 +786,36 @@ describe('C127: the capability floor', () => {
       const problems = await capabilityProblems({ engineer: old });
       strictEqual(problems.length, 1, problems.join('\n'));
       match(problems[0], /lacks peer-runner settle, which settles the peers a step closed on its report left/);
+      writeFileSync(runner, readFileSync(join(ENG, 'scripts', 'peer-runner.mjs'), 'utf8'));
+
+      // C106: the AGENTIC_ENGINEER_ROOT probe accepts the resolver
+      // persona-pipeline generates, with no help from the compatibility
+      // sentence, and the hand-written one an older engineer has; neither form
+      // is refused.
+      const compose = join(old, 'commands', 'compose.md');
+      const current = readFileSync(join(ENG, 'commands', 'compose.md'), 'utf8');
+      const start = current.indexOf("The orchestrator's autopilot driver reads this runbook");
+      const end = current.indexOf('then drop the sentence.\n', start);
+      // Once the engineer drops the sentence, the runbook is already the
+      // generated form.
+      const generated = start >= 0 && end > start
+        ? current.slice(0, start) + current.slice(end + 'then drop the sentence.\n'.length)
+        : current;
+      const LEGACY = '${AGENTIC_ENGINEER_ROOT:-';
+      const PRINTENV = "printenv 'AGENTIC_ENGINEER_ROOT'";
+      ok(!generated.includes(LEGACY) && generated.includes(PRINTENV), 'the generated runbook holds the printenv form only');
+      writeFileSync(compose, generated);
+      deepStrictEqual(await capabilityProblems({ engineer: old }), [], 'the generated resolver passes');
+      const legacy = generated
+        .split(`ROOT_OVERRIDE="$(${PRINTENV} || true)"\n`).join('')
+        .split('CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"').join('CLAUDE_PLUGIN_ROOT="${AGENTIC_ENGINEER_ROOT:-${CLAUDE_PLUGIN_ROOT}}"');
+      ok(legacy.includes(LEGACY) && !legacy.includes(PRINTENV), 'the legacy runbook holds the hand-written form only');
+      writeFileSync(compose, legacy);
+      deepStrictEqual(await capabilityProblems({ engineer: old }), [], 'the legacy resolver passes');
+      writeFileSync(compose, generated.split(PRINTENV).join("printenv 'AGENTIC_OTHER_ROOT'"));
+      const neither = await capabilityProblems({ engineer: old });
+      strictEqual(neither.length, 1, neither.join('\n'));
+      match(neither[0], /lacks runbooks that honor AGENTIC_ENGINEER_ROOT \(S0\) \(commands\/compose\.md\)/);
     } finally {
       rmSync(copy, { recursive: true, force: true });
     }
