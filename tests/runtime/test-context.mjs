@@ -631,6 +631,113 @@ describe('runtime session handoff (ADR-0031)', () => {
     strictEqual(yellow.session_handoff.archive_gate, 'absent');
   });
 
+  // C16 — with a valid projection, check's recommended next action follows the
+  // session handoff's recommended_session; both lines asserted together.
+  it('derives the check next action from the projection\'s recommended session (C16)', async () => {
+    const CONTINUE = 'Continue in the current or a resumed session, as the session handoff recommends; keep artifact pointers available.';
+    const FRESH = 'Start a fresh or resumed session, as the session handoff recommends, before substantial follow-up work; run runtime:context capture first if no handoff artifact exists.';
+    const cases = [
+      { risk: 'yellow', gate: 'not_terminal', session: 'current_or_resumed', action: CONTINUE },
+      { risk: 'yellow', gate: 'ready_to_archive', session: 'fresh_or_resumed', action: FRESH },
+      { risk: 'green', gate: 'ready_to_archive', session: 'current_or_resumed', action: CONTINUE },
+      { risk: 'red', gate: 'not_terminal', session: 'fresh_or_resumed', action: FRESH },
+    ];
+    for (const { risk, gate, session, action } of cases) {
+      const root = newTmp('runtime-check-c16-');
+      const projPath = join(root, 'proj.json');
+      await writeFile(projPath, JSON.stringify(fullProjection({ archive_gate: gate })));
+      const report = await runContext({ command: 'check', repoRoot: root, risk, workflowProjectionFile: projPath });
+      const label = `${risk} + ${gate}`;
+      strictEqual(report.session_handoff.recommended_session, session, label);
+      strictEqual(report.next_session.recommended_action, action, label);
+      const text = formatText(report);
+      ok(text.includes(`recommended next action: ${action}`), label);
+      ok(text.includes(`- recommended session: ${session}`), label);
+    }
+    // A rejected projection keeps the context-risk default.
+    const root = newTmp('runtime-check-c16-bad-');
+    const badPath = join(root, 'bad.json');
+    await writeFile(badPath, '{ not valid json');
+    const degraded = await runContext({ command: 'check', repoRoot: root, risk: 'yellow', workflowProjectionFile: badPath });
+    ok(degraded.projection_error);
+    ok(degraded.next_session.recommended_action.startsWith('Prefer a fresh or resumed session'));
+  });
+
+  // C6 — check and status read the session-handoff envelope through the same
+  // loader as the footer.
+  it('accepts the session-handoff envelope in check and status (C6)', async () => {
+    const root = newTmp('runtime-context-c6-');
+    const envelopePath = join(root, 'envelope.json');
+    await writeFile(envelopePath, JSON.stringify({
+      projection: fullProjection({ archive_gate: 'ready_to_archive' }),
+      status: 'ok',
+      routing: 'commit then /orchestrator:next',
+      gate_failures: [],
+    }));
+    const check = await runContext({ command: 'check', repoRoot: root, risk: 'yellow', workflowProjectionFile: envelopePath });
+    strictEqual(check.projection_error, undefined);
+    strictEqual(check.session_handoff.archive_gate, 'ready_to_archive');
+
+    await runContext({
+      command: 'capture',
+      repoRoot: root,
+      runId: RUN_ID,
+      now: new Date('2026-05-13T00:00:00.000Z'),
+      summary: 'Envelope status test artifact.',
+      risk: 'yellow',
+      nextSessionPrompt: 'Continue from the artifact.',
+    });
+    const status = await runContext({
+      command: 'status',
+      repoRoot: root,
+      runId: RUN_ID,
+      now: new Date('2026-05-13T00:05:00.000Z'),
+      workflowProjectionFile: envelopePath,
+    });
+    strictEqual(status.projection_error, undefined);
+    strictEqual(status.handoff.guidance.session_handoff.archive_gate, 'ready_to_archive');
+
+    const failedPath = join(root, 'failed.json');
+    await writeFile(failedPath, JSON.stringify({ projection: null, status: 'fail_closed', error: 'macro missing field', routing: '/orchestrator:resume' }));
+    const failed = await runContext({ command: 'check', repoRoot: root, risk: 'yellow', workflowProjectionFile: failedPath });
+    ok(/status fail_closed/.test(failed.projection_error), failed.projection_error);
+    strictEqual(failed.session_handoff.archive_gate, 'absent');
+    // F1 — at red the degraded envelope's routing is the fresh handoff's next
+    // command, on check and on status; the explicit flag outranks it.
+    const failedRed = await runContext({ command: 'check', repoRoot: root, risk: 'red', workflowProjectionFile: failedPath });
+    ok(/status fail_closed/.test(failedRed.projection_error), failedRed.projection_error);
+    strictEqual(failedRed.session_handoff.next_command, '/orchestrator:resume');
+    ok(formatText(failedRed).includes('- next command: /orchestrator:resume'));
+    const failedExplicit = await runContext({ command: 'check', repoRoot: root, risk: 'red', workflowProjectionFile: failedPath, routingRecommendation: '/orchestrator:next' });
+    strictEqual(failedExplicit.session_handoff.next_command, '/orchestrator:next');
+    const noneRedPath = join(root, 'none-red.json');
+    await writeFile(noneRedPath, JSON.stringify({ projection: null, status: 'no_active_workflow', routing: '/orchestrator:next', gate_failures: [] }));
+    await runContext({
+      command: 'capture',
+      repoRoot: root,
+      runId: LATER_RUN_ID,
+      now: new Date('2026-05-13T00:10:00.000Z'),
+      summary: 'Red envelope status artifact.',
+      risk: 'red',
+      nextSessionPrompt: 'Continue from the artifact.',
+    });
+    const statusRed = await runContext({
+      command: 'status',
+      repoRoot: root,
+      runId: LATER_RUN_ID,
+      now: new Date('2026-05-13T00:15:00.000Z'),
+      workflowProjectionFile: noneRedPath,
+    });
+    ok(/status no_active_workflow/.test(statusRed.projection_error), statusRed.projection_error);
+    strictEqual(statusRed.handoff.guidance.session_handoff.next_command, '/orchestrator:next');
+
+    // An ok envelope with no projection object is refused, not read as absent.
+    const hollowPath = join(root, 'hollow.json');
+    await writeFile(hollowPath, JSON.stringify({ projection: null, status: 'ok', routing: '/orchestrator:next' }));
+    const hollow = await runContext({ command: 'check', repoRoot: root, risk: 'yellow', workflowProjectionFile: hollowPath });
+    ok(/projection/.test(hollow.projection_error ?? ''), String(hollow.projection_error));
+  });
+
   it('folds the session decision into a status handoff only when a projection is supplied', async () => {
     const root = newTmp('runtime-status-projection-');
     await runContext({

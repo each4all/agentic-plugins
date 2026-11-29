@@ -254,6 +254,9 @@ describe('footer context-state measurement provenance', () => {
     });
     strictEqual(report.context_state, 'red');
     strictEqual(report.context_state_origin, 'caller');
+    // C16 — the artifact stores no action, so the default follows the one
+    // resolved state (the caller's red), not the artifact's recorded green.
+    ok(/^Start a fresh session /.test(report.next_session.action), report.next_session.action);
   });
 
   it('keeps every risk-derived downstream rule reading the resolved value', async () => {
@@ -333,7 +336,7 @@ describe('footer context-state measurement provenance', () => {
       'the one conservative fallback must be a single named constant');
     // Non-vacuity: prove the search pattern CAN match this file at all, so a zero
     // count means "no inline fallbacks" and never "the pattern never matches".
-    ok((source.match(/\?\?\s*CONSERVATIVE_CONTEXT_STATE/g) ?? []).length > 0,
+    ok((source.match(/\bCONSERVATIVE_CONTEXT_STATE\b/g) ?? []).length > 1,
       'the fallback must still be reached through the named constant');
     strictEqual(source.includes('?? context?.contextState'), false,
       'no consumer may re-resolve the context state around the resolver');

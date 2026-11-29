@@ -205,7 +205,7 @@ export async function readStatus(options = {}) {
   // using the artifact's own risk_level as the budget input. Opt-in only: with
   // no --workflow-projection-file the status handoff is unchanged (rollback-safe).
   const projectionRequested = options.workflowProjectionFile != null;
-  const { projection, error: projectionError, unsupportedKind, unsupportedRouting } = projectionRequested
+  const { projection, error: projectionError, unsupportedKind, unsupportedRouting, envelopeRouting } = projectionRequested
     ? await loadWorkflowProjection(options)
     : { projection: null, error: null };
   const sessionHandoff = projectionRequested
@@ -215,8 +215,9 @@ export async function readStatus(options = {}) {
         // runtime-unsupported-kind: prefer the rejected projection's own routing
         // (persona ok-case wiring supplies routing only via the file) before any
         // standalone --routing-recommendation, so the fresh handoff keeps a
-        // next_command.
-        routing: unsupportedRouting ?? options.routingRecommendation ?? null,
+        // next_command. A degraded handoff envelope's routing (C6) comes last:
+        // the recipe passes it as --routing-recommendation, which outranks it.
+        routing: unsupportedRouting ?? options.routingRecommendation ?? envelopeRouting ?? null,
         unsupportedKind: unsupportedKind ?? null,
       })
     : null;
@@ -250,7 +251,7 @@ export async function checkContext(options = {}) {
   // rule). A green check with no projection stays exactly as before
   // (backward-compatible): no session_handoff, default next action.
   const projectionRequested = options.workflowProjectionFile != null;
-  const { projection, error: projectionError, unsupportedKind, unsupportedRouting } = projectionRequested
+  const { projection, error: projectionError, unsupportedKind, unsupportedRouting, envelopeRouting } = projectionRequested
     ? await loadWorkflowProjection(options)
     : { projection: null, error: null };
   const includeSession = projectionRequested || budgetCheck.riskLevel !== 'green';
@@ -260,7 +261,7 @@ export async function checkContext(options = {}) {
         projection,
         // runtime-unsupported-kind: prefer the rejected projection's own routing
         // before any standalone --routing-recommendation (see statusContext).
-        routing: unsupportedRouting ?? options.routingRecommendation ?? null,
+        routing: unsupportedRouting ?? options.routingRecommendation ?? envelopeRouting ?? null,
         unsupportedKind: unsupportedKind ?? null,
       })
     : null;
@@ -274,7 +275,11 @@ export async function checkContext(options = {}) {
     context_budget: budgetCheck.contextBudget,
     artifacts: [],
     next_session: {
-      recommended_action: defaultCheckNextAction(budgetCheck.riskLevel),
+      // C16 — a valid projection's session decision outranks the risk-only
+      // default, so the two lines of the report advise the same session.
+      recommended_action: projection && sessionHandoff
+        ? sessionHandoffNextAction(sessionHandoff.recommended_session, 'check')
+        : defaultCheckNextAction(budgetCheck.riskLevel),
       prompt_pointer: null,
       prompt_preview: null,
     },
@@ -1704,7 +1709,7 @@ export function formatText(report) {
     pushSessionHandoff(lines, report.session_handoff);
   }
   if (report.projection_error) {
-    lines.push('', `workflow projection rejected (degraded to context-risk only): ${report.projection_error}`);
+    lines.push('', `workflow projection rejected (its workflow and archive gate are discarded; any routing kept shows in the session handoff): ${report.projection_error}`);
   }
   if (report.handoff) {
     lines.push('', 'handoff lookup:');
@@ -1896,9 +1901,83 @@ export async function loadWorkflowProjection(options) {
     const text = await readFile(resolve(options.workflowProjectionFile), 'utf8');
     raw = JSON.parse(text);
   } catch (err) {
-    return { projection: null, error: `workflow projection file unreadable or invalid JSON: ${err.message}` };
+    return { projection: null, error: oneLineDiagnostic(`workflow projection file unreadable or invalid JSON: ${err.message}`) };
   }
-  return normalizeProjection(raw);
+  return normalizeProjectionDocument(raw);
+}
+
+// C6 — the session-handoff scripts of the personas and the orchestrator print
+// an envelope, {projection, status, routing, gate_failures} (with `error` on a
+// failure), and the projection inside it is the bounded document above. A file
+// holding that envelope is read as such: an `ok` envelope's projection is
+// validated through normalizeProjection, and any other status carries no
+// projection, so the seam degrades with the status named. A
+// `no_active_workflow` or `fail_closed` envelope still carries the
+// orchestrator's routing, which the documented recipe passes standalone as
+// --routing-recommendation: it comes back as `envelopeRouting`, a fallback an
+// explicit --routing-recommendation outranks, so a fresh handoff keeps its
+// next command. `no_active_branch_context` (a detached HEAD) is reported only:
+// the recipe recommends no next session there, so its routing is not used.
+// The envelope is told apart by its own two keys, neither of which is a
+// projection field; a bare projection goes to normalizeProjection unchanged.
+// The shipped sidecars keep writing the bare projection.
+const HANDOFF_ENVELOPE_FIELDS = new Set(['projection', 'status', 'routing', 'gate_failures', 'error']);
+const HANDOFF_ROUTED_DEGRADED_STATUSES = new Set(['no_active_workflow', 'fail_closed']);
+
+export function normalizeProjectionDocument(raw) {
+  const result = classifyProjectionDocument(raw);
+  // The error is rendered as one line of text output: a key name or status
+  // read from the file must not carry a line break into it.
+  return result.error ? { ...result, error: oneLineDiagnostic(result.error) } : result;
+}
+
+function classifyProjectionDocument(raw) {
+  const isEnvelope = raw !== null && typeof raw === 'object' && !Array.isArray(raw)
+    && Object.hasOwn(raw, 'projection') && Object.hasOwn(raw, 'status');
+  if (!isEnvelope) return normalizeProjection(raw);
+  const unknown = Object.keys(raw).filter((key) => !HANDOFF_ENVELOPE_FIELDS.has(key));
+  if (unknown.length > 0) {
+    return { projection: null, error: `workflow projection envelope has unknown field(s): ${unknown.join(', ')}` };
+  }
+  if (raw.status !== 'ok') {
+    if (typeof raw.status !== 'string') {
+      return { projection: null, error: 'workflow projection envelope status must be a string' };
+    }
+    const error = `workflow projection envelope has status ${raw.status.slice(0, 80)}, not ok; it carries no projection`;
+    const routing = HANDOFF_ROUTED_DEGRADED_STATUSES.has(raw.status) ? singleLineStringOrNull(raw.routing) : null;
+    return routing ? { projection: null, error, envelopeRouting: routing } : { projection: null, error };
+  }
+  if (raw.projection === null || typeof raw.projection !== 'object' || Array.isArray(raw.projection)) {
+    return { projection: null, error: 'workflow projection envelope has status ok but no projection object' };
+  }
+  return normalizeProjection(raw.projection);
+}
+
+// A routing read from an envelope becomes a next command printed on one line:
+// one that is not a non-blank single-line string is not used.
+function singleLineStringOrNull(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (trimmed === '' || /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/.test(trimmed)) return null;
+  return trimmed;
+}
+
+function oneLineDiagnostic(value) {
+  return String(value).replace(/[\u0000-\u001F\u007F-\u009F\u2028\u2029]+/g, ' ').trim().slice(0, 400);
+}
+
+// C16 — the next-session action that follows a session handoff's
+// recommended_session, so a report never pairs "recommended session:
+// current_or_resumed" with an action that says to start a fresh session. The
+// check words the fresh case with capture, since it has no handoff artifact;
+// the footer names no prompt, which its sidecars do not supply.
+export function sessionHandoffNextAction(recommendedSession, surface) {
+  if (recommendedSession === 'fresh_or_resumed') {
+    return surface === 'check'
+      ? 'Start a fresh or resumed session, as the session handoff recommends, before substantial follow-up work; run runtime:context capture first if no handoff artifact exists.'
+      : 'Start a fresh or resumed session, as the session handoff recommends, before substantial follow-up work.';
+  }
+  return 'Continue in the current or a resumed session, as the session handoff recommends; keep artifact pointers available.';
 }
 
 function hostHandoffCommands(runId) {
@@ -2315,7 +2394,7 @@ export function normalizeProjection(raw) {
       // wiring carries routing only inside the projection file (it does not
       // also pass --routing-recommendation standalone), so dropping it here
       // would leave a fresh handoff with no next_command.
-      unsupportedRouting: stringOrNull(raw.routing_recommendation),
+      unsupportedRouting: singleLineStringOrNull(raw.routing_recommendation),
     };
   }
   if (!VALID_ARCHIVE_GATES.has(raw.archive_gate)) {
@@ -2331,6 +2410,12 @@ export function normalizeProjection(raw) {
       return { projection: null, error: `workflow projection ${field} must be a non-empty string` };
     }
     out[field] = value;
+  }
+  // The routing becomes the handoff's routing and next command, each printed
+  // on one line: a routing that would break that line is refused, as an
+  // envelope's degraded routing is (C6).
+  if (singleLineStringOrNull(out.routing_recommendation) === null) {
+    return { projection: null, error: 'workflow projection routing_recommendation must be a single line' };
   }
   if (isOutOfRepoPointer(out.workflow_path)) {
     return {

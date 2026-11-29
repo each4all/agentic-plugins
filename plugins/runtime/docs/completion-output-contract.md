@@ -180,6 +180,33 @@ semantics**, not by copying another persona's mapper.
   proposal's `evidence_pointers`, §4). The renderer single-line-sanitizes it
   (control characters and newlines collapse to spaces): the projection file
   accepts free text, and interpolating it raw could fabricate footer lines.
+- The footer's `next-session action:` is, in order (C16): an explicit
+  `--next-session-action`; the closed line when the completion state is
+  `closed`; the action that follows a valid projection's
+  `recommended_session`, so it advises the same session as the handoff's
+  `recommended session:` line (it outranks a stored context
+  `next_session.recommended_action`, since saved captures mix
+  caller-authored and generated actions); the stored action; and the default
+  for the one resolved context state. The first two tiers win over the
+  projection, so with them the two lines may differ (a closed footer can show
+  `fresh_or_resumed` beside "No next session is required").
+  `runtime:context check` has two branches for its `recommended next
+  action:`: the action that follows a valid projection's
+  `recommended_session`, and otherwise the context-risk default. A projection
+  that was rejected decides nothing for the action on either surface.
+- `--workflow-projection-file` reads either the bare projection or the
+  session-handoff envelope the persona and orchestrator scripts print,
+  `{projection, status, routing, gate_failures}` (with `error` on a failure),
+  in `runtime:context check`, `runtime:context status` and the footer, which
+  share one loader (C6). An envelope with status `ok` has its `projection`
+  validated as a bare one is; any other status carries no projection, and the
+  seam degrades with that status named. A `no_active_workflow` or
+  `fail_closed` envelope still lends its single-line `routing` as the
+  handoff's routing, below an explicit `--routing-recommendation` (the
+  orchestrator recipe passes it as that flag), so a fresh handoff keeps its
+  next command; a `no_active_branch_context` envelope (a detached HEAD) is
+  reported only, and its routing is not used. An envelope key outside those
+  five is rejected. The shipped sidecars keep writing the bare projection.
 - A persona sidecar terminal footer is **generic-marker-free by
   construction**: the sidecar passes state, reason, and recommended next
   work explicitly (and the unblocking next action when blocked). A marker

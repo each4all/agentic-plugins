@@ -4,7 +4,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
 
 import { runConsensus } from './consensus.mjs';
-import { buildHandoffGuidance, evaluateSessionHandoff, loadWorkflowProjection } from './context.mjs';
+import { buildHandoffGuidance, evaluateSessionHandoff, loadWorkflowProjection, sessionHandoffNextAction } from './context.mjs';
 import {
   isLocalizationHost,
   localizeCommandFields,
@@ -103,7 +103,7 @@ export async function runFooter(options = {}) {
   // projection file is supplied the footer degrades to the per-field workflow
   // flags and omits session_handoff entirely (rollback-safe, additive).
   const projectionRequested = options.workflowProjectionFile != null;
-  const { projection, error: projectionError, unsupportedKind, unsupportedRouting } = projectionRequested
+  const { projection, error: projectionError, unsupportedKind, unsupportedRouting, envelopeRouting } = projectionRequested
     ? await loadWorkflowProjection(options)
     : { projection: null, error: null };
   // When a projection was requested but rejected, degrade cleanly: do NOT fall
@@ -125,8 +125,9 @@ export async function runFooter(options = {}) {
         projection,
         // runtime-unsupported-kind: prefer the rejected projection's own routing
         // before any standalone --routing-recommendation, so a fresh handoff on
-        // an unmodelable kind still names the resume command.
-        routing: unsupportedRouting ?? options.routingRecommendation ?? null,
+        // an unmodelable kind still names the resume command. A degraded
+        // handoff envelope's routing (C6) comes after the standalone flag.
+        routing: unsupportedRouting ?? options.routingRecommendation ?? envelopeRouting ?? null,
         unsupportedKind: unsupportedKind ?? null,
       })
     : null;
@@ -137,7 +138,16 @@ export async function runFooter(options = {}) {
     ...workflowArtifacts(workflow),
     ...providedArtifacts,
   ]);
-  const nextSession = normalizeNextSession({ host, context, consensus, options, contextState });
+  const nextSession = normalizeNextSession({
+    host,
+    context,
+    consensus,
+    options,
+    contextState,
+    // C16 — only a valid projection's decision outranks a stored action; a
+    // rejected projection's handoff is a risk-only fallback.
+    projectedSession: projection && sessionHandoff ? sessionHandoff.recommended_session : null,
+  });
   const prHandling = shouldIncludePrHandling(options)
     ? buildPrHandlingReadiness({ contextState, contextMeasurement: contextStateResolution.measurement, options })
     : null;
@@ -467,7 +477,7 @@ export function formatText(report) {
     }
   }
   if (report.projection_error) {
-    lines.push(`workflow projection rejected (degraded to context-state only): ${report.projection_error}`);
+    lines.push(`workflow projection rejected (its workflow and archive gate are discarded; any routing kept shows in the session handoff): ${report.projection_error}`);
   }
   if (report.artifacts?.length) {
     lines.push('artifacts:');
@@ -531,7 +541,6 @@ async function readContextArtifact(repoRoot, options) {
   const recordedState = artifact.context?.risk_level == null
     ? null
     : validateContextState(artifact.context.risk_level);
-  const state = recordedState ?? CONSERVATIVE_CONTEXT_STATE;
   const promptPointer = artifact.next_session?.prompt_pointer
     ? normalizeRepoPointer(repoRoot, artifact.next_session.prompt_pointer)
     : null;
@@ -550,9 +559,12 @@ async function readContextArtifact(repoRoot, options) {
     contextPointer: pointer(repoRoot, contextPath),
     artifacts: normalizeContextArtifacts(repoRoot, artifact.artifacts ?? []),
     nextSession: {
+      // The stored action only, or null: the context-risk default is chosen
+      // by normalizeNextSession from the one resolved state, after a valid
+      // projection's session decision.
       action: artifact.next_session?.recommended_action
         ? requireSingleLine(artifact.next_session.recommended_action, 'context.next_session.recommended_action')
-        : defaultNextAction(state),
+        : null,
       promptPointer,
     },
     lookup: localizeContextLookupCommands(lookup, options.host ?? 'neutral'),
@@ -730,12 +742,19 @@ function defaultRecommendedNextWork() {
   return 'Review the completion result and choose the next command explicitly.';
 }
 
-function normalizeNextSession({ host, context, consensus, options, contextState }) {
+// C16 — precedence: an explicit --next-session-action, then a closed
+// completion state, then a valid projection's recommended_session (which
+// outranks a stored context next_session.recommended_action: saved captures mix
+// caller-authored and generated actions), then the stored action, then the
+// context-risk default.
+function normalizeNextSession({ host, context, consensus, options, contextState, projectedSession = null }) {
   const action = options.nextSessionAction
     ? requireSingleLine(options.nextSessionAction, '--next-session-action')
     : options.completionState === 'closed'
       ? 'No next session is required from this footer evidence.'
-      : context?.nextSession.action ?? defaultNextAction(contextState);
+      : projectedSession
+        ? sessionHandoffNextAction(projectedSession, 'footer')
+        : context?.nextSession.action ?? defaultNextAction(contextState);
   const command = options.nextSessionCommand
     ? requireSingleLine(options.nextSessionCommand, '--next-session-command')
     : context
