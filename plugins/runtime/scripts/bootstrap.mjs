@@ -1192,6 +1192,24 @@ function buildManualPluginRepairs({ effective, probe }) {
   return repairs;
 }
 
+// C15: the selected plugins whose plugin list could not decide on a host (state
+// `unknown` with no version; a Codex `unknown` with a version is the listed but
+// unreadable install the manual repairs above cover). No install is planned for
+// them, and their absence of candidates is not "nothing needed". A host whose CLI
+// is not available is Stage 0's (the CLI first), not an undecided list.
+function buildUndecidedPluginStates({ effective, pluginSet, probe, raw }) {
+  const undecided = [];
+  for (const name of effective.plugins) {
+    for (const host of pluginSet.plugins[name]?.hosts ?? []) {
+      if (!effective.byHost[host].includes(name)) continue;
+      if (raw?.[host]?.status !== 'available') continue;
+      const entry = probe.hosts[host]?.plugins?.[name];
+      if (entry?.state === 'unknown' && !entry.version) undecided.push({ host, plugin: name });
+    }
+  }
+  return undecided;
+}
+
 function buildPluginActionCandidates({ effective, pluginSet, probe }) {
   const actions = [];
   for (const name of effective.plugins) {
@@ -1248,11 +1266,34 @@ async function fetchSettingsPlanHash({ subprocessRunner, cwd, env }) {
   }
 }
 
-function presentPluginManagement({ candidates, planHash, manualRepairs = [] }) {
+// What bootstrap presents when a selected plugin's list could not decide and no hash
+// seals the plan (C15): the settings DRY-RUN, never the executor. It re-probes, plans
+// afresh once the list succeeds, and prints the plan hash the executor then takes;
+// an install planned while the list is still unknown stays blocked there.
+const UNDECIDED_REPROBE_COMMAND = 'runtime:settings --format json';
+
+function presentPluginManagement({ candidates, planHash, manualRepairs = [], undecided = [] }) {
   const base = 'runtime:settings --execute-plugin-management';
+  // The remedy for a listed but unreadable Codex install, presented on either path.
+  const manual = manualRepairs.length > 0 ? { manual_actions: manualRepairs } : {};
+  // C15: with no readable hash, the executor would plan afresh, and a plugin whose
+  // list could not decide may by then read missing: present the re-probe instead.
+  if (planHash.status === 'undecided' || (!planHash.hash && undecided.length > 0)) {
+    return {
+      actions: candidates,
+      ...manual,
+      undecided,
+      plan_hash: null,
+      plan_hash_status: planHash.status,
+      plan_hash_reason: planHash.reason,
+      presented_command: UNDECIDED_REPROBE_COMMAND,
+      note: 'A plugin list did not succeed, so whether the plugins in `undecided` are installed is unknown: no executor command is presented from that. Once the host\'s plugin list succeeds, run the settings dry-run above, review its plan, and carry its plugin_management.plan_hash as --expected-plan-hash to runtime:settings --execute-plugin-management (§1.6).',
+    };
+  }
   return {
     actions: candidates,
-    ...(manualRepairs.length > 0 ? { manual_actions: manualRepairs } : {}),
+    ...manual,
+    ...(undecided.length > 0 ? { undecided } : {}),
     plan_hash: planHash.hash,
     plan_hash_status: planHash.status,
     ...(planHash.reason ? { plan_hash_reason: planHash.reason } : {}),
@@ -2022,9 +2063,15 @@ async function runPlan(ctx, opts) {
 
   const stage0 = buildStage0(probe, raw);
   const candidates = buildPluginActionCandidates({ effective, pluginSet, probe });
+  const undecided = buildUndecidedPluginStates({ effective, pluginSet, probe, raw });
+  // C15: with no candidate, a selected plugin whose list could not decide makes the
+  // plan undecided, not `not-needed`; with candidates, the settings hash is read as
+  // before, and the settings executor blocks an install planned from unknown evidence.
   const planHash = candidates.length > 0
     ? await fetchSettingsPlanHash({ subprocessRunner: ctx.subprocessRunner, cwd: ctx.cwd, env: ctx.env })
-    : { hash: null, status: 'not-needed', reason: 'no plugin-management actions are needed' };
+    : undecided.length > 0
+      ? { hash: null, status: 'undecided', reason: `the plugin list did not succeed for ${undecided.map((u) => `${u.plugin} (${u.host})`).join(', ')}, so whether they are installed is unknown` }
+      : { hash: null, status: 'not-needed', reason: 'no plugin-management actions are needed' };
 
   const completion = reduceCompletion({ pluginSet, selection: effective, steps, proofs: [], hookAttestation: null, probe, runtimeVersion: RUNTIME_VERSION });
   const manifest = buildManifestShape({ selection, probe, steps, choices, history, completion, planHash: planHash.hash });
@@ -2070,7 +2117,7 @@ async function runPlan(ctx, opts) {
     completion,
     steps,
     stage0,
-    plugin_management: presentPluginManagement({ candidates, planHash, manualRepairs: buildManualPluginRepairs({ effective, probe }) }),
+    plugin_management: presentPluginManagement({ candidates, planHash, manualRepairs: buildManualPluginRepairs({ effective, probe }), undecided }),
     value_decisions: valueDecisionRows(standingNow),
     probe,
     warnings,

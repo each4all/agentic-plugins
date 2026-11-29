@@ -4239,6 +4239,83 @@ describe('runtime doctor — session capture readiness (ADR-0044 S4)', () => {
   });
 });
 
+// C15: the Claude list is parsed only when its command succeeded, as the Codex list
+// is (ADR-0034, amendment of 2026-09-15). A failed command's partial stdout used to
+// become list evidence: here it names runtime enabled, which made the readiness row
+// `installed` by "claude plugin list reports enabled". The list's own verdict is now
+// unknown, recorded apart from the plugin's aggregate status, which other evidence (a
+// Codex cache, with no Codex list) can still make available.
+describe('doctor: unknown Claude list evidence stays apart from aggregate availability', () => {
+  const enabledList = 'Installed plugins:\n\n  > runtime@agentic-plugins\n    Version: 0.1.0\n    Scope: user\n    Status: enabled\n';
+  const timedOut = { ok: false, exit_code: null, stdout: enabledList, stderr: '', error_code: 'ETIMEDOUT', timed_out: true };
+  const doctorWith = async (listResult, { independentEvidence, source = true }) => {
+    const root = newTmp('runtime-doctor-claudelist-');
+    const home = newTmp('runtime-doctor-claudelist-home-');
+    if (source) await seedRepo(root);
+    if (independentEvidence) await seedHome(home);
+    return runDoctor({
+      repoRoot: root, homeDir: home, env: {},
+      runner: fakeRunner({ ...defaultRuntimeProbeMap(), 'claude plugin list': listResult }),
+    });
+  };
+  const unknownEvidence = { status: 'unknown', list_command_status: { status: 'blocked', exit_code: null, error_code: 'ETIMEDOUT' } };
+
+  it('a failed list with no independent evidence: no list row, unknown evidence, nothing reads installed', async () => {
+    const report = await doctorWith(timedOut, { independentEvidence: false });
+    strictEqual(report.plugins.runtime.installed.claude_plugin_list, null, 'the partial stdout is not a list row');
+    deepStrictEqual(report.plugins.runtime.installed.claude_list, unknownEvidence);
+    strictEqual(report.plugins.runtime.status, 'source_available');
+    strictEqual(report.readiness_matrix.hosts.claude.installed.status, 'source_available');
+  });
+
+  it('a failed list with independent evidence: aggregate available, the Claude list evidence still unknown', async () => {
+    const report = await doctorWith(timedOut, { independentEvidence: true });
+    strictEqual(report.plugins.runtime.status, 'available', 'the Codex cache still makes the plugin available');
+    deepStrictEqual(report.plugins.runtime.installed.claude_list, unknownEvidence);
+    strictEqual(report.plugins.runtime.installed.claude_plugin_list, null);
+    strictEqual(report.readiness_matrix.hosts.claude.installed.status, 'source_available', 'the Claude row is not proven by the Codex cache');
+  });
+
+  // A consumer checkout: no source tree and no cache, so only the list could have
+  // decided. Its failure leaves the Claude row unverified, never `not_installed`, and
+  // the experience criterion asks for a re-run, not an install.
+  it('a failed list on a consumer checkout (no source, no cache): the Claude row is unverified, not not_installed', async () => {
+    const report = await doctorWith(timedOut, { independentEvidence: false, source: false });
+    const row = report.readiness_matrix.hosts.claude.installed;
+    strictEqual(row.status, 'unverified', JSON.stringify(row));
+    deepStrictEqual(row.list_command_status, unknownEvidence.list_command_status);
+    const criterion = report.experience_parity.criteria.find((item) => item.id === 'host_plugin_availability');
+    ok(/once `claude plugin list` succeeds/.test(criterion.next_step), criterion.next_step);
+    // The aggregate, which nothing else makes available here, is unverified too.
+    strictEqual(report.plugins.runtime.status, 'unverified');
+  });
+
+  it('CONTROL: a successful list that omits runtime on a consumer checkout reads not_installed', async () => {
+    const report = await doctorWith(okResult('Installed plugins:\n\n'), { independentEvidence: false, source: false });
+    strictEqual(report.readiness_matrix.hosts.claude.installed.status, 'not_installed');
+    strictEqual(report.plugins.runtime.status, 'not_installed');
+  });
+
+  it('a successful list reporting a plugin-level load failure blocks the plugin', async () => {
+    const failed = 'Installed plugins:\n\n  > runtime@agentic-plugins\n    Version: 0.1.0\n    Scope: user\n    Status: failed to load\n    Error: boom\n';
+    const report = await doctorWith(okResult(failed), { independentEvidence: true });
+    strictEqual(report.plugins.runtime.status, 'blocked');
+    deepStrictEqual(report.plugins.runtime.installed.claude_list, { status: 'listed' });
+    strictEqual(report.readiness_matrix.hosts.claude.installed.status, 'blocked');
+    ok(report.host_parity.issues.some((issue) => issue.id === 'claude_plugin_failed_to_load' && issue.plugin === 'runtime'));
+  });
+
+  it('CONTROL: a successful list is list evidence: listed for a named plugin, absent for the rest', async () => {
+    const report = await doctorWith(okResult(enabledList), { independentEvidence: false });
+    deepStrictEqual(report.plugins.runtime.installed.claude_list, { status: 'listed' });
+    strictEqual(report.plugins.runtime.installed.claude_plugin_list.status, 'enabled');
+    deepStrictEqual(report.plugins.engineer.installed.claude_list, { status: 'absent' });
+    strictEqual(report.plugins.runtime.status, 'available');
+    strictEqual(report.readiness_matrix.hosts.claude.installed.status, 'installed');
+    strictEqual(report.readiness_matrix.hosts.claude.installed.evidence, 'claude plugin list reports enabled');
+  });
+});
+
 function okResult(stdout = '', stderr = '') {
   return { ok: true, exit_code: 0, stdout, stderr, error_code: null, timed_out: false };
 }

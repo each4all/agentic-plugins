@@ -282,3 +282,56 @@ describe('plugin-management-plan: recommendation computer composes purely (full 
     ok(EXECUTABLE_PLUGIN_CLEANUP_ACTIONS.has('uninstall-retired-plugin'));
   });
 });
+
+// C15: a `claude plugin list` that did not succeed leaves no row, and doctor records
+// the list evidence `unknown`. With no cache either, the planner used to read that as
+// an absence and plan an executable `claude plugin install`, hashed like the plan of a
+// successful empty list. The install is now planned but never executable.
+describe('plugin-management-plan: an install is not executed from unknown Claude list evidence', () => {
+  function factsWithClaudeList(claudeList) {
+    const plugins = {};
+    for (const name of PLUGIN_NAMES) {
+      plugins[name] = { status: 'ok', source: { present: false }, installed: { claude_list: claudeList }, cache: {}, marketplace: { claude: true, codex: true } };
+    }
+    return deepFreeze(plugins);
+  }
+  const claudeInstall = (claudeList, execute = false) => {
+    const plugins = buildPluginPlans(factsWithClaudeList(claudeList), { codexPerPluginVerbList: ['add'], marketplaceRegistration: null });
+    const pluginManagement = buildPluginManagementPlan({ plugins, clis: CLIS_UP, execute, hostFilter: 'all', timeoutMs: 120000 });
+    return pluginManagement.plans.find((plan) => plan.host === 'claude' && plan.action === 'install-plugin' && plan.plugin === 'runtime');
+  };
+
+  it('a failed list: the install is blocked, not executable, in dry run and under execute', () => {
+    for (const execute of [false, true]) {
+      const plan = claudeInstall({ status: 'unknown', list_command_status: { status: 'unknown', exit_code: 1, error_code: null } }, execute);
+      ok(plan, 'the install stays visible in the plan');
+      strictEqual(plan.status, 'blocked');
+      strictEqual(plan.executable, false);
+      ok(/whether this plugin is installed is unknown/.test(plan.reason), plan.reason);
+    }
+  });
+
+  it('CONTROL: a successful list that omits the plugin plans an executable install', () => {
+    const plan = claudeInstall({ status: 'absent' });
+    strictEqual(plan.status, 'planned');
+    strictEqual(plan.executable, true);
+  });
+
+  // §1.6: a hash taken while the list could not decide must not admit the executable
+  // install a later successful empty list plans. A successful list hashes as it did
+  // before C15 (no inventory key on its actions).
+  it('the unknown→absent transition changes the plan hash; a successful list carries no inventory key', () => {
+    const hashFor = (claudeList) => {
+      const plugins = buildPluginPlans(factsWithClaudeList(claudeList), { codexPerPluginVerbList: ['add'], marketplaceRegistration: null });
+      const pluginManagement = buildPluginManagementPlan({ plugins, clis: CLIS_UP, execute: false, hostFilter: 'all', timeoutMs: 120000 });
+      const actions = collectMutationActions({ pluginManagement, pluginCleanup: { plans: [] } });
+      return { hash: computeMutationPlanHash(actions), actions };
+    };
+    const unknown = hashFor({ status: 'unknown', list_command_status: { status: 'unknown', exit_code: 1, error_code: null } });
+    const absent = hashFor({ status: 'absent' });
+    const install = (actions) => actions.find((a) => a.host === 'claude' && a.action === 'install-plugin' && a.plugin === 'runtime');
+    strictEqual(install(unknown.actions).claude_inventory, 'unknown');
+    ok(!Object.hasOwn(install(absent.actions), 'claude_inventory'), 'a successful list hashes as before');
+    notStrictEqual(unknown.hash, absent.hash);
+  });
+});

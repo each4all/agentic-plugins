@@ -695,8 +695,8 @@ export const MUTATIONS = [
   },
   {
     id: 'Z6', file: 'plugins/runtime/scripts/bootstrap.mjs', tests: [T_BOOTSTRAP],
-    from: '    ...(manualRepairs.length > 0 ? { manual_actions: manualRepairs } : {}),\n',
-    to: '',
+    from: '  const manual = manualRepairs.length > 0 ? { manual_actions: manualRepairs } : {};\n',
+    to: '  const manual = {};\n',
     why: 'bootstrap presents no remedy for an unreadable Codex install',
   },
 

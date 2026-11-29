@@ -567,6 +567,69 @@ describe('runtime bootstrap CLI — R0 and executor boundaries', () => {
     ok(spy.calls.every((call) => !call.scriptPath.endsWith('doctor.mjs')), 'plan never reaches for doctor');
   });
 
+  // C15: a `claude plugin list` that exits nonzero after printing every row decided
+  // nothing, so the selected Claude plugins are `unknown`, not installed and not
+  // missing. With no candidate, plan presents a re-probe, not `not-needed` and not
+  // the settings executor without a hash. The control: the same list succeeding.
+  it('a failed Claude plugin list leaves plugin management undecided and presents a re-probe, never the executor', async () => {
+    for (const listOk of [false, true]) {
+      const { home, cwd } = await makeHome();
+      const spy = spySubprocess({ settingsHash: 'e'.repeat(64) });
+      const hosted = hostedRunner();
+      const runner = async (name, args) => {
+        if (!listOk && name === 'claude' && args.join(' ') === 'plugin list') {
+          return { ok: false, exit_code: 1, error_code: null, stdout: claudePluginList(ALL_PLUGINS), stderr: 'error' };
+        }
+        return hosted(name, args);
+      };
+      const plan = await boot({ argv: ['plan', '--bundle', 'base', '--format', 'json'], home, cwd, runner, subprocess: spy.runner });
+      const pm = plan.report.plugin_management;
+      deepStrictEqual(pm.actions, [], `no install candidate either way (listOk=${listOk})`);
+      ok(spy.calls.every((call) => !call.scriptPath.endsWith('settings.mjs')), 'no settings dry-run is read without a candidate');
+      if (listOk) {
+        strictEqual(pm.plan_hash_status, 'not-needed');
+        strictEqual(pm.undecided, undefined);
+        continue;
+      }
+      strictEqual(plan.report.probe.hosts.claude.plugins.runtime.state, 'unknown');
+      strictEqual(pm.plan_hash_status, 'undecided');
+      strictEqual(pm.plan_hash, null);
+      ok(pm.undecided.length > 0 && pm.undecided.every((u) => u.host === 'claude'), JSON.stringify(pm.undecided));
+      ok(pm.undecided.some((u) => u.plugin === 'runtime'));
+      strictEqual(pm.presented_command, 'runtime:settings --format json', 'the dry-run, which re-probes and prints a hash');
+      const text = renderText({ ...plan.report, format: 'text' });
+      ok(!/run: runtime:settings --execute-plugin-management/.test(text), text);
+    }
+  });
+
+  // C15, the mixed plan: Codex candidates exist, the Claude list failed, and the
+  // settings dry-run gives no hash. The executor without a hash would plan afresh, and
+  // by then the undecided Claude plugins may read missing, so the re-probe is presented.
+  // The control: the same plan with a hash presents the executor carrying it.
+  it('a mixed plan with undecided plugins and no settings hash presents a re-probe, not the unhashed executor', async () => {
+    for (const settingsHash of [null, 'd'.repeat(64)]) {
+      const { home, cwd } = await makeHome();
+      const spy = spySubprocess({ settingsHash });
+      const hosted = hostedRunner();
+      const runner = async (name, args) => {
+        const key = `${name} ${args.join(' ')}`;
+        if (key === 'claude plugin list') return { ok: false, exit_code: 1, error_code: null, stdout: '', stderr: 'error' };
+        if (key === 'codex plugin list --json') return okOut(codexPluginList(ALL_PLUGINS.filter((n) => n !== 'attention')));
+        return hosted(name, args);
+      };
+      const plan = await boot({ argv: ['plan', '--bundle', 'base', '--format', 'json'], home, cwd, runner, subprocess: spy.runner });
+      const pm = plan.report.plugin_management;
+      ok(pm.actions.some((a) => a.host === 'codex' && a.plugin === 'attention'), JSON.stringify(pm.actions));
+      ok(pm.undecided.some((u) => u.host === 'claude'), JSON.stringify(pm.undecided));
+      if (settingsHash) {
+        strictEqual(pm.presented_command, `runtime:settings --execute-plugin-management --expected-plan-hash ${settingsHash}`);
+      } else {
+        strictEqual(pm.presented_command, 'runtime:settings --format json');
+        ok(!/run: runtime:settings --execute-plugin-management/.test(renderText({ ...plan.report, format: 'text' })));
+      }
+    }
+  });
+
   it('#8 — plan + verify leave every host-config sentinel byte-identical', async () => {
     const { home, cwd } = await makeHome({ satisfied: true });
     const spy = spySubprocess({ settingsHash: 'b'.repeat(64) });

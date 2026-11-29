@@ -223,6 +223,9 @@ function buildPluginPlans(plugins, { codexPerPluginVerbList = [], marketplaceReg
     // (machine-bootstrap-contract.md §1.1).
     const sourceExists = plugin.source?.present === true;
     const claudeInstalled = plugin.installed?.claude_plugin_list ?? null;
+    // C15: a `claude plugin list` that did not succeed decided nothing, so a missing
+    // row is not an absence (doctor's `installed.claude_list`).
+    const claudeListUnknown = plugin.installed?.claude_list?.status === 'unknown';
     const claudeCacheLatest = plugin.cache?.claude?.latest ?? null;
     const codexCacheLatest = plugin.cache?.codex?.latest ?? null;
     const codexTmpMarketplace = plugin.cache?.codex_tmp_marketplace ?? null;
@@ -289,6 +292,7 @@ function buildPluginPlans(plugins, { codexPerPluginVerbList = [], marketplaceReg
         sourceExists,
         marketplace: plugin.marketplace,
         claudeInstalled,
+        claudeListUnknown,
         claudeCacheLatest,
         codexCacheLatest,
         codexTmpMarketplace,
@@ -317,7 +321,7 @@ function summarizeSingleManifest(manifest) {
   };
 }
 
-function pluginRecommendations({ name, sourceVersion, catalogClaudeVersion = null, catalogCodexRef = null, catalogListsCodexEntry = false, codexCurrentness = null, codexInstalledFactVersion = null, sourceExists = false, marketplace, claudeInstalled, claudeCacheLatest, codexCacheLatest, codexTmpMarketplace, codexResolved = null, codexPerPluginVerbList = [] }) {
+function pluginRecommendations({ name, sourceVersion, catalogClaudeVersion = null, catalogCodexRef = null, catalogListsCodexEntry = false, codexCurrentness = null, codexInstalledFactVersion = null, sourceExists = false, marketplace, claudeInstalled, claudeListUnknown = false, claudeCacheLatest, codexCacheLatest, codexTmpMarketplace, codexResolved = null, codexPerPluginVerbList = [] }) {
   const recommendations = [];
   // `add` is the per-plugin install verb and the threshold for recognizing the
   // surface; enumerate only the observed verbs so strings never overclaim.
@@ -371,6 +375,9 @@ function pluginRecommendations({ name, sourceVersion, catalogClaudeVersion = nul
       argv: command.argv,
       executable: true,
       detail: 'Dry-run by default; add --execute-plugin-management to run this allowlisted host-native plugin command.',
+      // C15: kept on the recommendation (and so in the plan hash) for the executor's
+      // classification, which refuses an install whose need is unknown.
+      ...(claudeListUnknown ? { claude_inventory: 'unknown' } : {}),
     });
   } else if (claudeCurrentnessTarget && claudeVersion && semverCompare(String(claudeVersion), String(claudeCurrentnessTarget)) < 0) {
     const command = buildPluginCommand({ host: 'claude', action: 'update-plugin', name });
@@ -666,6 +673,7 @@ function buildPluginManagementCandidates({ plugins, clis, hostFilter, launches =
         detail: recommendation.detail,
         next_step: recommendation.next_step ?? null,
         evidence: recommendation.evidence ?? null,
+        ...(recommendation.claude_inventory ? { claude_inventory: recommendation.claude_inventory } : {}),
       };
       const status = classifyPluginManagementPlan({ recommendation, hostFilter, clis, launches });
       plans.push({ ...basePlan, ...status });
@@ -933,6 +941,17 @@ function classifyPluginManagementPlan({ recommendation, hostFilter, clis, launch
       reason: `claude plugin CLI is ${cli.plugin.status}`,
     };
   }
+  // C15, after the CLI checks, whose reason is the more basic one: no row and no
+  // cache, but the Claude list did not succeed, so whether the plugin is installed
+  // is unknown, and an install planned from that is never executed.
+  if (recommendation.host === 'claude' && recommendation.action === 'install-plugin' && recommendation.claude_inventory === 'unknown') {
+    return {
+      status: 'blocked',
+      executable: false,
+      reason: 'claude plugin list did not succeed, so whether this plugin is installed is unknown; no install runs from it',
+      next_step: 'Re-run runtime:doctor once `claude plugin list` succeeds, then plan again.',
+    };
+  }
   if (
     recommendation.host === 'claude'
       && ['install-plugin', 'update-plugin'].includes(recommendation.action)
@@ -984,7 +1003,14 @@ function collectMutationActions({ pluginManagement, pluginCleanup }) {
     if (!EXECUTABLE_PLUGIN_ACTIONS.has(plan.action)) continue;
     if (!plan.argv?.command || !Array.isArray(plan.argv?.args)) continue;
     if (plan.status === 'skipped' || plan.status === 'deduplicated') continue;
-    actions.push({ area: 'plugin-management', host: plan.host, plugin: plan.plugin ?? null, action: plan.action, command: plan.argv.command, args: plan.argv.args, launch: launchArgvOf(plan) });
+    actions.push({
+      area: 'plugin-management', host: plan.host, plugin: plan.plugin ?? null, action: plan.action, command: plan.argv.command, args: plan.argv.args, launch: launchArgvOf(plan),
+      // C15: an install planned while the Claude list could not decide is hashed apart
+      // from the same install a later successful list plans, so a hash taken over the
+      // unknown plan never admits the executable one (§1.6). Absent otherwise, so a
+      // successful list hashes as before.
+      ...(plan.claude_inventory ? { claude_inventory: plan.claude_inventory } : {}),
+    });
   }
   for (const plan of pluginCleanup?.plans ?? []) {
     if (!EXECUTABLE_PLUGIN_CLEANUP_ACTIONS.has(plan.action)) continue;
