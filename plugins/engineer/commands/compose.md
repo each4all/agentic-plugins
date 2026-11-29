@@ -23,14 +23,6 @@ version in the plugin cache. Keep those opening lines when you run a block: a
 shell variable does not outlive a Bash call.
 <!-- pipeline:end plugin-root -->
 
-The orchestrator's autopilot driver reads this runbook to check that the
-installed engineer honors `AGENTIC_ENGINEER_ROOT`: it looks for the
-`${AGENTIC_ENGINEER_ROOT:-…}` spelling the blocks used before they were
-generated, which now read the variable with `printenv`. Keep this sentence
-while any orchestrator release an owner may still run, or roll back to,
-probes for that spelling: first ship a probe that accepts the generated
-form, then drop the sentence.
-
 ---
 
 ## Phase 0 — Workflow continuity (per ADR-0011 §5)

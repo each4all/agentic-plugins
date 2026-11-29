@@ -245,9 +245,7 @@ subtasks: PC3 (what follows) and PC3b (the rest, listed last):
   their ensemble type by profile as founder's critique does: the block
   assigns the default profile's type and the prose has the agent set the
   other there; with several investigate profiles both note headings name the
-  profile. `compose.md` keeps an authored sentence with the
-  `${AGENTIC_ENGINEER_ROOT:-` spelling the orchestrator's autopilot probe
-  reads, until that probe accepts the generated resolver.
+  profile.
 - **Still hand-maintained, converged in PC3b:** engineer's `commit`
   runbook, its skills other than checkpoint, peer-now and resume, and its
   references (its `start` runbook, its skills, its `commit`, its session
