@@ -110,7 +110,25 @@ export async function probeMachineHostState({
 
   // Parse the installed lists AND the marketplace-registration output from the raw stdout
   // BEFORE it is scrubbed — the raw blobs never leave this module (§1.1, peer #12).
-  const claudePluginList = parseClaudePluginList(claudeRaw.plugin?.stdout ?? '');
+  // C15: the Claude list is gated on its command as the Codex list is (ADR-0034,
+  // amendment of 2026-09-15). A command that did not succeed (a timeout, a nonzero
+  // exit, a signal end) is never parsed: its partial stdout is not evidence of an
+  // install. It yields no rows, and its outcome travels beside them as unknown list
+  // evidence, which consumers keep apart from a definite absence. A Claude CLI that
+  // is not present at all (its version probe found no executable, ENOENT) ran no
+  // list: `host_unavailable`, not unknown. Any other failure to run it (a timeout,
+  // a signal, EACCES, a C180 launch failure) may hide an install, so it stays unknown.
+  const claudePluginListCommand = listCommandOutcome(claudeRaw.plugin);
+  let claudeListStatus = 'unknown';
+  if (claudePluginListCommand.status === 'available') claudeListStatus = 'available';
+  else if (claudeRaw.status !== 'available' && claudeRaw.version?.error_code === 'ENOENT') claudeListStatus = 'host_unavailable';
+  const claudePluginListEvidence = {
+    status: claudeListStatus,
+    command: claudePluginListCommand,
+  };
+  const claudePluginList = claudePluginListEvidence.status === 'available'
+    ? parseClaudePluginList(claudeRaw.plugin?.stdout ?? '')
+    : {};
   const codexPluginList = parseCodexPluginList(codexRaw.plugin_list);
   // §1.2 registration identity + §1.4.1 catalog currentness are two SEPARATE facts
   // (peer #1): parse the host-native registration list, then read the catalog AT the
@@ -142,6 +160,7 @@ export async function probeMachineHostState({
     codex: scrubCliRaw(codexRaw),
     caches,
     claudePluginList,
+    claudePluginListEvidence,
     codexPluginList,
     installed: normalizeInstalledRows({ claudePluginList, codexPluginList }),
     marketplaceRegistration: {
@@ -237,8 +256,11 @@ async function inspectCli(name, { versionArgs, helpArgs, extraHelpArgs = null, f
     ? await runner(name, marketplaceFallbackArgs, { cwd, env, timeoutMs })
     : skipped('not requested');
   const auth = name === 'claude' ? parseClaudeAuth(authRaw, env) : parseCodexAuth(authRaw);
+  // C15: a Claude `plugin list` that did not succeed is no evidence of a feature
+  // either; its partial output and error text never reach the feature detection.
+  const claudeListText = pluginRaw.ok ? `${pluginRaw.stdout}\n${pluginRaw.stderr}` : '';
   const featureText = name === 'claude'
-    ? `${help.stdout}\n${help.stderr}\n${extraHelp.stdout}\n${extraHelp.stderr}\n${pluginRaw.stdout}\n${pluginRaw.stderr}\n${pluginSurfaceRaw.stdout}\n${pluginSurfaceRaw.stderr}`
+    ? `${help.stdout}\n${help.stderr}\n${extraHelp.stdout}\n${extraHelp.stderr}\n${claudeListText}\n${pluginSurfaceRaw.stdout}\n${pluginSurfaceRaw.stderr}`
     : `${help.stdout}\n${help.stderr}\n${extraHelp.stdout}\n${extraHelp.stderr}\n${pluginRaw.stdout}\n${pluginRaw.stderr}`;
   const pluginRootHelpText = `${pluginRootHelpRaw.stdout}\n${pluginRootHelpRaw.stderr}`;
   const featureSurface = name === 'claude'
