@@ -8,11 +8,10 @@
 
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { constants as fsConstants, realpathSync } from 'node:fs';
+import { constants as fsConstants } from 'node:fs';
 import { access, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { RUNTIME_VERSION } from './version.mjs';
 import { sanitizeValue } from './lib/sanitize.mjs';
 import { inspectInstalledReceivers } from './lib/receiver-inventory.mjs';
@@ -56,6 +55,7 @@ import { parseCodexCatalogTarget, selectInstalledCacheDir } from './lib/codex-in
 import { expandArgsFile } from './lib/args-file.mjs';
 import { exitAfterFlush } from './lib/exit-after-flush.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
+import { callerHostOf, hostTrees, realOrResolvedPath, rootOwnership, selfPathOf } from './lib/caller-host.mjs';
 import { isHostCli, resolveHostLaunch, unresolvedLaunchResult } from './lib/host-cli-launch.mjs';
 
 export { RUNTIME_VERSION };
@@ -3796,26 +3796,19 @@ const ENGINEER_ROOT_ENV_OVERRIDE = 'AGENTIC_ENGINEER_ROOT';
 
 // Each host keeps its installed plugins in a versioned cache (ADR-0061
 // §Decision 3). The Codex marketplace clone tracks the repository's main
-// branch and is never a candidate.
+// branch and is never a candidate. The trees that make code a host's, never a
+// checkout, come from lib/caller-host.mjs, which consensus shares (C49).
 function engineerHostLayout(env, home) {
   const codexHome = resolveCodexHome(env, home);
+  const trees = hostTrees({ env, home });
   return {
     claude: {
-      // The trees a host installs into and clones marketplaces into. Code
-      // under them is that host's, never a checkout. Only these trees: a
-      // checkout elsewhere under the host's home is still a checkout.
-      roots: [
-        join(home, '.claude', 'plugins', 'cache'),
-        join(home, '.claude', 'plugins', 'marketplaces'),
-      ],
+      roots: trees.claude.roots,
       base: join(home, '.claude', 'plugins', 'cache', 'agentic-plugins', 'engineer'),
       manifest: join('.claude-plugin', 'plugin.json'),
     },
     codex: {
-      roots: [
-        join(codexHome, 'plugins', 'cache'),
-        join(codexHome, '.tmp', 'marketplaces'),
-      ],
+      roots: trees.codex.roots,
       base: join(codexHome, 'plugins', 'cache', 'agentic-plugins', 'engineer'),
       manifest: join('.codex-plugin', 'plugin.json'),
     },
@@ -3830,59 +3823,6 @@ async function isReadableFile(path) {
   } catch {
     return false;
   }
-}
-
-// Canonical form: the nearest existing ancestor is realpath'd and the rest
-// re-appended, so a symlinked prefix (macOS /var -> /private/var, a symlinked
-// ~/.codex) compares equal on both sides even when the tail does not exist.
-// The resolved engineer root is returned canonical too: engineer's CLIs compare
-// argv[1] with Node's canonical module path and silently do nothing when a
-// symlink makes the two differ.
-function realOrResolvedPath(path) {
-  let head = resolve(path);
-  const tail = [];
-  for (;;) {
-    try {
-      return join(realpathSync(head), ...tail.reverse());
-    } catch {
-      const parent = dirname(head);
-      if (parent === head) return resolve(path);
-      tail.push(basename(head));
-      head = parent;
-    }
-  }
-}
-
-function isStrictlyWithin(child, parent) {
-  const rel = relative(parent, child);
-  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
-}
-
-// The length of the most specific root in `roots` that holds `path`, compared
-// both as spelled and canonically (a path reached through a symlink, or a tree
-// symlinked elsewhere, still counts); 0 when none holds it.
-function rootOwnership(path, roots) {
-  const spelled = resolve(path);
-  const canonical = realOrResolvedPath(path);
-  let best = 0;
-  for (const root of roots) {
-    const spelledRoot = resolve(root);
-    const canonicalRoot = realOrResolvedPath(root);
-    if (isStrictlyWithin(spelled, spelledRoot)) best = Math.max(best, spelledRoot.length);
-    if (isStrictlyWithin(canonical, canonicalRoot)) best = Math.max(best, canonicalRoot.length);
-  }
-  return best;
-}
-
-// 'codex' | 'claude' when doctor itself runs from that host's install cache or a
-// marketplace clone, else null (a checkout). When both hosts' trees hold it, the
-// more specific root wins.
-function doctorHostOf(selfPath, hosts) {
-  if (!selfPath) return null;
-  const codex = rootOwnership(selfPath, hosts.codex.roots);
-  const claude = rootOwnership(selfPath, hosts.claude.roots);
-  if (codex === 0 && claude === 0) return null;
-  return codex >= claude ? 'codex' : 'claude';
 }
 
 // The engineer install in one host cache: absent, installed without a readable
@@ -3941,15 +3881,8 @@ async function newestEngineerInstall({ base, manifest }) {
 // 'env-override', 'claude-cache', 'codex-cache', 'sibling-monorepo' or null.
 export async function locateInstalledEngineerRoot({ env = process.env, home = homedir(), selfUrl = import.meta.url } = {}) {
   const hosts = engineerHostLayout(env, home);
-  let selfPath = null;
-  if (typeof selfUrl === 'string' && selfUrl.length > 0) {
-    try {
-      selfPath = fileURLToPath(selfUrl);
-    } catch {
-      selfPath = null;
-    }
-  }
-  const caller = doctorHostOf(selfPath, hosts);
+  const selfPath = selfPathOf(selfUrl);
+  const caller = callerHostOf(selfPath, hosts);
   const callerHost = caller ?? 'checkout';
 
   const override = env[ENGINEER_ROOT_ENV_OVERRIDE];

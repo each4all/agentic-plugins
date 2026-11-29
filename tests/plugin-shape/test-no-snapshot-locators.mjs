@@ -48,6 +48,14 @@ const MOVED_BY_S2 = [
   'plugins/runtime/scripts/lib/peer-execution-context.mjs',
 ];
 
+// The host trees runtime's caller detection reads. doctor's copy moved here
+// (C49) so consensus finds the companion from the host it runs on with the
+// same rule; doctor.mjs, still in MOVED_BY_S2, now imports it and names the
+// clone only in comments.
+const HOST_TREES = [
+  'plugins/runtime/scripts/lib/caller-host.mjs',
+];
+
 const OBSERVATION = [
   'plugins/runtime/scripts/lib/machine-probe.mjs',
 ];
@@ -107,6 +115,7 @@ describe('ADR-0061 §Decision 3 — the Codex marketplace clone is never a disco
       'plugins/image/scripts/compose-dispatch.mjs',
       ...MOVED_BY_S2,
       ...MOVED_BY_S3,
+      ...HOST_TREES,
       ...OBSERVATION,
     ]) {
       ok(files.includes(path), `${path} is not in the scanned corpus`);
@@ -121,7 +130,10 @@ describe('ADR-0061 §Decision 3 — the Codex marketplace clone is never a disco
     // else carries it.
     // Contract: codeLines() below excuses this exact line from the clone scan —
     // carried by any other file, it would hide a real clone locator there.
-    deepStrictEqual(using, MOVED_BY_S2.filter((path) => !path.endsWith('peer-execution-context.mjs')).sort());
+    deepStrictEqual(using, [
+      ...MOVED_BY_S2.filter((path) => !path.endsWith('peer-execution-context.mjs') && !path.endsWith('runtime/scripts/doctor.mjs')),
+      ...HOST_TREES,
+    ].sort());
   });
 
   it('only the machine-probe observation references the clone', () => {

@@ -425,9 +425,15 @@ export const MUTATIONS = [
   },
   {
     id: 'X4', file: PEC, tests: [T_PEC],
-    from: "    if (!manifest.ok || manifest.json?.name !== 'companions') continue;",
-    to: '    if (!manifest.ok) continue;',
+    from: "    if (json.name !== 'companions') continue;",
+    to: '    if (!json) continue;',
     why: "a cache directory holding another plugin's manifest is accepted",
+  },
+  {
+    id: 'X4b', file: PEC, tests: [T_PEC],
+    from: '      unreadable.push({ path: manifestPath, source, invalid: `the companions manifest cannot be read (${code})` });',
+    to: '      void code;',
+    why: 'an install whose manifest cannot be read or parsed is taken for absent, and the lookup crosses hosts (ADR-0061 Decision 3)',
   },
   {
     id: 'X5', file: PEC, tests: [T_PEC],
