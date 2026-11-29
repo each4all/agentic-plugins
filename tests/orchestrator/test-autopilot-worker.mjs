@@ -932,3 +932,15 @@ describe('the worker rules follow the run\'s verification offer', () => {
     deepStrictEqual(off.filter((l) => /^\d\. /.test(l)).map((l) => l[0]), ['1', '2', '3', '4', '5', '6']);
   });
 });
+
+// C173: rule 3 names the commit step's subject files, never the suggested
+// subject, which --mode autopilot refuses (ADR-0028 §P6, note of 2026-11-04).
+describe('rule 3 sends a commit subject to its subject file, never the suggestion', () => {
+  for (const stepKind of ['verb', 'commit']) {
+    it(`${stepKind} step`, () => {
+      const three = W.systemAppend({ runId: 'autopilot-x', seq: 3, stepKind }).split('\n').find((l) => l.startsWith('3. '));
+      strictEqual(three, '3. Ceremony prompts resolve by default: take the recommendation, present in batch. A commit subject is not one: on the /engineer:commit step write each commit\'s subject to its subject file (subject.txt, or subject-<n>.txt per commit of a split) as its runbook says, never the suggested subject.');
+      ok(!/use the suggested conventional subject/.test(three), three);
+    });
+  }
+});

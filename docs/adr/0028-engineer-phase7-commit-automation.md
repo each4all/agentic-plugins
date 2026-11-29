@@ -396,24 +396,25 @@ autopilot landing since Macro 2 had its title rewritten by hand.
   multi-package commit plans only the commits still to make. It checks those
   as any execute does, and it checks the workflow's commits already landed
   in `baseline..HEAD` as the recovery path does.
-- **Limits.** The autopilot worker's system prompt (the orchestrator's
-  `worker.mjs`) still tells a step to "use the suggested conventional
-  subject". That is another package's text, left for a change of its own.
-  The runbook's Autopilot section names that instruction and the banner below,
-  and says it governs; a suggestion written verbatim is refused when it is
-  the topic cut short. A refusal writes
+- **What the worker reads.** Every text the commit worker reads under
+  autopilot names the subject files, never the suggested subject: the
+  autopilot worker's system prompt (the orchestrator's `worker.mjs`, rule
+  3), the commit banner (`state.mjs`'s commit rules), plan mode's note (run
+  under an autopilot run, which on a clean tree names no file and points
+  the recovery, the close and the staging-set gate at `--mode autopilot`)
+  and the messages of a split that lacks one commit's subject file. Interactively they keep the `--suggested-subjects`
+  shortcut. The runbook's Autopilot section still says it governs where an
+  older release's worker or banner says otherwise. A recovery whose landed
+  subjects are refused prints the refusal alone, not the A2 fast-path's
+  banner. Interactively a landed commit's warning names only the fix its
+  failures give: the corrected subject, a summary after the type and scope
+  named, or a split. *Amended 2026-11-28 (C173): [history](history/0028-engineer-phase7-commit-automation.md#implementation-note-2026-11-28--the-worker-reads-the-subject-files-c173).*
+- **Limits.** A refusal writes
   nothing, so a workflow that an interactive verb left terminal keeps its
   marker. That is rare: Stop archives such a workflow once HEAD moves. The
   scopes accepted are `packageScope`'s spellings; two packages whose last
   segments collide outside `plugins/` both accept the bare segment, as
-  `packageScope` itself does. The autopilot banner (`state.mjs`'s commit rules) still says
-  that `--mode autopilot` "commits with the suggested subjects". `state.mjs`
-  is generated into every persona, so correcting that sentence would release
-  designer and founder for a text neither prints. The runbook's Autopilot
-  block is the instruction that counts. A worker that follows the banner
-  alone gets the refusal, which names the plan, the files and the flags. The
-  sentence is corrected with the next `state.mjs` change that releases every
-  persona anyway.
+  `packageScope` itself does.
 - Tests: `tests/persona-pipeline/test-phase7-subject-type.mjs`; mutation
   proof: `scripts/mutation-specs/phase7-subject-type.mjs`.
 
@@ -940,3 +941,9 @@ AGENTS.md §"ADR process" lines 235–239 require Proposed → Accepted
 transition on merge. The mid-PR status flip is the canonical pattern
 and serves as the durable record that the ADR text shipped via the
 PR-review gate, not just the ensemble-review gate.
+
+## History
+
+The records behind this decision, in [the history file](history/0028-engineer-phase7-commit-automation.md):
+
+- 2026-11-28, implementation note: [the worker reads the subject files (C173)](history/0028-engineer-phase7-commit-automation.md#implementation-note-2026-11-28--the-worker-reads-the-subject-files-c173)

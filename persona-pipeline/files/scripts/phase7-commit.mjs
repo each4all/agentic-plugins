@@ -939,9 +939,21 @@ function reportSubjectProblems({ failures, enforce, stderr, landed = false, tail
         : 'Write each subject anew to its subject file — the corrected subject, or, where none is given, your own summary after the type and scope named — and run the step again.\n'),
     );
   } else {
+    // C173 — the advice names only what the failures give, one clause per
+    // kind, each for the commits named above that it fits: a corrected
+    // subject, a summary after the type and scope named, a split (a commit
+    // across packages has no corrected subject), or none of them.
+    const has = (k) => failures.some((f) => f[k]);
+    const neither = failures.some((f) => !f.corrected && !f.summary_needed && !f.split_needed);
+    const clauses = [
+      has('corrected') && 'take the corrected subject where one is given',
+      has('summary_needed') && 'write your own summary after the type and scope named where that is asked',
+      has('split_needed') && 'split one that touches several packages into one commit per package, each with its own subject',
+      neither && 'reword one given no correction to fit its rule',
+    ].filter(Boolean);
     stderr.write(landed
-      ? '  Proceeding (interactive); before the pull request lands, reword the landed commit to take the corrected subject (keeping its Workflow-ID trailer), or split it where it touches several packages.\n'
-      : '  Proceeding with the subject as given (interactive); amend the commit, or the pull request title it lands under, to take the corrected subject.\n');
+      ? `  Proceeding (interactive); before the pull request lands, fix each landed commit named above (keeping its Workflow-ID trailer): ${clauses.join('; ')}.\n`
+      : `  Proceeding with the subject as given (interactive); amend the commit, or the pull request title it lands under: ${clauses.join('; ')}.\n`);
   }
 }
 
@@ -1246,7 +1258,10 @@ export function commitShapeFor({ classification, perPackageCommits, docsCommit }
 // Plan-mode JSON output
 // =============================================================================
 
-async function planMode({ workflowPath, repoRoot, frontmatter, acceptCurrentTree, landingBranch = null }) {
+// `autopilot` (an autopilot run, C173) changes only the notes: there the
+// subjects come from files the commit worker writes, and --suggested-subjects
+// is refused.
+async function planMode({ workflowPath, repoRoot, frontmatter, acceptCurrentTree, landingBranch = null, autopilot = false }) {
   const gitChanges = computeGitChanges(repoRoot);
   const manifest = Array.isArray(frontmatter.commit_manifest)
     ? frontmatter.commit_manifest
@@ -1354,15 +1369,37 @@ async function planMode({ workflowPath, repoRoot, frontmatter, acceptCurrentTree
     strict_cc: phase7Config.strictCC,
     notes: [
       // ADR-0059 amendment (j) — the subject never goes on a command line:
-      // the suggestion as it stands, or an edit in a file.
-      shape.requiresSplit
+      // the suggestion as it stands, or an edit in a file. Under autopilot
+      // only the file (C173): --mode autopilot refuses --suggested-subjects.
+      // A clean tree (the recovery and the close) has no commit to name, and
+      // the note follows its path: a blocked one neither recovers nor closes.
+      // A staging set the owner must confirm names no subject file either.
+      autopilot && noChanges
+        ? 'no commit to make — under autopilot, write no subject file and pass none: ' +
+          (noChanges.path === 'recovery'
+            ? '--mode autopilot finishes the recovery (ADR-0028 §P6).'
+            : noChanges.path === 'close'
+            ? '--mode autopilot closes the workflow (ADR-0028 §P6).'
+            : '--mode autopilot refuses, since the workflow can neither recover nor close (see no_changes below).')
+        : autopilot && branchDecision.askUser
+        ? 'ask_user=true — under autopilot, write no subject file: the staging set needs the owner first (see below).'
+        : autopilot
+        ? (shape.requiresSplit
+          ? 'shouldSplit=true — under autopilot, write each commit\'s subject to its file, subject-<n>.txt for the ' +
+            'n-th commit, and pass a repeated --subject-pkg-file <pkg>=<file> to --mode autopilot, one per commit (docs ' +
+            'for a docs-only commit); --suggested-subjects is refused there (ADR-0028 §P6, §P8).'
+          : 'single-commit path — under autopilot, write the commit\'s subject to its file, subject.txt, and pass ' +
+            '--subject-file <file> to --mode autopilot; --suggested-subjects is refused there (ADR-0028 §P6).')
+        : shape.requiresSplit
         ? 'shouldSplit=true — in execute mode, pass --suggested-subjects to take every suggested subject as it is, ' +
           'or for edited subjects a repeated --subject-pkg-file <pkg>=<file>, one per commit (docs for a ' +
           'docs-only commit), each file holding the subject your file-writing tool wrote (ADR-0028 §P8).'
         : 'single-commit path — in execute mode, pass --suggested-subjects to take the suggested subject as it is, ' +
           'or for an edited subject --subject-file <file>, the file holding the subject your file-writing tool wrote.',
       branchDecision.askUser
-        ? 'ask_user=true — confirm the staging set with the user before --mode execute.'
+        ? (autopilot
+          ? 'ask_user=true — under autopilot, --mode autopilot stops at the staging-set owner gate and commits nothing.'
+          : 'ask_user=true — confirm the staging set with the user before --mode execute.')
         : 'ask_user=false — staging set fully implied by manifest or accept-current-tree.',
       ...(packageMap.length > 0 && suggestedSubjects.length > 0
         ? ['subject_rule — each commit\'s subject takes one of its allowed_types and, for a package commit, one of its ' +
@@ -1371,8 +1408,8 @@ async function planMode({ workflowPath, repoRoot, frontmatter, acceptCurrentTree
       ...(noChanges
         ? [`no_changes.path=${noChanges.path}${noChanges.reason ? ` (${noChanges.reason})` : ''} — ` +
             (noChanges.path === 'recovery'
-              ? 'commits for this workflow already landed; --mode execute finishes its post-commit gates.'
-              : describeNoChanges(noChanges))]
+              ? `commits for this workflow already landed; --mode ${autopilot ? 'autopilot' : 'execute'} finishes its post-commit gates.`
+              : describeNoChanges(noChanges, { autopilot }))]
         : []),
     ],
   };
@@ -1399,7 +1436,9 @@ function assertSingleLineSubject(subject, label) {
   }
 }
 
-export function pickSubjectForCommit({ commit, flags, requiresSplit }) {
+// `autopilot` (C173): under an autopilot run the messages name only the
+// subject files, since --mode autopilot refuses --suggested-subjects.
+export function pickSubjectForCommit({ commit, flags, requiresSplit, autopilot = false }) {
   // flags['subject'] is a string or undefined; flags['subject-pkg'] is
   // an array of "pkg=subject" strings.
   const pkg = commit.package; // null for docs-only commit
@@ -1407,8 +1446,11 @@ export function pickSubjectForCommit({ commit, flags, requiresSplit }) {
     if (typeof flags.subject === 'string') {
       throw new Error(
         '--subject is not allowed when the staging set requires a split. ' +
-        'Use --suggested-subjects, or a repeated --subject-pkg-file <pkg>=<file> ' +
-        'per commit, instead (ADR-0028 §P8).',
+        (autopilot
+          ? 'Write each commit\'s subject to its file, subject-<n>.txt for the n-th commit, and pass a repeated ' +
+            '--subject-pkg-file <pkg>=<file>, one per commit, instead (ADR-0028 §P8).'
+          : 'Use --suggested-subjects, or a repeated --subject-pkg-file <pkg>=<file> ' +
+            'per commit, instead (ADR-0028 §P8).'),
       );
     }
     const map = new Map();
@@ -1433,8 +1475,11 @@ export function pickSubjectForCommit({ commit, flags, requiresSplit }) {
       throw new Error(
         `--subject-pkg missing for commit '${key}' ` +
         `(saw keys: ${[...map.keys()].join(', ') || 'none'}). ` +
-        `Pass --subject-pkg-file ${key}=<file> with the subject in the file, or ` +
-        '--suggested-subjects; a docs-only commit is keyed docs.',
+        (autopilot
+          ? `Write that commit's subject to its file, subject-<n>.txt for the n-th commit, and pass --subject-pkg-file ${key}=<file>; ` +
+            'a docs-only commit is keyed docs.'
+          : `Pass --subject-pkg-file ${key}=<file> with the subject in the file, or ` +
+            '--suggested-subjects; a docs-only commit is keyed docs.'),
       );
     }
     return map.get(key);
@@ -1443,7 +1488,9 @@ export function pickSubjectForCommit({ commit, flags, requiresSplit }) {
   if (typeof flags.subject !== 'string' || flags.subject.length === 0) {
     throw new Error(
       '--subject is required when the staging set is a single commit: pass --subject-file <file> ' +
-      'with the subject in the file, or --suggested-subjects.',
+      (autopilot
+        ? 'with the subject in the file, subject.txt, which your file-writing tool wrote.'
+        : 'with the subject in the file, or --suggested-subjects.'),
     );
   }
   assertSingleLineSubject(flags.subject, '--subject');
@@ -1947,10 +1994,13 @@ function refuseOwnerGate(frontmatter) {
   );
 }
 
-function describeNoChanges(noChanges) {
+function describeNoChanges(noChanges, { autopilot = false } = {}) {
   if (noChanges.path === 'close') {
+    // Under autopilot --mode close is refused; --mode autopilot closes (C173).
     return 'the last verb recorded next_step_kind done and nothing was committed: ' +
-      `close the workflow without a commit with --mode close (${commandPrefix()}commit does).`;
+      (autopilot
+        ? 'under autopilot, --mode autopilot closes the workflow without a commit.'
+        : `close the workflow without a commit with --mode close (${commandPrefix()}commit does).`);
   }
   const reason = NO_CHANGES_REASONS[noChanges.reason] ?? noChanges.reason;
   return typeof reason === 'function' ? reason() : reason;
@@ -2310,6 +2360,15 @@ async function executeMode({
     const noChanges = classifyNoChanges({ repoRoot, frontmatter, manifestPaths });
     if (noChanges.path === 'recovery') {
       const workflowId = frontmatter.workflow_id;
+      // The landed commits are what this recovery finishes, so their subjects
+      // are checked as a commit made here would be, before any write. A
+      // refusal comes before the fast-path's banner (C173), which would
+      // announce gates this run never reaches.
+      const landedFailures = landedSubjectProblems({ repoRoot, shas: noChanges.marked_commits, packageMap, topicCut });
+      if (landedFailures.length > 0) {
+        reportSubjectProblems({ failures: landedFailures, enforce: enforceSubjects, stderr, landed: true });
+        if (enforceSubjects) return { ok: false, reason: 'subject-refused', landed: [] };
+      }
       stderr.write(
         `ℹ A2 fast-path: commits for workflow_id=${workflowId} already landed ` +
         `(${noChanges.marked_commits.length} commit${noChanges.marked_commits.length === 1 ? '' : 's'}: ` +
@@ -2317,13 +2376,6 @@ async function executeMode({
         `Skipping commit loop; running post-commit gates + set-terminal.\n`,
       );
       noteUnusedBodies(flags, stderr, 'this workflow\'s commits already landed');
-      // The landed commits are what this recovery finishes, so their subjects
-      // are checked as a commit made here would be, before any write.
-      const landedFailures = landedSubjectProblems({ repoRoot, shas: noChanges.marked_commits, packageMap, topicCut });
-      if (landedFailures.length > 0) {
-        reportSubjectProblems({ failures: landedFailures, enforce: enforceSubjects, stderr, landed: true });
-        if (enforceSubjects) return { ok: false, reason: 'subject-refused', landed: [] };
-      }
       // Fall through to the post-commit gate block below WITHOUT
       // entering the commit loop. `landed` is intentionally empty
       // here — the gates only check workflow state, not what landed
@@ -2410,6 +2462,7 @@ async function executeMode({
         commit,
         flags,
         requiresSplit: shape.requiresSplit,
+        autopilot: enforceSubjects,
       });
     assertSingleLineSubject(subject, '--suggested-subjects');
     checkSubjectAgainstCC({ subject, strictCC, stderr });
@@ -2901,7 +2954,7 @@ async function autopilotMode({ workflowPath, repoRoot, frontmatter, flags, stder
     );
     return { ok: false, reason: 'pending_ensemble:non_empty' };
   }
-  const plan = await planMode({ workflowPath, repoRoot, frontmatter, acceptCurrentTree: false, landingBranch: flags['landing-branch'] ?? null });
+  const plan = await planMode({ workflowPath, repoRoot, frontmatter, acceptCurrentTree: false, landingBranch: flags['landing-branch'] ?? null, autopilot: true });
   // ADR-0028 §P6, note of 2026-11-04 — the subjects are the commit worker's,
   // from files it wrote after reading the plan (`--subject-file`, or
   // `--subject-pkg-file` per commit of a split), each checked against its
@@ -3019,7 +3072,8 @@ Plan mode:
 
 Execute mode requires the user-confirmed subject:
   --suggested-subjects              Use plan mode's suggested subject for every commit,
-                                    single or split (ADR-0063 autopilot). Excludes the forms below.
+                                    single or split (interactive execute only: --mode autopilot
+                                    refuses it). Excludes the forms below.
   --subject-file <path>             Single-commit subject, read from a file (rejected when
                                     shouldSplit).
   --subject-pkg-file <pkg>=<path>   Per-package subject, read from a file (repeatable; one per
@@ -3226,6 +3280,7 @@ async function runMain(argv) {
         frontmatter,
         acceptCurrentTree,
         landingBranch: flags['landing-branch'] ?? null,
+        autopilot: autopilot.active,
       });
       process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
       return 0;
