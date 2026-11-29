@@ -26,6 +26,7 @@ import {
   readRegisteredMarketplaceCatalog,
   CANONICAL_MARKETPLACE,
 } from '../../plugins/runtime/scripts/lib/machine-probe.mjs';
+import { serializeProbe } from '../../plugins/runtime/scripts/bootstrap.mjs';
 import { fileTmpDirs } from '../_tmp.mjs';
 
 // Every temporary directory below is removed when the file's tests end, on
@@ -685,5 +686,101 @@ describe('cache scan binds a manifest to the plugin it was asked about', () => {
     const home = await homeWithClaudeCache('runtime', { version: '0.90.3' });
     const result = await probeMachineHostState({ homeDir: home, env: {}, runner: fakeRunner(baseProbeMap()) });
     strictEqual(result.caches.claude.runtime.status, 'not_installed');
+  });
+});
+
+// C15: the Claude mirror of the Codex gate (ADR-0034, amendment of 2026-09-15). A
+// `claude plugin list` that did not succeed used to be parsed anyway, so a timed-out
+// or failed run's partial stdout became install rows: bootstrap counted them
+// `installed`, and doctor read their status as list evidence. A command that did not
+// succeed is now never parsed; it yields no rows, and its outcome travels beside them
+// as unknown list evidence.
+describe('the Claude plugin list is parsed only when its command succeeded', () => {
+  // Partial output that names engineer as enabled: what a list cut short may print.
+  const PARTIAL = CLAUDE_LIST;
+  const failures = [
+    {
+      title: 'a timed-out list',
+      result: { ok: false, exit_code: null, stdout: PARTIAL, stderr: '', error_code: 'ETIMEDOUT', timed_out: true },
+      command: { status: 'blocked', exit_code: null, error_code: 'ETIMEDOUT' },
+    },
+    {
+      title: 'a list that exits nonzero',
+      result: { ok: false, exit_code: 1, stdout: PARTIAL, stderr: 'error', error_code: null, timed_out: false },
+      command: { status: 'unknown', exit_code: 1, error_code: null },
+    },
+    {
+      title: 'a list ended by a signal',
+      result: { ok: false, exit_code: null, stdout: PARTIAL, stderr: '', error_code: null, timed_out: false },
+      command: { status: 'unknown', exit_code: null, error_code: null },
+    },
+  ];
+  for (const { title, result, command } of failures) {
+    it(`${title} gives no rows and unknown list evidence`, async () => {
+      const home = tmp('mp-home-');
+      const probe = await probeMachineHostState({ homeDir: home, env: {}, runner: fakeRunner(baseProbeMap({ 'claude plugin list': result })) });
+      deepStrictEqual(probe.claudePluginList, {}, 'the partial stdout is not parsed');
+      deepStrictEqual(probe.installed.claude, []);
+      deepStrictEqual(probe.claudePluginListEvidence, { status: 'unknown', command });
+      // bootstrap's reading of the same probe: no row, and a list that is not ok, is unknown.
+      const serialized = serializeProbe({ raw: probe, now: '2026-11-29T00:00:00Z' });
+      deepStrictEqual(serialized.hosts.claude.plugins.engineer, { version: null, state: 'unknown' });
+    });
+  }
+
+  // The failed list's text is no feature evidence either: with plugin help that names
+  // no install or update, error text that does used to make them executable.
+  it('a failed list\'s text never reaches the Claude feature detection', async () => {
+    const surfaceWith = async (listResult) => {
+      const home = tmp('mp-home-');
+      const probe = await probeMachineHostState({ homeDir: home, env: {}, runner: fakeRunner(baseProbeMap({
+        'claude plugin --help': okResult('Commands:\n  list\n'),
+        'claude plugin list': listResult,
+      })) });
+      return probe.claude.feature_surface;
+    };
+    const noisy = 'error reading plugin install and update data';
+    const failed = await surfaceWith({ ok: false, exit_code: 1, stdout: '', stderr: noisy, error_code: null, timed_out: false });
+    strictEqual(failed.plugin_install_command, false);
+    strictEqual(failed.plugin_update_command, false);
+    // CONTROL: the same text from a list that succeeded is read, as before.
+    const succeeded = await surfaceWith(okResult(CLAUDE_LIST, noisy));
+    strictEqual(succeeded.plugin_install_command, true);
+  });
+
+  it('no Claude CLI at all ran no list: host_unavailable, not unknown', async () => {
+    const home = tmp('mp-home-');
+    const map = baseProbeMap();
+    for (const key of Object.keys(map)) if (key.startsWith('claude ')) delete map[key];
+    const probe = await probeMachineHostState({ homeDir: home, env: {}, runner: fakeRunner(map) });
+    strictEqual(probe.claudePluginListEvidence.status, 'host_unavailable');
+    deepStrictEqual(probe.claudePluginList, {});
+  });
+
+  it('a Claude CLI whose version probe timed out may hide an install: its list stays unknown', async () => {
+    const home = tmp('mp-home-');
+    const probe = await probeMachineHostState({ homeDir: home, env: {}, runner: fakeRunner(baseProbeMap({
+      'claude --version': { ok: false, exit_code: null, stdout: '', stderr: '', error_code: 'ETIMEDOUT', timed_out: true },
+    })) });
+    strictEqual(probe.claudePluginListEvidence.status, 'unknown');
+  });
+
+  it('a successful list reporting a plugin-level load failure is parsed (the failure is list evidence)', async () => {
+    const home = tmp('mp-home-');
+    const failed = 'Installed plugins:\n\n  > engineer@agentic-plugins\n    Version: 1.2.3\n    Scope: user\n    Status: failed to load\n    Error: boom\n';
+    const probe = await probeMachineHostState({ homeDir: home, env: {}, runner: fakeRunner(baseProbeMap({ 'claude plugin list': okResult(failed) })) });
+    strictEqual(probe.claudePluginList.engineer.status, 'failed');
+    strictEqual(probe.claudePluginList.engineer.error, 'boom');
+    strictEqual(probe.claudePluginListEvidence.status, 'available');
+  });
+
+  it('CONTROL: a successful list is parsed and its evidence is available', async () => {
+    const home = tmp('mp-home-');
+    const probe = await probeMachineHostState({ homeDir: home, env: {}, runner: fakeRunner(baseProbeMap()) });
+    strictEqual(probe.claudePluginList.engineer.status, 'enabled');
+    deepStrictEqual(probe.claudePluginListEvidence, { status: 'available', command: { status: 'available', exit_code: 0, error_code: null } });
+    const serialized = serializeProbe({ raw: probe, now: '2026-11-29T00:00:00Z' });
+    deepStrictEqual(serialized.hosts.claude.plugins.engineer, { version: '1.2.3', state: 'installed' });
+    strictEqual(serialized.hosts.claude.plugins.runtime.state, 'missing', 'a successful list that omits a plugin is a definite absence');
   });
 });

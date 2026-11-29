@@ -196,13 +196,13 @@ export async function runDoctor({
     runner,
     timeoutMs: DEFAULT_TIMEOUT_MS,
   });
-  const { claude, codex, caches, claudePluginList, codexPluginList, marketplaceRegistration, codexInstallIdentity } = machine;
+  const { claude, codex, caches, claudePluginList, claudePluginListEvidence, codexPluginList, marketplaceRegistration, codexInstallIdentity } = machine;
 
   // The REPO half stays here: source manifests + catalogs enrich the machine facts into
   // the plugin matrix.
   const source = await inspectSourcePluginState(resolvedRepoRoot);
   const catalogs = await inspectCatalogs(resolvedRepoRoot);
-  const plugins = buildPluginMatrix({ source, catalogs, caches, claudePluginList, codexPluginList, codexInstallIdentity });
+  const plugins = buildPluginMatrix({ source, catalogs, caches, claudePluginList, claudePluginListEvidence, codexPluginList, codexInstallIdentity });
   const codexInstallSummary = summarizeCodexInstallIdentity({ codexInstallIdentity, plugins });
   const codexPluginHooks = await buildCodexPluginHookReport({
     codex,
@@ -660,7 +660,7 @@ function catalogSummary(readResult, host) {
   return { status: 'available', entries };
 }
 
-function buildPluginMatrix({ source, catalogs, caches, claudePluginList, codexPluginList = { status: null, command: null, entries: {} }, codexInstallIdentity = null }) {
+function buildPluginMatrix({ source, catalogs, caches, claudePluginList, claudePluginListEvidence = null, codexPluginList = { status: null, command: null, entries: {} }, codexInstallIdentity = null }) {
   const result = {};
   for (const name of PLUGIN_NAMES) {
     // Resolve the Codex install decision once, here, so every downstream
@@ -681,6 +681,7 @@ function buildPluginMatrix({ source, catalogs, caches, claudePluginList, codexPl
       },
       installed: {
         claude_plugin_list: claudePluginList[name] ?? null,
+        claude_list: claudeListEvidence(claudePluginListEvidence, claudePluginList[name] ?? null),
         codex_plugin_list: codexPluginList.entries?.[name] ?? null,
         codex_resolved: codexResolved,
       },
@@ -693,6 +694,7 @@ function buildPluginMatrix({ source, catalogs, caches, claudePluginList, codexPl
       // currentness they add up to. Null only when no machine probe produced them.
       codex_install: codexInstallIdentity?.plugins?.[name] ?? null,
       status: summarizePluginStatus({
+        claudeListUnknown: claudePluginListEvidence?.status === 'unknown',
         source: source[name],
         claudeEntry: catalogs.claude.entries?.[name],
         codexEntry: catalogs.codex.entries?.[name],
@@ -706,7 +708,24 @@ function buildPluginMatrix({ source, catalogs, caches, claudePluginList, codexPl
   return result;
 }
 
-function summarizePluginStatus({ source, claudeEntry, codexEntry, claudeCache, codexCache, claudeInstalled, codexResolved }) {
+// C15: what the Claude list says about one plugin, kept apart from the plugin's
+// aggregate status, which a valid Claude cache or a Codex install can still make
+// `available` when the list could not decide. `listed` and `absent` come from a
+// list command that succeeded; `unknown` from one that did not (a timeout, a
+// nonzero exit, a signal end), whose partial output machine-probe never parses, and
+// it carries the command outcome as observed, as a Codex fallback decision does
+// (ADR-0034, amendment of 2026-09-15). Null when no machine probe reported it.
+function claudeListEvidence(evidence, row) {
+  if (!evidence) return null;
+  // No Claude CLI at all: no list ran, and nothing about Claude is undecided.
+  if (evidence.status === 'host_unavailable') return { status: 'host_unavailable' };
+  if (evidence.status !== 'available') {
+    return { status: 'unknown', list_command_status: evidence.command ?? null };
+  }
+  return { status: row ? 'listed' : 'absent' };
+}
+
+function summarizePluginStatus({ source, claudeEntry, codexEntry, claudeCache, codexCache, claudeInstalled, codexResolved, claudeListUnknown = false }) {
   if (claudeInstalled?.status === 'failed') return 'blocked';
   // Codex list is authoritative when it succeeded: a present install (enabled or
   // disabled) counts as available; a list-confirmed absence must NOT let a stale
@@ -718,7 +737,9 @@ function summarizePluginStatus({ source, claudeEntry, codexEntry, claudeCache, c
     return 'available';
   }
   if (claudeInstalled?.status === 'enabled') return 'available';
-  if (!source?.present) return 'not_installed';
+  // C15: with the Claude list undecided, no other evidence makes the plugin absent
+  // in both hosts; it is unverified until the list succeeds.
+  if (!source?.present) return claudeListUnknown ? 'unverified' : 'not_installed';
   if (!claudeEntry || !codexEntry) return 'source_available';
   return 'source_available';
 }
@@ -1812,7 +1833,8 @@ function buildClaudePluginSurfaceCommands(plugins) {
     const claudeInstalled = plugin?.installed?.claude_plugin_list ?? null;
     const claudeCacheLatest = plugin?.cache?.claude?.latest ?? null;
     const claudeVersion = claudeInstalled?.version ?? claudeCacheLatest?.manifest_version ?? null;
-    if (!claudeInstalled && !claudeCacheLatest) {
+    // C15: with the Claude list unknown, a missing row is no absence to install over.
+    if (!claudeInstalled && !claudeCacheLatest && plugin?.installed?.claude_list?.status !== 'unknown') {
       commands.push(`claude plugin install ${name}@agentic-plugins`);
     } else if (sourceVersion && claudeVersion && semverCompare(String(claudeVersion), String(sourceVersion)) < 0) {
       commands.push(`claude plugin update ${name}@agentic-plugins`);
@@ -2695,13 +2717,20 @@ function buildHostPluginExperienceCriterion(readinessMatrix) {
     });
   }
   const blocked = statuses.some((status) => ['blocked', 'not_installed'].includes(status));
+  // C15: an unverified Claude row is no absence to install over; the list must decide first.
+  const installStep = 'Install/update runtime in the host that lacks installed cache evidence, then rerun runtime:doctor.';
+  const unverifiedStep = 'Rerun runtime:doctor once `claude plugin list` succeeds; whether runtime is installed in Claude is unknown until then.';
+  let nextStep = installStep;
+  if (claude.status === 'unverified') {
+    nextStep = codex.status === 'installed' ? unverifiedStep : `Codex: ${installStep} Claude: ${unverifiedStep}`;
+  }
   return parityCriterion({
     id: 'host_plugin_availability',
     label: 'Runtime plugin available in both hosts',
     status: blocked ? 'blocked' : 'partial',
     weight: 15,
     evidence: `claude=${claude.status}/${claude.version ?? 'unknown'}, codex=${codex.status}/${codex.version ?? 'unknown'}`,
-    next_step: 'Install/update runtime in the host that lacks installed cache evidence, then rerun runtime:doctor.',
+    next_step: nextStep,
   });
 }
 
@@ -3050,6 +3079,17 @@ function summarizeRuntimeInstallForHost(host, plugin, { perPluginSurface = false
         status: 'source_available',
         evidence: 'repo source tree contains runtime; host install not proven',
         version: sourceVersion,
+      };
+    }
+    // C15: a `claude plugin list` that did not succeed decided nothing, so with no
+    // cache or source either, whether runtime is installed is unknown, not absent.
+    const claudeList = plugin.installed.claude_list ?? null;
+    if (claudeList?.status === 'unknown') {
+      return {
+        status: 'unverified',
+        evidence: 'claude plugin list did not succeed and no cache or source evidence exists; whether runtime is installed is unknown',
+        version: null,
+        list_command_status: claudeList.list_command_status ?? null,
       };
     }
     return { status: 'not_installed', evidence: 'no claude plugin list, cache, or source evidence', version: null };

@@ -102,7 +102,7 @@ on nothing but `$HOME` / `$CODEX_HOME` / the host CLIs:
 | In the probe | Source |
 |---|---|
 | host CLI presence, version, auth | host CLI invocation |
-| installed-plugin rows per host — `id`, `version`, `scope`, `enabled` | `claude plugin list --json`, `codex plugin list --json` (ADR-0034 list-authority) |
+| installed-plugin rows per host — `id`, `version`, `scope`, `enabled` | `claude plugin list` (text), `codex plugin list --json` (ADR-0034 list-authority); each parsed only when its command succeeded, so a timed-out, nonzero or signalled list gives no rows and unknown list evidence (C15) |
 | **marketplace registration + source identity** | §1.2 — a **new** probe |
 | Codex feature surface + **observed** hook config | host CLI help; `$CODEX_HOME/config.toml` |
 | plugin cache state | `$HOME` reads |
@@ -418,6 +418,24 @@ resolved launch (the executable and argument prefix the `CLAUDE_BIN` /
 `CODEX_BIN` override or a Windows npm shim resolves to), and execution spawns
 that launch, so a launch that changes after the plan was presented is refused
 like any other plan change. The command shown stays the logical one.
+
+*Amended 2026-11-29 (C15).* A host plugin list that did not succeed decides
+nothing. A Claude install planned while the Claude list could not decide is
+never executable, and its hashed action carries `claude_inventory: "unknown"`,
+so a hash taken then never admits the executable install a later successful
+list plans. When a plan has no candidate but a selected plugin's state is
+`unknown` because its list did not succeed, bootstrap reports
+`plan_hash_status: "undecided"` with the plugins in `undecided`, and presents
+the settings dry-run, `runtime:settings --format json`, never the executor:
+the dry-run re-probes, and once the list succeeds it prints the plan hash the
+executor takes. It presents the dry-run too when candidates exist but no settings
+hash could be read while a selected plugin is undecided: the executor without
+a hash plans afresh, and by then that plugin may read missing. A host whose
+CLI is not available is left to Stage 0. A failed list's text is not read for
+host features either. Known limits: a failed `claude /plugin list` surface
+probe still feeds feature detection, and Stage 0's fixed block (marketplace add,
+then install runtime) is shown whenever the marketplace does not read
+`registered`, an unknown registration included.
 
 ---
 
