@@ -11,7 +11,8 @@
 // yields and the argv a parser receives, never an exit status alone, because
 // the failure this removes exited zero:
 //
-//   1. one library: the four package copies of lib/args-file.mjs are
+//   1. one library: the five package copies of lib/args-file.mjs (designer,
+//      engineer, founder, orchestrator, runtime: LIB_PACKAGES) are
 //      byte-identical (each package is installed on its own);
 //   2. the file: every text comes back byte for byte, including the ones the
 //      corpus cannot supply (empty, a lone newline, CRLF, invisible and

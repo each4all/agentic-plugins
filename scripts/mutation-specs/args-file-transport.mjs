@@ -5,9 +5,10 @@
 // The transport replaced a splice whose worst failure exited zero, so a green
 // suite here says little on its own. Each mutation below puts one defect
 // back — in the library, a CLI, a runbook or the cleanup — and names the test
-// file that must notice. A library defect is written into all four package
+// file that must notice. A library defect is written into all five package
 // copies at once: a defect in one copy would be caught by the byte-identity
-// check alone and would prove nothing about the behavioural tests.
+// check alone and would prove nothing about the behavioural tests. L9 alone
+// edits one copy, since that byte-identity check is what it tests.
 //
 // Groups: L the library, C the CLIs, R the runbooks, K the cleanup.
 
@@ -17,7 +18,7 @@ const T_SUB = 'tests/plugin-shape/test-command-argument-substitution.mjs';
 
 export const TESTS = [T_ARGS, T_PORT, T_SUB];
 
-const COPIES = ['runtime', 'engineer', 'designer', 'founder'].map((p) => `plugins/${p}/scripts/lib/args-file.mjs`);
+const COPIES = ['runtime', 'engineer', 'designer', 'founder', 'orchestrator'].map((p) => `plugins/${p}/scripts/lib/args-file.mjs`);
 const everyCopy = (from, to) => (copy, tools) => {
   for (const file of COPIES) tools.applyEdit(copy, { file, from, to });
 };
