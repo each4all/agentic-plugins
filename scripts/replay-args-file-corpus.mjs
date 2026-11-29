@@ -41,7 +41,9 @@ import { isCliEntry } from './lib/cli-entry.mjs';
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const FIXTURE = join(REPO_ROOT, 'tests', 'fixtures', 'args-file-topic-shapes.json');
 const WORKFLOW_PLUGINS = ['engineer', 'designer', 'founder', 'orchestrator'];
-const LIB_PACKAGES = ['runtime', 'engineer', 'designer', 'founder'];
+// Every package that ships a copy of lib/args-file.mjs: the set
+// tests/plugin-shape/test-args-file-transport.mjs holds as LIB_PACKAGES.
+const LIB_PACKAGES = ['runtime', 'engineer', 'designer', 'founder', 'orchestrator'];
 const PERSONAS = ['engineer', 'designer', 'founder'];
 
 function markdownFiles(dir, acc = []) {
