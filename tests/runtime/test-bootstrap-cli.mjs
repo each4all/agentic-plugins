@@ -265,6 +265,20 @@ describe('runtime bootstrap CLI — §3 grammar', () => {
       throws(() => parseBootstrapArgs(argv), /unknown verb 'profile'/);
     }
     throws(() => parseBootstrapArgs(['plan', '--profile-file', 'x']), /--profile-file is not part of the 'plan' grammar/);
+    // A name the verb table inherits from Object.prototype is no verb: it is
+    // refused as a usage error, never reached as a grammar (C115).
+    for (const verb of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      throws(() => parseBootstrapArgs([verb]), (err) => err.exitCode === EXIT.INVALID && new RegExp(`unknown verb '${verb}'`).test(err.message));
+    }
+  });
+
+  it('a custom selection naming an Object.prototype key is an unknown plugin (exit 40)', async () => {
+    for (const name of ['constructor', 'toString']) {
+      const { home, cwd } = await makeHome();
+      const result = await boot({ argv: ['plan', '--bundle', 'custom', '--plugins', `companions,runtime,${name}`, '--format', 'json'], home, cwd, runner: bareRunner(), subprocess: spySubprocess().runner });
+      strictEqual(result.exitCode, EXIT.INVALID, `${name} must exit 40`);
+      ok(new RegExp(`unknown plugin\\(s\\) in --plugins: ${name}`).test(result.report.error), result.report.error);
+    }
   });
 
   it('#12 — an illegal decline (never-declinable step) exits 40, an unexpected step_id exits 40', async () => {
