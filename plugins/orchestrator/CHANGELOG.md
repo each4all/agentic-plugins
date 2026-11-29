@@ -18,6 +18,15 @@
 - `VALID_HOOK_EVENTS` extended with `archived` for the macro auto-archive host_history event and `checkpointed` for macro checkpoints.
 - `tests/orchestrator/test-stop-archive.mjs`, `test-finalize.mjs`, `test-abort.mjs` new test files; `test-state.mjs`, `test-discover-engineer.mjs`, `test-hooks.mjs`, `tests/plugin-shape/test-orchestrator-plugin.mjs` extended.
 
+## [0.44.1](https://github.com/each4all/agentic-plugins/compare/plugin-orchestrator-v0.44.0...plugin-orchestrator-v0.44.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **orchestrator:** copy a peer-now prompt file through the file tool and accept the generated engineer root probe ([#1095](https://github.com/each4all/agentic-plugins/issues/1095)) ([59a88e5](https://github.com/each4all/agentic-plugins/commit/59a88e57c655cd3b79bbdb27b5f81a4bc682612e))
+* **orchestrator:** run the Codex abort and finalize closes as one block under one admission ([#1093](https://github.com/each4all/agentic-plugins/issues/1093)) ([070acb7](https://github.com/each4all/agentic-plugins/commit/070acb730b0f4de35880e45644ddd1a350b45bf7))
+* **orchestrator:** stop telling autopilot workers to use the suggested commit subject ([3c12f04](https://github.com/each4all/agentic-plugins/commit/3c12f046fd5cfe9a6bf216e1dcfdf6891e7e6005))
+
 ## [0.44.0](https://github.com/each4all/agentic-plugins/compare/plugin-orchestrator-v0.43.0...plugin-orchestrator-v0.44.0) (2026-11-27)
 
 

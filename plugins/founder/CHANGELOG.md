@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.19.1](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.19.0...plugin-founder-v0.19.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **founder:** name the subject files in the autopilot commit banner ([86530e4](https://github.com/each4all/agentic-plugins/commit/86530e448276c79978cfdb077c5082396c783922))
+* **founder:** refuse to resume an ended start and read the resume profile from a file ([03464f6](https://github.com/each4all/agentic-plugins/commit/03464f6a74d5380f84ed36e77693982a6661cb54))
+* **founder:** resolve decide arguments before any workflow write and name the three ensemble outcomes ([2aef5a1](https://github.com/each4all/agentic-plugins/commit/2aef5a1d01e71532efa8a7616af768f7af040b12))
+
 ## [0.19.0](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.18.0...plugin-founder-v0.19.0) (2026-11-27)
 
 
