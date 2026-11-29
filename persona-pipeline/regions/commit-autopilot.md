@@ -63,11 +63,11 @@ The run's removal of the step's temporary directory is a backstop, not the
 release.
 
 Writing the subjects is part of this step, and this text governs it. Where an
-older instruction says the step commits with the suggested subject (the
-worker's "use the suggested conventional subject", or a commit banner that says
-the Autopilot block commits with the suggested subjects), follow this runbook:
-the suggestion to follow is the plan's `subject_rule`, and a
-`suggested_subject` whose description is the topic cut short is refused.
+older release's instruction says the step commits with the suggested subject
+(a worker's "use the suggested conventional subject", or a commit banner that
+says the Autopilot block commits with the suggested subjects), follow this
+runbook: the suggestion to follow is the plan's `subject_rule`, and
+`--mode autopilot` refuses `--suggested-subjects`.
 
 Then run the step, with `TEXT_DIR` set to that directory. The block passes
 `subject.txt` and `body.txt` when the directory holds them; for a split, add
@@ -140,7 +140,7 @@ otherwise) and nothing is written; write the body file anew, or fix the
 `BODY_ARGS` lines, and run the step again. A refusal that
 names a landed commit is the owner's to reword, or to split where it touches
 several packages: rewrite no history in the step (no amend, rebase or reset),
-and report it, with its reason, in the step's report. A refusal with exit 10
+report it, with its reason, in the step's report, and stop. A refusal with exit 10
 (`review-held`) says the workflow's latest review outcome holds the commit
 back (failed, degraded, unavailable, malformed or unknown), or the change is
 not the one reviewed or cannot be compared with its reviews (ADR-0069), and

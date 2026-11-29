@@ -5396,10 +5396,15 @@ const OWNER_GATE_RESOLUTION = Object.freeze({
 // The rules an autopilot step follows (dispatch_target on, ADR-0063 D4),
 // printed by autopilotPreflight's banner: one set for the verbs, one for the
 // commit surface (commit_surface), the one step that commits or closes.
+// C173 — the commit rules name the subject files the commit worker writes
+// (the Autopilot block's subject.txt, or subject-<n>.txt per commit of a
+// split), never the suggested subjects, which --mode autopilot refuses.
 const AUTOPILOT_COMMIT_RULES =
   'this command is the one step that commits or closes the workflow. Run its ' +
   'Autopilot block — phase7-commit.mjs --mode autopilot — and nothing else: it ' +
-  'commits with the suggested subjects, closes a done workflow without a commit, ' +
+  'commits with the subjects you write to its subject files (subject.txt, or ' +
+  'subject-<n>.txt per commit of a split, each your own summary of the change, ' +
+  'never the suggested subject), closes a done workflow without a commit, ' +
   'or stops at the staging-set owner gate. Never pass a confirm or bypass flag, ' +
   'push, or open a pull request: landing is the owner\'s. ' +
   'Rules: core/skills/_shared/references/autopilot-mode.md.';

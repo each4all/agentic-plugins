@@ -158,7 +158,7 @@ for (const persona of personasFor('scripts/phase7-commit.mjs')) {
     return { ...e, AGENTIC_ORCHESTRATOR_ROOT: resolve(REPO_ROOT, 'plugins/orchestrator'), ...extra };
   }
   const AP = { AGENTIC_AUTOPILOT: AUTOPILOT_RUN_ID };
-  const sh = (cwd, cmd, args) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: env() }).trimEnd();
+  const sh = (cwd, cmd, args, extra = {}) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: env(extra) }).trimEnd();
   function run(cwd, args, extra = {}) {
     const r = spawnSync('node', [PHASE7_BIN, ...args], { cwd, encoding: 'utf8', env: env(extra) });
     return { code: r.status, stdout: r.stdout.trimEnd(), stderr: r.stderr.trimEnd() };
@@ -518,6 +518,133 @@ for (const persona of personasFor('scripts/phase7-commit.mjs')) {
     });
   });
 
+  // ---------------------------------------------------------------------------
+  // C173: under autopilot every guidance the commit worker reads names the
+  // subject files it writes, never --suggested-subjects, which --mode autopilot
+  // refuses; interactively the shortcut stays.
+
+  describe(`${persona}: under autopilot the guidance names the subject files, never --suggested-subjects (C173)`, () => {
+    itDispatchOn('the commit banner names the subject files, not the suggested subjects', async () => {
+      await withSandbox(async (dir) => {
+        const wf = workflow(dir, ['plugins/engineer/a.mjs']);
+        const banner = sh(dir, 'node', [STATE_BIN, 'autopilot-preflight', '--workflow-path', wf, '--host', 'claude', '--surface', 'commit'], AP);
+        ok(banner.includes('it commits with the subjects you write to its subject files (subject.txt, or subject-<n>.txt per commit of a split, each your own summary of the change, never the suggested subject)'), banner);
+        ok(!/commits with the suggested subjects/.test(banner), banner);
+      });
+    });
+
+    itDispatchOn('plan mode\'s note names the subject file under autopilot, and keeps --suggested-subjects interactively', async () => {
+      await withSandbox(async (dir) => {
+        const wf = workflow(dir, ['plugins/engineer/a.mjs', 'plugins/runtime/b.mjs']);
+        await writeFile(join(dir, 'plugins', 'engineer', 'a.mjs'), 'export const a = 1;\n');
+        const single = run(dir, ['--mode', 'plan', '--workflow-path', wf, '--repo-root', dir, '--host', 'claude'], AP);
+        strictEqual(single.code, 0, single.stderr);
+        const [note] = JSON.parse(single.stdout).notes;
+        match(note, /^single-commit path — under autopilot, write the commit's subject to its file, subject\.txt, and pass --subject-file <file> to --mode autopilot; --suggested-subjects is refused there/);
+        ok(!/pass --suggested-subjects/.test(note), note);
+        await writeFile(join(dir, 'plugins', 'runtime', 'b.mjs'), 'export const b = 1;\n');
+        const split = run(dir, ['--mode', 'plan', '--workflow-path', wf, '--repo-root', dir, '--host', 'claude'], AP);
+        strictEqual(split.code, 0, split.stderr);
+        const [splitNote] = JSON.parse(split.stdout).notes;
+        match(splitNote, /^shouldSplit=true — under autopilot, write each commit's subject to its file, subject-<n>\.txt for the n-th commit, and pass a repeated --subject-pkg-file <pkg>=<file>/);
+        ok(!/pass --suggested-subjects/.test(splitNote), splitNote);
+        // Control: interactively the shortcut is still offered.
+        match(planOf(dir, wf).notes[0], /^shouldSplit=true — in execute mode, pass --suggested-subjects/);
+      });
+    });
+
+    itDispatchOn('on a clean tree the autopilot plan names no subject file, and the recovery finishes through --mode autopilot', async () => {
+      await withSandbox(async (dir) => {
+        const wf = workflow(dir, ['plugins/engineer/a.mjs']);
+        const id = wf.split('/').pop().replace(/\.md$/, '');
+        await writeFile(join(dir, 'plugins', 'engineer', 'a.mjs'), 'export const a = 1;\n');
+        execFileSync('git', ['commit', '-qam', 'fix(engineer): set a to 1', '-m', `Workflow-ID: ${id}`, '--no-verify'], { cwd: dir });
+        const r = run(dir, ['--mode', 'plan', '--workflow-path', wf, '--repo-root', dir, '--host', 'claude'], AP);
+        strictEqual(r.code, 0, r.stderr);
+        const { notes } = JSON.parse(r.stdout);
+        match(notes[0], /^no commit to make — under autopilot, write no subject file and pass none/);
+        ok(!notes.some((n) => /--mode execute|subject\.txt/.test(n)), notes.join('\n'));
+        ok(notes.some((n) => /--mode autopilot finishes its post-commit gates/.test(n)), notes.join('\n'));
+      });
+    });
+
+    itDispatchOn('the autopilot plan names --mode autopilot for a close, and neither recovery nor close on a blocked path', async () => {
+      await withSandbox(async (dir) => {
+        const wf = workflow(dir, ['plugins/engineer/a.mjs']);
+        const planAp = () => {
+          const r = run(dir, ['--mode', 'plan', '--workflow-path', wf, '--repo-root', dir, '--host', 'claude'], AP);
+          strictEqual(r.code, 0, r.stderr);
+          return JSON.parse(r.stdout);
+        };
+        // Blocked: nothing changed and the last verb asked for a commit.
+        let p = planAp();
+        strictEqual(p.no_changes.path, 'blocked');
+        match(p.notes[0], /^no commit to make — under autopilot, write no subject file and pass none: --mode autopilot refuses, since the workflow can neither recover nor close/);
+        ok(!p.notes.some((n) => /finishes the recovery|closes the workflow/.test(n)), p.notes.join('\n'));
+        // Close: the last verb recorded done.
+        sh(dir, 'node', [STATE_BIN, 'append', '--workflow-path', wf, '--host', 'claude', '--next-step-kind', 'done',
+          '--next-step-confidence', 'HIGH', '--event', 'updated']);
+        p = planAp();
+        strictEqual(p.no_changes.path, 'close');
+        match(p.notes[0], /^no commit to make — under autopilot, write no subject file and pass none: --mode autopilot closes the workflow/);
+        ok(p.notes.some((n) => /^no_changes\.path=close — .*under autopilot, --mode autopilot closes the workflow without a commit\.$/.test(n)), p.notes.join('\n'));
+        ok(!p.notes.some((n) => /--mode close/.test(n)), p.notes.join('\n'));
+        // Control: interactively the close still goes through --mode close.
+        ok(planOf(dir, wf).notes.some((n) => /^no_changes\.path=close — .*with --mode close/.test(n)));
+        // And --mode autopilot does close it, as the note says.
+        const r = auto(dir, wf);
+        strictEqual(r.code, 0, r.stderr);
+      });
+    });
+
+    itDispatchOn('when the staging set needs the owner, the autopilot plan names no subject file', async () => {
+      await withSandbox(async (dir) => {
+        const wf = workflow(dir, ['plugins/engineer/a.mjs']);
+        // Every change is outside the manifest.
+        await writeFile(join(dir, 'plugins', 'runtime', 'b.mjs'), 'export const b = 1;\n');
+        const r = run(dir, ['--mode', 'plan', '--workflow-path', wf, '--repo-root', dir, '--host', 'claude'], AP);
+        strictEqual(r.code, 0, r.stderr);
+        const p = JSON.parse(r.stdout);
+        strictEqual(p.ask_user, true);
+        match(p.notes[0], /^ask_user=true — under autopilot, write no subject file: the staging set needs the owner first/);
+        ok(!p.notes.some((n) => /subject\.txt|subject-<n>\.txt/.test(n)), p.notes.join('\n'));
+      });
+    });
+
+    it('the commit runbook tells the worker to report a refused landed commit and stop', async () => {
+      const text = await readFile(P.path('commands/commit.md'), 'utf8').catch(() => null);
+      if (text === null || !text.includes('pipeline:begin commit-autopilot')) return;
+      const region = /<!-- pipeline:begin commit-autopilot -->([\s\S]*?)<!-- pipeline:end commit-autopilot -->/.exec(text)[1].replace(/\s+/g, ' ');
+      ok(region.includes("rewrite no history in the step (no amend, rebase or reset), report it, with its reason, in the step's report, and stop."), 'commit-autopilot: report and stop');
+    });
+
+    itDispatchOn('a split missing one subject file is refused naming that file alone under autopilot, and the shortcut too interactively', async () => {
+      async function splitMissingOne(dir, subject) {
+        const wf = workflow(dir, ['plugins/engineer/a.mjs', 'plugins/runtime/b.mjs']);
+        await writeFile(join(dir, 'plugins', 'engineer', 'a.mjs'), 'export const a = 1;\n');
+        await writeFile(join(dir, 'plugins', 'runtime', 'b.mjs'), 'export const b = 1;\n');
+        // One file given, so the step passes autopilot's no-subject guard and
+        // reaches the per-commit pick, which finds the runtime commit's missing.
+        return { wf, args: ['--subject-pkg-file', `plugins/engineer=${await subject('feat(engineer): set a to 1')}`] };
+      }
+      await withSandbox(async (dir, subject) => {
+        const { wf, args } = await splitMissingOne(dir, subject);
+        const before = await snapshot(dir, wf);
+        const r = auto(dir, wf, ...args);
+        ok(r.code !== 0, r.stderr);
+        match(r.stderr, /--subject-pkg missing for commit 'plugins\/runtime' \(saw keys: plugins\/engineer\)\. Write that commit's subject to its file, subject-<n>\.txt for the n-th commit, and pass --subject-pkg-file plugins\/runtime=<file>; a docs-only commit is keyed docs\./);
+        ok(!/--suggested-subjects/.test(r.stderr), r.stderr);
+        deepStrictEqual(await snapshot(dir, wf), before);
+      });
+      await withSandbox(async (dir, subject) => {
+        const { wf, args } = await splitMissingOne(dir, subject);
+        const r = execute(dir, wf, ...args);
+        ok(r.code !== 0, r.stderr);
+        match(r.stderr, /--subject-pkg missing for commit 'plugins\/runtime'[^\n]*Pass --subject-pkg-file plugins\/runtime=<file> with the subject in the file, or --suggested-subjects/);
+      });
+    });
+  });
+
   describe(`${persona}: the recovery path checks the landed commits' subjects`, () => {
     async function landedByHand(dir, text) {
       const wf = workflow(dir, ['plugins/engineer/a.mjs']);
@@ -539,6 +666,8 @@ for (const persona of personasFor('scripts/phase7-commit.mjs')) {
         // headless worker is told to report it, never to rewrite history.
         match(r.stderr, /A landed commit is the owner's to reword, or to split where it touches several packages: this step rewrites no history \(no amend, rebase or reset\)\. Report each landed commit named above, with its reason, in the step's report, and stop\./);
         ok(!/Reword the landed commit|run the step again/.test(r.stderr), r.stderr);
+        // C173 — the fast-path's banner announces gates a refusal never reaches.
+        ok(!/A2 fast-path/.test(r.stderr), r.stderr);
         deepStrictEqual(await snapshot(dir, wf), before);
       });
       await withSandbox(async (dir) => {
@@ -546,6 +675,7 @@ for (const persona of personasFor('scripts/phase7-commit.mjs')) {
         const r = auto(dir, wf);
         strictEqual(r.code, 0, r.stderr);
         strictEqual(JSON.parse(r.stdout).action, 'recovered');
+        match(r.stderr, /A2 fast-path: commits for workflow_id=\S+ already landed/);
       });
     });
 
@@ -618,7 +748,9 @@ for (const persona of personasFor('scripts/phase7-commit.mjs')) {
         const r = execute(dir, wf);
         strictEqual(r.code, 0, r.stderr);
         match(r.stderr, split);
-        match(r.stderr, /reword the landed commit to take the corrected subject \(keeping its Workflow-ID trailer\), or split it where it touches several packages/);
+        // C173 — a split has no corrected subject, so none is to be taken.
+        match(r.stderr, /Proceeding \(interactive\); before the pull request lands, fix each landed commit named above \(keeping its Workflow-ID trailer\): split one that touches several packages into one commit per package, each with its own subject\.\n/);
+        ok(!/corrected subject/.test(r.stderr.replace(/No corrected subject/g, '')), r.stderr);
       });
     });
   });
@@ -641,7 +773,7 @@ for (const persona of personasFor('scripts/phase7-commit.mjs')) {
       it(`${rel} § ${id}`, async () => {
         const text = await readFile(P.path(rel), 'utf8');
         const m = id.startsWith('#')
-          ? new RegExp(`\\n${id}[^\\n]*\\n([\\s\\S]*?)(?=\\n### |$)`).exec(text)
+          ? new RegExp(`\\n${id}[^\\n]*\\n([\\s\\S]*?)(?=\\n#{1,${id.indexOf(' ')}} |$)`).exec(text)
           : new RegExp(`<!-- pipeline:begin ${id} -->([\\s\\S]*?)<!-- pipeline:end ${id} -->`).exec(text);
         ok(m, `${rel} holds ${id}`);
         const region = m[1].replace(/\s+/g, ' ');
