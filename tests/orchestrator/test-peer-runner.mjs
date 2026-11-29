@@ -101,7 +101,22 @@ if (promptFile) {
 if (mode === 'stream-text') {
   process.stdout.write('alpha\\\\n');
   process.stderr.write('warn-a\\\\n');
-  await delay(250);
+  // C183: with FAKE_RELEASE_FILE the run stays live until the test creates
+  // that file, so a loaded machine cannot finish it before the test reads it.
+  const releaseFile = process.env.FAKE_RELEASE_FILE;
+  if (releaseFile) {
+    const { existsSync } = await import('node:fs');
+    const deadline = Date.now() + 30_000;
+    while (!existsSync(releaseFile)) {
+      if (Date.now() > deadline) {
+        process.stderr.write('release file never appeared\\\\n');
+        process.exit(1);
+      }
+      await delay(10);
+    }
+  } else {
+    await delay(250);
+  }
   process.stdout.write('omega\\\\n');
   process.stderr.write('warn-b\\\\n');
   process.exit(0);
@@ -598,6 +613,7 @@ describe('peer-runner.mjs — status and output byte tracking', () => {
   it('updates stdout/stderr byte counts while a run is active', async () => {
     await withTmpRepo(async (repoRoot) => {
       const companionsRoot = await writeFakeCompanions(repoRoot);
+      const releaseFile = join(repoRoot, 'stream-run.release');
       const child = spawn(process.execPath, [
         PEER_RUNNER_PATH,
         'run',
@@ -609,7 +625,7 @@ describe('peer-runner.mjs — status and output byte tracking', () => {
         '--output-format', 'text',
         '--cwd', repoRoot,
       ], {
-        env: fakeEnv(companionsRoot, { FAKE_COMPANION_MODE: 'stream-text' }),
+        env: fakeEnv(companionsRoot, { FAKE_COMPANION_MODE: 'stream-text', FAKE_RELEASE_FILE: releaseFile }),
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       // Same lost-close class as the runPeer fix: the observers must exist
@@ -625,17 +641,23 @@ describe('peer-runner.mjs — status and output byte tracking', () => {
       });
 
       const paths = peerRunPaths(repoRoot, 'stream-run');
-      await waitFor(async () => {
-        if (!(await exists(paths.handle))) return false;
-        const handle = await readHandle(paths.handle);
-        return handle.status === 'running' && handle.stdout_bytes > 0 && handle.stderr_bytes > 0;
-      }, { message: 'active run with output byte counts' });
+      try {
+        await waitFor(async () => {
+          if (!(await exists(paths.handle))) return false;
+          const handle = await readHandle(paths.handle);
+          return handle.status === 'running' && handle.stdout_bytes > 0 && handle.stderr_bytes > 0;
+        }, { message: 'active run with output byte counts' });
 
-      const mid = await statusPeerRun({ repoRoot, runId: 'stream-run' });
-      strictEqual(mid.live, true);
-      ok(mid.handle.stdout_bytes >= Buffer.byteLength('alpha\n'));
-      ok(mid.handle.stderr_bytes >= Buffer.byteLength('warn-a\n'));
-      ok(mid.handle.last_output_at, 'last_output_at should be set after data');
+        // The companion waits for releaseFile, so the run is still live here
+        // however long the poll above took (C183).
+        const mid = await statusPeerRun({ repoRoot, runId: 'stream-run' });
+        strictEqual(mid.live, true);
+        ok(mid.handle.stdout_bytes >= Buffer.byteLength('alpha\n'));
+        ok(mid.handle.stderr_bytes >= Buffer.byteLength('warn-a\n'));
+        ok(mid.handle.last_output_at, 'last_output_at should be set after data');
+      } finally {
+        await writeFile(releaseFile, 'release\n');
+      }
 
       const close = await closePromise;
       strictEqual(close.code, 0, `stderr: ${close.stderr}`);
