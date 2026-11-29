@@ -4316,6 +4316,118 @@ describe('doctor: unknown Claude list evidence stays apart from aggregate availa
   });
 });
 
+// C53 (§1.4.1): doctor's manual Claude follow-up advises an update only toward the
+// registered catalog's version, as runtime:settings does; the checkout's source manifest
+// is never an update target. Its source comparison stays, labelled a development diagnostic.
+describe('doctor: the Claude update target is the registered catalog (C53)', () => {
+  const timedOutList = { ok: false, exit_code: null, stdout: '', stderr: '', error_code: 'ETIMEDOUT', timed_out: true };
+  // The plugin surface is unavailable (the list timed out), while `claude --version` and
+  // the marketplace probe work; runtime is installed at 1.0.0 per the Claude cache, and
+  // the checkout's source manifest says 9.0.0.
+  const doctorWithCatalog = async (catalogEntries) => {
+    const root = newTmp('runtime-doctor-c53-');
+    const home = newTmp('runtime-doctor-c53-home-');
+    await seedRepo(root);
+    for (const host of ['.claude-plugin', '.codex-plugin']) {
+      await writeJson(join(root, 'plugins', 'runtime', host, 'plugin.json'), { name: 'runtime', version: '9.0.0' });
+    }
+    const cacheManifest = join(home, '.claude', 'plugins', 'cache', 'agentic-plugins', 'runtime', '1.0.0', '.claude-plugin');
+    await mkdir(cacheManifest, { recursive: true });
+    await writeJson(join(cacheManifest, 'plugin.json'), { name: 'runtime', version: '1.0.0' });
+    let marketplaces = [];
+    if (catalogEntries) {
+      const installLoc = newTmp('runtime-doctor-c53-mp-');
+      await mkdir(join(installLoc, '.claude-plugin'), { recursive: true });
+      await writeJson(join(installLoc, '.claude-plugin', 'marketplace.json'), {
+        name: 'agentic-plugins',
+        plugins: catalogEntries.map((entry) => ({ source: 'each4all/agentic-plugins', category: 'Productivity', ...entry })),
+      });
+      marketplaces = [{ name: 'agentic-plugins', source: 'github', repo: 'each4all/agentic-plugins', installLocation: installLoc }];
+    }
+    const report = await runDoctor({
+      repoRoot: root, homeDir: home, env: {},
+      runner: fakeRunner({
+        ...defaultRuntimeProbeMap(),
+        'claude plugin list': timedOutList,
+        'claude plugin marketplace list --json': okResult(JSON.stringify(marketplaces)),
+      }),
+    });
+    // The premise: the follow-up path is the one reached, on the facts the fixture set.
+    strictEqual(report.clis.claude.status, 'available', 'claude --version works');
+    notStrictEqual(report.plugin_command_surface.claude.status, 'available', 'the Claude plugin surface is unavailable');
+    strictEqual(report.plugins.runtime.cache.claude.latest?.manifest_version, '1.0.0', 'runtime is installed at 1.0.0 per the Claude cache');
+    strictEqual(report.marketplace_registration.claude.status, catalogEntries ? 'registered' : 'missing');
+    return report;
+  };
+  const surfaceCommands = (report) => report.plugin_command_surface.manual_followups
+    .find((followup) => followup.id === 'claude-plugin-surface-unavailable')?.commands ?? [];
+
+  it('no registered catalog: no update command, though the source manifest is newer', async () => {
+    const report = await doctorWithCatalog(null);
+    ok(!surfaceCommands(report).includes('claude plugin update runtime@agentic-plugins'), JSON.stringify(surfaceCommands(report)));
+  });
+
+  it('a registered catalog with no runtime version: no update command toward the source', async () => {
+    const report = await doctorWithCatalog([{ name: 'engineer', version: '3.0.0' }]);
+    strictEqual(report.marketplace_registration.claude.catalog.read_status, 'read', 'the premise: the catalog was read');
+    strictEqual(report.marketplace_registration.claude.catalog.versions.runtime, undefined, 'the premise: it names no runtime version');
+    ok(!surfaceCommands(report).includes('claude plugin update runtime@agentic-plugins'), JSON.stringify(surfaceCommands(report)));
+  });
+
+  it('a registered catalog equal to the installed version: no update command', async () => {
+    const report = await doctorWithCatalog([{ name: 'runtime', version: '1.0.0' }]);
+    ok(!surfaceCommands(report).includes('claude plugin update runtime@agentic-plugins'), JSON.stringify(surfaceCommands(report)));
+  });
+
+  it('a registered catalog ahead of the installed version: the update command', async () => {
+    const report = await doctorWithCatalog([{ name: 'runtime', version: '2.0.0' }]);
+    ok(surfaceCommands(report).includes('claude plugin update runtime@agentic-plugins'), JSON.stringify(surfaceCommands(report)));
+  });
+
+  it('labels the source comparison a checkout-specific development diagnostic, in both directions', async () => {
+    const stale = (await doctorWithCatalog(null)).host_parity.issues
+      .find((issue) => issue.id === 'installed_plugin_stale' && issue.host === 'claude' && issue.plugin === 'runtime');
+    ok(stale, 'the installed 1.0.0 is older than the source 9.0.0');
+    ok(stale.summary.startsWith('Development diagnostic:'), stale.summary);
+    ok(stale.summary.includes("this checkout's source manifest"), stale.summary);
+    ok(stale.next_step.startsWith("Only if you mean to run this checkout's code"), stale.next_step);
+    ok(stale.next_step.includes('registered-catalog check'), stale.next_step);
+
+    const root = newTmp('runtime-doctor-c53-ahead-');
+    const home = newTmp('runtime-doctor-c53-ahead-home-');
+    await seedRepo(root);
+    const cacheManifest = join(home, '.claude', 'plugins', 'cache', 'agentic-plugins', 'runtime', '5.0.0', '.claude-plugin');
+    await mkdir(cacheManifest, { recursive: true });
+    await writeJson(join(cacheManifest, 'plugin.json'), { name: 'runtime', version: '5.0.0' });
+    const report = await runDoctor({
+      repoRoot: root, homeDir: home, env: {},
+      runner: fakeRunner({ ...defaultRuntimeProbeMap(), 'claude plugin list': timedOutList }),
+    });
+    const ahead = report.host_parity.issues
+      .find((issue) => issue.id === 'installed_plugin_version_ahead' && issue.host === 'claude' && issue.plugin === 'runtime');
+    ok(ahead, 'the installed 5.0.0 is newer than the source 0.1.0');
+    ok(ahead.summary.startsWith('Development diagnostic:'), ahead.summary);
+    ok(ahead.next_step.startsWith('Checkout-specific:'), ahead.next_step);
+  });
+
+  it('equal precedence (build metadata aside) is neither stale nor ahead', async () => {
+    const root = newTmp('runtime-doctor-c53-equal-');
+    const home = newTmp('runtime-doctor-c53-equal-home-');
+    await seedRepo(root);
+    await writeJson(join(root, 'plugins', 'runtime', '.claude-plugin', 'plugin.json'), { name: 'runtime', version: '1.0.0+checkout' });
+    const cacheManifest = join(home, '.claude', 'plugins', 'cache', 'agentic-plugins', 'runtime', '1.0.0', '.claude-plugin');
+    await mkdir(cacheManifest, { recursive: true });
+    await writeJson(join(cacheManifest, 'plugin.json'), { name: 'runtime', version: '1.0.0' });
+    const report = await runDoctor({
+      repoRoot: root, homeDir: home, env: {},
+      runner: fakeRunner({ ...defaultRuntimeProbeMap(), 'claude plugin list': timedOutList }),
+    });
+    strictEqual(report.plugins.runtime.cache.claude.latest?.manifest_version, '1.0.0', 'the premise: installed 1.0.0');
+    ok(!report.host_parity.issues.some((issue) => issue.host === 'claude' && issue.plugin === 'runtime'
+      && (issue.id === 'installed_plugin_stale' || issue.id === 'installed_plugin_version_ahead')));
+  });
+});
+
 function okResult(stdout = '', stderr = '') {
   return { ok: true, exit_code: 0, stdout, stderr, error_code: null, timed_out: false };
 }

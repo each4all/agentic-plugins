@@ -331,10 +331,18 @@ or `content-mismatch` Codex install into a manual repair follow-up rather than a
 executable marketplace upgrade, because an upgrade that finds no new marketplace
 revision reinstalls nothing (ADR-0061 §Decision 7).
 
-This is also the fix for `runtime:settings`'s silent no-update path: its
-`sourceVersion` must come from the **registered marketplace catalog**, not from
-`repoRoot/plugins/<name>/.claude-plugin/plugin.json`. §11 pins that regression
-independently of bootstrap.
+This is also the fix for `runtime:settings`'s silent no-update path: its Claude
+update target is the **registered marketplace catalog's** version for the plugin,
+and only that. When the catalog gives no version (no registered marketplace, no
+`installLocation`, a catalog file missing or malformed, a versionless catalog, or
+one with no entry for the plugin), there is no Claude update recommendation and
+no executable update candidate. The checkout's
+`repoRoot/plugins/<name>/.claude-plugin/plugin.json` is never an update target: it
+is unreleased state. `runtime:doctor` still compares an installed plugin against
+it, as a development diagnostic whose upgrade or reinstall advice applies only to
+someone running that checkout's code, and its manual `claude plugin update`
+follow-up takes the registered catalog's version as `runtime:settings` does. §11
+pins that regression independently of bootstrap.
 
 A CI test (source-tree only) compares `plugin-set.json` against both marketplace
 catalogs, closing the drift that currently shows the plugin set as four names in

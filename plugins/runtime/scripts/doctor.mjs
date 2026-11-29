@@ -221,7 +221,7 @@ export async function runDoctor({
     plugins,
     codexCliVersion: parseCodexCliVersion(codex.version?.text ?? null),
   });
-  const pluginCommandSurface = buildPluginCommandSurface({ claude, codex, plugins, hostParity, codexPluginHooks, settingsRuns });
+  const pluginCommandSurface = buildPluginCommandSurface({ claude, codex, plugins, hostParity, codexPluginHooks, settingsRuns, marketplaceRegistration });
   // The same two filesystem-only inspectors as before, now behind the seam that
   // consensus.mjs shares. They hold no mutable state and write nothing, so resolving
   // them together is safe; `report.companions` / `report.model_effort` are unchanged.
@@ -1703,7 +1703,7 @@ export function codexPerPluginVerbs(featureSurface) {
   ].filter(Boolean);
 }
 
-function buildPluginCommandSurface({ claude, codex, plugins, hostParity, codexPluginHooks, settingsRuns }) {
+function buildPluginCommandSurface({ claude, codex, plugins, hostParity, codexPluginHooks, settingsRuns, marketplaceRegistration = null }) {
   const claudeSurfaceStatus = buildClaudePluginCliSurfaceStatus(claude);
   const claudeSurfaceAvailable = claudeSurfaceStatus === 'available';
   // Codex >= ~0.137 exposes per-plugin `codex plugin add` (install); older hosts are
@@ -1779,6 +1779,7 @@ function buildPluginCommandSurface({ claude, codex, plugins, hostParity, codexPl
     manual_followups: buildPluginCommandSurfaceManualFollowups({
       claudeSurfaceAvailable,
       plugins,
+      marketplaceRegistration,
       hostParity,
       codexPluginHooks,
       settingsRuns,
@@ -1794,9 +1795,9 @@ function buildClaudePluginCliSurfaceStatus(claude) {
   return 'unknown';
 }
 
-function buildPluginCommandSurfaceManualFollowups({ claudeSurfaceAvailable, plugins, hostParity, codexPluginHooks, settingsRuns }) {
+function buildPluginCommandSurfaceManualFollowups({ claudeSurfaceAvailable, plugins, marketplaceRegistration = null, hostParity, codexPluginHooks, settingsRuns }) {
   const followups = [];
-  const pluginCommands = claudeSurfaceAvailable ? [] : buildClaudePluginSurfaceCommands(plugins);
+  const pluginCommands = claudeSurfaceAvailable ? [] : buildClaudePluginSurfaceCommands(plugins, marketplaceRegistration);
   if (pluginCommands.length > 0) {
     followups.push({
       id: 'claude-plugin-surface-unavailable',
@@ -1825,18 +1826,21 @@ function buildPluginCommandSurfaceManualFollowups({ claudeSurfaceAvailable, plug
   return followups;
 }
 
-function buildClaudePluginSurfaceCommands(plugins) {
+// The update target is the registered Claude catalog's version, as runtime:settings'
+// (machine-bootstrap-contract.md §1.4.1): with no catalog version there is no update to
+// advise, and the checkout's source manifest is never one.
+function buildClaudePluginSurfaceCommands(plugins, marketplaceRegistration = null) {
   const commands = [];
   for (const name of PLUGIN_NAMES) {
     const plugin = plugins[name];
-    const sourceVersion = plugin?.source?.claude_manifest?.version ?? plugin?.source?.codex_manifest?.version ?? null;
+    const catalogVersion = marketplaceRegistration?.claude?.catalog?.versions?.[name] ?? null;
     const claudeInstalled = plugin?.installed?.claude_plugin_list ?? null;
     const claudeCacheLatest = plugin?.cache?.claude?.latest ?? null;
     const claudeVersion = claudeInstalled?.version ?? claudeCacheLatest?.manifest_version ?? null;
     // C15: with the Claude list unknown, a missing row is no absence to install over.
     if (!claudeInstalled && !claudeCacheLatest && plugin?.installed?.claude_list?.status !== 'unknown') {
       commands.push(`claude plugin install ${name}@agentic-plugins`);
-    } else if (sourceVersion && claudeVersion && semverCompare(String(claudeVersion), String(sourceVersion)) < 0) {
+    } else if (catalogVersion && claudeVersion && semverCompare(String(claudeVersion), String(catalogVersion)) < 0) {
       commands.push(`claude plugin update ${name}@agentic-plugins`);
     }
   }
@@ -1966,6 +1970,8 @@ function buildCodexHookReviewCurrency({ latestCodexHookReview, codexPluginHooks,
 function compareInstalledVersion({ plugin, host, actual, expected, source }) {
   if (!actual || !expected || actual === expected) return [];
   const cmp = semverCompare(actual, expected);
+  // Equal precedence (build metadata aside) is neither older nor newer.
+  if (cmp === 0) return [];
   const stale = cmp < 0;
   return [parityEntry({
     id: stale ? 'installed_plugin_stale' : 'installed_plugin_version_ahead',
@@ -1973,11 +1979,11 @@ function compareInstalledVersion({ plugin, host, actual, expected, source }) {
     host,
     area: 'version',
     plugin,
-    summary: `${plugin} ${host} ${stale ? 'installed/cache version is older than' : 'installed/cache version is newer than'} source manifest.`,
+    summary: `Development diagnostic: ${plugin} ${host} ${stale ? 'installed/cache version is older than' : 'installed/cache version is newer than'} this checkout's source manifest.`,
     evidence: `${source}=${actual}, source=${expected}`,
     next_step: stale
-      ? 'Upgrade or reinstall the plugin in that host before expecting source behavior.'
-      : 'Confirm the host cache was intentionally updated ahead of this checkout.',
+      ? "Only if you mean to run this checkout's code: update or reinstall the plugin in that host from this checkout. Release currentness is runtime:settings' registered-catalog check, not this comparison."
+      : "Checkout-specific: confirm the host install was meant to be ahead of this checkout only if you mean to run this checkout's code; a checkout older than the installed release shows this normally.",
   })];
 }
 
