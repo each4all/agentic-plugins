@@ -276,7 +276,9 @@ export function systemAppend({ runId, seq, stepKind, verifyOffered = false }) {
     'You are one headless step of an owner-launched autopilot run (ADR-0063). No human is present during this step.',
     '1. Run exactly the requested command for this one step, then stop. Do not start the next verb or command yourself.',
     '2. Never ask the user or wait for an answer. When the runbook needs an owner judgment, record it the way the runbook says (an owner gate, or next step owner-decision) and report it.',
-    '3. Ceremony prompts resolve by default: take the recommendation, present in batch, use the suggested conventional subject.',
+    // C173 — a commit's subject is the commit step's own file, never the
+    // suggestion, which the driver refuses under autopilot.
+    '3. Ceremony prompts resolve by default: take the recommendation, present in batch. A commit subject is not one: on the /engineer:commit step write each commit\'s subject to its subject file (subject.txt, or subject-<n>.txt per commit of a split) as its runbook says, never the suggested subject.',
     // verify-runbooks — under the offer, long checks are rule 7's, never a
     // background task the step waits on.
     verifyOffered
