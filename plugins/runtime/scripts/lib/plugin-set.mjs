@@ -258,7 +258,9 @@ export function hardClosureViolations(pluginSet, selectedNames) {
   const selected = new Set(selectedNames);
   const violations = [];
   for (const name of selectedNames) {
-    const p = pluginSet.plugins[name];
+    // An own key only: an inherited name (`constructor`) reads a function,
+    // not a plugin, and would pass as one with no edges.
+    const p = Object.hasOwn(pluginSet.plugins, name) ? pluginSet.plugins[name] : undefined;
     if (!p) { violations.push({ plugin: name, requires: null, host: null, reason: 'unknown-plugin' }); continue; }
     const hostSet = new Set(p.hosts ?? []);
     for (const e of p.hard_requires ?? []) {

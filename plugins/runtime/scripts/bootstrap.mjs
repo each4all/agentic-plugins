@@ -212,7 +212,9 @@ export function parseBootstrapArgs(argv) {
     return { verb: 'help' };
   }
   const verb = args.shift();
-  if (!(verb in VERB_FLAGS)) {
+  // Own keys only: `in` would also take a name Object.prototype gives the
+  // table (`constructor`, `toString`), which is no verb (C115).
+  if (!Object.hasOwn(VERB_FLAGS, verb)) {
     throw new UsageError(`unknown verb '${verb}' (expected: plan | status | resume | verify | abandon)`);
   }
 
@@ -1692,7 +1694,9 @@ function resolveSelection({ opts, pluginSet }) {
       ? [...new Set(opts.plugins.split(',').map((s) => s.trim()).filter(Boolean))].sort()
       : [];
     if (desired.length === 0) throw new UsageError('--bundle custom REQUIRES --plugins <csv> (§3)');
-    const unknown = desired.filter((name) => !(name in pluginSet.plugins));
+    // An own key only: `in` also finds what the table inherits from
+    // Object.prototype (`constructor`, `toString`), which is no plugin.
+    const unknown = desired.filter((name) => !Object.hasOwn(pluginSet.plugins, name));
     if (unknown.length > 0) throw new UsageError(`unknown plugin(s) in --plugins: ${unknown.join(', ')}`);
     // §6.2 — companions (and runtime) are mandatory in EVERY selection,
     // including custom; a selection without them defines an unreachable
