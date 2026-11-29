@@ -231,9 +231,9 @@ function buildPluginPlans(plugins, { codexPerPluginVerbList = [], marketplaceReg
     const codexTmpMarketplace = plugin.cache?.codex_tmp_marketplace ?? null;
     const codexResolved = plugin.installed?.codex_resolved ?? null;
     // §1.4.1 currentness authority: the registered marketplace catalog at installLocation
-    // (from C2's probe), NOT repoRoot/plugins/<name>. This is the fix for the silent
-    // no-update path — a consumer has no source manifest, but it does have a registered
-    // catalog.
+    // (from C2's probe), never repoRoot/plugins/<name>. A consumer has no source manifest,
+    // but it does have a registered catalog; a checkout's source manifest is unreleased
+    // state, so it is reported (source_version) and never compared against.
     const catalogClaudeVersion = marketplaceRegistration?.claude?.catalog?.versions?.[name] ?? null;
     // ADR-0061 §Decision 4: the Codex target is the catalog pin — the version in the entry's
     // `ref` — and only a VALID pin carries one. Before activation every entry is a `local`
@@ -283,7 +283,6 @@ function buildPluginPlans(plugins, { codexPerPluginVerbList = [], marketplaceReg
       },
       recommendations: pluginRecommendations({
         name,
-        sourceVersion,
         catalogClaudeVersion,
         catalogCodexRef: catalogCodexVersion ? catalogCodexTarget.ref : null,
         catalogListsCodexEntry: Boolean(catalogCodexTarget),
@@ -321,7 +320,7 @@ function summarizeSingleManifest(manifest) {
   };
 }
 
-function pluginRecommendations({ name, sourceVersion, catalogClaudeVersion = null, catalogCodexRef = null, catalogListsCodexEntry = false, codexCurrentness = null, codexInstalledFactVersion = null, sourceExists = false, marketplace, claudeInstalled, claudeListUnknown = false, claudeCacheLatest, codexCacheLatest, codexTmpMarketplace, codexResolved = null, codexPerPluginVerbList = [] }) {
+function pluginRecommendations({ name, catalogClaudeVersion = null, catalogCodexRef = null, catalogListsCodexEntry = false, codexCurrentness = null, codexInstalledFactVersion = null, sourceExists = false, marketplace, claudeInstalled, claudeListUnknown = false, claudeCacheLatest, codexCacheLatest, codexTmpMarketplace, codexResolved = null, codexPerPluginVerbList = [] }) {
   const recommendations = [];
   // `add` is the per-plugin install verb and the threshold for recognizing the
   // surface; enumerate only the observed verbs so strings never overclaim.
@@ -355,12 +354,13 @@ function pluginRecommendations({ name, sourceVersion, catalogClaudeVersion = nul
     });
   }
 
-  // §1.4.1 currentness target: the registered marketplace catalog version (from C2), falling
-  // back to the source manifest ONLY when no registered catalog answered (a source-tree run,
-  // or an unregistered marketplace). This is what moves the claude currentness check off the
-  // repo checkout so a consumer's stale install is actually detected. (ADR-0046's rule; the
-  // Claude catalog is unchanged by ADR-0061.)
-  const claudeCurrentnessTarget = catalogClaudeVersion ?? sourceVersion;
+  // §1.4.1 currentness target: the registered marketplace catalog version (from C2), and
+  // nothing else. A catalog that is unregistered, unknown, unreadable, versionless or lists
+  // no version for this plugin gives no target, so there is no Claude update recommendation
+  // and no executable update candidate. The source manifest is a checkout's unreleased
+  // state, never a release target: doctor compares against it only as a development
+  // diagnostic. (ADR-0046's rule; the Claude catalog is unchanged by ADR-0061.)
+  const claudeCurrentnessTarget = catalogClaudeVersion;
   // The Codex target is the catalog pin and nothing else (ADR-0061 §Decision 4) — see
   // catalogCodexVersion above. No pin, no Codex currentness recommendation.
   const claudeVersion = claudeInstalled?.version ?? claudeCacheLatest?.manifest_version ?? null;
@@ -389,7 +389,7 @@ function pluginRecommendations({ name, sourceVersion, catalogClaudeVersion = nul
       command: command.display,
       argv: command.argv,
       executable: true,
-      detail: `Installed ${claudeVersion}; ${catalogClaudeVersion ? 'registered catalog' : 'source'} ${claudeCurrentnessTarget}.`,
+      detail: `Installed ${claudeVersion}; registered catalog ${claudeCurrentnessTarget}.`,
     });
   }
 

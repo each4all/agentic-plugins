@@ -14,6 +14,7 @@ import {
   upsertRuntimeConfigToml,
   removeRuntimeConfigKeys,
 } from '../../plugins/runtime/scripts/settings.mjs';
+import { runDoctor } from '../../plugins/runtime/scripts/doctor.mjs';
 import { RUNTIME_VERSION } from '../../plugins/runtime/scripts/version.mjs';
 import { resolveHostLaunch, unresolvedLaunchResult } from '../../plugins/runtime/scripts/lib/host-cli-launch.mjs';
 import { skillsPath } from '../_helpers.mjs';
@@ -1537,6 +1538,95 @@ describe('runtime settings', () => {
     const update = report.plugins.runtime.recommendations.find((rec) => rec.action === 'update-plugin' && rec.host === 'claude');
     ok(update, 'expected a claude update-plugin driven by the registered-catalog currentness target');
     ok(update.detail.includes('registered catalog 0.1.0'), `detail must cite the registered catalog, got: ${update.detail}`);
+  });
+
+  // C53 (§1.4.1): the Claude update target is the registered catalog's version and nothing
+  // else. A checkout whose source manifest (9.0.0) is ahead of the installed runtime (1.0.0)
+  // gets no update from the source in any catalog state; each case first asserts the state
+  // the probe observed, so a fixture that drifted into another state cannot pass vacuously.
+  describe('Claude update target: the registered catalog only (C53)', () => {
+    const CATALOG_CASES = [
+      { label: 'registration missing', registration: 'missing', readStatus: null, catalog: { kind: 'none' } },
+      { label: 'registered with no installLocation', registration: 'registered', readStatus: 'unknown', catalog: { kind: 'no-location' } },
+      { label: 'catalog file missing', registration: 'registered', readStatus: 'unreadable', catalog: { kind: 'dir-only' } },
+      { label: 'catalog file malformed', registration: 'registered', readStatus: 'unreadable', catalog: { kind: 'malformed' } },
+      { label: 'catalog versionless', registration: 'registered', readStatus: 'versionless', catalog: { kind: 'entries', entries: [{ name: 'runtime' }] } },
+      { label: 'catalog lists no runtime version', registration: 'registered', readStatus: 'read', catalog: { kind: 'entries', entries: [{ name: 'engineer', version: '3.0.0' }] } },
+      { label: 'catalog equal to installed', registration: 'registered', readStatus: 'read', catalog: { kind: 'entries', entries: [{ name: 'runtime', version: '1.0.0' }] } },
+    ];
+
+    async function catalogCase(prefix, catalog) {
+      const root = newTmp(`${prefix}-repo-`);
+      const home = newTmp(`${prefix}-home-`);
+      await seedRepo(root);
+      // The checkout is ahead of every release: runtime's source manifests say 9.0.0.
+      for (const host of ['.claude-plugin', '.codex-plugin']) {
+        await writeJson(join(root, 'plugins', 'runtime', host, 'plugin.json'), { name: 'runtime', version: '9.0.0', description: 'runtime plugin' });
+      }
+      let marketplaces = [];
+      if (catalog.kind === 'no-location') {
+        marketplaces = [{ name: 'agentic-plugins', source: 'github', repo: 'each4all/agentic-plugins' }];
+      } else if (catalog.kind !== 'none') {
+        const installLoc = newTmp(`${prefix}-mp-`);
+        await mkdir(join(installLoc, '.claude-plugin'), { recursive: true });
+        if (catalog.kind === 'malformed') {
+          await writeFile(join(installLoc, '.claude-plugin', 'marketplace.json'), '{ not json');
+        } else if (catalog.kind === 'entries') {
+          await writeJson(join(installLoc, '.claude-plugin', 'marketplace.json'), {
+            name: 'agentic-plugins',
+            plugins: catalog.entries.map((entry) => ({ source: 'each4all/agentic-plugins', category: 'Productivity', ...entry })),
+          });
+        }
+        marketplaces = [{ name: 'agentic-plugins', source: 'github', repo: 'each4all/agentic-plugins', installLocation: installLoc }];
+      }
+      const bin = newTmp(`${prefix}-bin-`);
+      const claudeBin = join(bin, 'claude');
+      await writeFile(claudeBin, '#!/bin/sh\n');
+      await chmod(claudeBin, 0o755);
+      const listed = 'Installed plugins:\n\n  > runtime@agentic-plugins\n    Version: 1.0.0\n    Scope: user\n    Status: enabled\n';
+      const map = {
+        ...defaultCliMap(),
+        'claude plugin list': okResult(listed),
+        'claude /plugin list': okResult(listed),
+        'claude plugin marketplace list --json': okResult(JSON.stringify(marketplaces)),
+      };
+      const env = { ...process.env, CLAUDE_BIN: claudeBin };
+      const doctor = await runDoctor({ repoRoot: root, homeDir: home, runner: fakeRunner(map), env });
+      const report = await runSettings({ repoRoot: root, homeDir: home, runner: fakeRunner(map), env });
+      return { doctor, report };
+    }
+
+    function assertObserved(doctor, report, { registration, readStatus }) {
+      const claudeRegistration = doctor.marketplace_registration?.claude;
+      strictEqual(claudeRegistration?.status, registration, `the premise: Claude registration is ${registration}`);
+      if (readStatus) strictEqual(claudeRegistration?.catalog?.read_status, readStatus, `the premise: the catalog read is ${readStatus}`);
+      strictEqual(report.plugins.runtime.source_version, '9.0.0', 'the premise: the checkout is ahead');
+      strictEqual(report.plugins.runtime.installed.claude_plugin_list?.version, '1.0.0', 'the premise: runtime is installed at 1.0.0');
+    }
+
+    for (const testCase of CATALOG_CASES) {
+      it(`${testCase.label}: no Claude update recommendation and no update plan from the source manifest`, async () => {
+        const { doctor, report } = await catalogCase('runtime-settings-c53', testCase.catalog);
+        assertObserved(doctor, report, testCase);
+        const updates = report.plugins.runtime.recommendations.filter((rec) => rec.host === 'claude' && rec.action === 'update-plugin');
+        deepStrictEqual(updates, [], 'no Claude update recommendation without a newer registered catalog version');
+        const plans = report.plugin_management.plans.filter((plan) => plan.host === 'claude' && plan.action === 'update-plugin');
+        deepStrictEqual(plans, [], 'no Claude update candidate in the plugin-management plan');
+      });
+    }
+
+    it('catalog ahead of installed: an executable update cites the registered catalog, whatever the source says', async () => {
+      const { doctor, report } = await catalogCase('runtime-settings-c53-ahead', { kind: 'entries', entries: [{ name: 'runtime', version: '2.0.0' }] });
+      assertObserved(doctor, report, { registration: 'registered', readStatus: 'read' });
+      const update = report.plugins.runtime.recommendations.find((rec) => rec.host === 'claude' && rec.action === 'update-plugin');
+      ok(update, 'the registered catalog 2.0.0 is newer than the installed 1.0.0');
+      strictEqual(update.detail, 'Installed 1.0.0; registered catalog 2.0.0.');
+      const plan = report.plugin_management.plans.find((p) => p.id === 'runtime:claude:update-plugin');
+      ok(plan, 'the update reaches the plugin-management plan');
+      strictEqual(plan.status, 'planned', JSON.stringify(plan));
+      strictEqual(plan.executable, true);
+      strictEqual(plan.command, 'claude plugin update runtime@agentic-plugins');
+    });
   });
 
   // peer #8 (S8a1 C3): the `sourceVersion` that drives currentness ALSO fed Codex hook
