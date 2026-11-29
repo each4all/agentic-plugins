@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.39.2](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.39.1...plugin-engineer-v0.39.2) (2026-11-29)
+
+
+### Bug Fixes
+
+* **engineer:** drop the autopilot probe compatibility sentence from compose.md ([#1099](https://github.com/each4all/agentic-plugins/issues/1099)) ([d4614fe](https://github.com/each4all/agentic-plugins/commit/d4614fe2d1c9f6b0358e674c41c8a77307071d37))
+
 ## [0.39.1](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.39.0...plugin-engineer-v0.39.1) (2026-11-29)
 
 
