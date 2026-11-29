@@ -131,7 +131,7 @@ an earlier draft described only the first as if it were the whole story:
 |---|---|---|
 | **Severity poisoning** — worst-wins folding over a leading-token key | too **strict**: benign families denied | the three steps above |
 | **Pseudo-command emission** — any leading token is accepted, including `&&`, `#`, `[`, `while`, `mk()` | neither: 13 rules that can never match a real program | `generalizeCommand` has no program-shape gate |
-| **Wildcard under-grading** — one safe command's grade generalized to a `*` pattern covering unsafe siblings | too **loose**: over-broad `allow` | already recorded at `follow-ups.md:42` |
+| **Wildcard under-grading** — one safe command's grade generalized to a `*` pattern covering unsafe siblings | too **loose**: over-broad `allow` | already recorded in `follow-ups.md`, row "Permission-advisor safety grade vs. wildcard generalization" |
 
 The first two are what this machine's plan exhibits. The third is the inverse
 failure and is what makes "just fix the grader" harder than it looks: the two
@@ -173,10 +173,10 @@ So `auto` does not distort the plan. It **exposes a stale mode vocabulary** —
 one field, one wrong recommendation — while the 90 restrictions come from the
 grader and the aggregation. Both defects are independent of the mode, and the
 follow-up ledger already carries the first half of the second:
-`plugins/runtime/docs/follow-ups.md` rows 42 and 43 record "safety grade vs.
-wildcard generalization" and "grader vs. pattern-emitter divergence on a
-path-shaped program". This ADR does not fix them. It records that the layer they
-sit in is no longer worth repairing.
+`plugins/runtime/docs/follow-ups.md` records "Permission-advisor safety
+grade vs. wildcard generalization" and "Permission-advisor grader vs.
+pattern-emitter divergence on a path-shaped program", one row each. This ADR does not fix them. It records
+that the layer they sit in is no longer worth repairing.
 
 **The census is a point-in-time measurement over unfrozen input.** The
 transcripts it reads are this machine's live `~/.claude/projects` tree, which
@@ -644,7 +644,12 @@ it arrived without agentic-plugins relaxing anything.
 
 ### Decision 9 — The residual ledger migrates per finding, and is not silently closed
 
-`plugins/runtime/docs/follow-ups.md` rows 42, 43 and 45 name advisor defects.
+Three rows of `plugins/runtime/docs/follow-ups.md` name advisor defects: the
+rows "Permission-advisor safety grade vs. wildcard generalization" (the
+*grade row*), "Permission-advisor grader vs. pattern-emitter divergence on a
+path-shaped program" (the *divergence row*) and "`skills/settings/SKILL.md`
+frontmatter `description` exceeds Codex's bundled skill-creator cap" (the
+*description row*).
 `advisor-impl` produces an **enumerated before/after mapping**, one entry per
 row, into `resolved by removal` / `survives` / `splits`, naming this ADR on any
 row closed as resolved.
@@ -652,26 +657,33 @@ row closed as resolved.
 Two are already known to be non-trivial and are stated so the triage is not
 done by shape:
 
-- **Rows 42 and 43 are `resolved by removal`** — both describe divergence
+- **The grade row and the divergence row are `resolved by removal`** — both
+  describe divergence
   between `gradeCommand` (in `permission-advisor-core.mjs`, removed by
   Decision 1) and `generalizeCommand` (in `permission-sanitize.mjs`, removed by
   **Decision 3**, not Decision 1). The first draft attributed both to Decision 1
   while simultaneously claiming the sanitizer survived whole — the two halves of
   the same contradiction Decision 3 now resolves. Both functions go; the rows
   resolve.
-- **Row 45 `splits`.** It reports `skills/settings/SKILL.md`'s frontmatter
-  `description` exceeding Codex's 1,024-character skill-creator cap, noting the
-  field was already ~1.6k *before* the advisor clause pushed it to ~1.8k.
-  Removing the clause shrinks it and does **not** clear the cap. The row
-  survives with a smaller number.
-- **Rows 66 and 82 were missed by the first draft** and both touch the step
-  model this ADR changes. Row 66 — a decline recorded while a step was
-  non-applicable becoming a sticky waiver once it applies — bears directly on
-  Decision 5, since the proof's applicability is exactly what changes; whether it
-  is resolved, survives, or splits depends on the `blocked_by` replacement.
-  Row 82 — unpinned fragment-composition readers, whose builders re-read config
-  independently of the snapshot — is half about the permission fragment and half
-  about the others, so it is a **`splits`** candidate and must not be triaged
+- **The description row `splits`, and not on the advisor clause.** It reports
+  `skills/settings/SKILL.md`'s frontmatter `description` exceeding Codex's
+  1,024-character skill-creator cap, and the `agents/openai.yaml` fields
+  beside it exceeding the bundled guidance. Its ~1.8k figure was already stale
+  when this ADR was written: `106a7bf` (2026-08-03) had brought the
+  description from 2,445 characters to 983, under the cap, before this ADR
+  (`0be3ae54`, 2026-08-27). So the `description` half is resolved, by that
+  earlier change rather than by this removal, and the `agents/openai.yaml`
+  half survives, with the row's open question whether Codex's bundled
+  validator is advisory or load-bearing. *Amended 2026-11-29 (the description row's figure): [history](history/0057-permission-advisor-removal.md#amendment-2026-11-29--the-description-rows-figure-and-named-row-citations).*
+- **Two rows were missed by the first draft** and both touch the step
+  model this ADR changes: "A decline recorded while a step was non-applicable
+  becomes a sticky waiver when it later applies" (the *decline row*) and "The
+  fragment-composition readers are unpinned, and fragment builders re-read
+  config independently of the snapshot" (the *fragment row*). The decline
+  row bears directly on Decision 5, since the proof's applicability is exactly
+  what changes; whether it is resolved, survives, or splits depends on the
+  `blocked_by` replacement. The fragment row is half about the permission
+  fragment and half about the others, so it is a **`splits`** candidate and must not be triaged
   whole.
 
 The **severity-poisoning mechanism measured in §Context is not filed as a new
@@ -975,3 +987,7 @@ is unwanted.
 ADR-0038's §Context root cause and its §1/§2 decisions describe a capability
 that will not exist. An accepted ADR describing shipped surfaces that are gone is
 the exact failure this repository's supersession discipline exists to prevent.
+
+## History
+
+- 2026-11-29 — amendment — the description row's figure and named row citations ([history](history/0057-permission-advisor-removal.md#amendment-2026-11-29--the-description-rows-figure-and-named-row-citations))

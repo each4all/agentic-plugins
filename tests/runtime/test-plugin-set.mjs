@@ -189,6 +189,11 @@ describe('plugin-set — hard closure of custom selections (§9.1)', () => {
     assert.deepEqual(v2, [], 'image + companions is closed');
     const v3 = hardClosureViolations(set, ['runtime', 'image']);
     assert.ok(v3.some((v) => v.plugin === 'image' && v.requires === 'companions' && v.host === 'claude'), JSON.stringify(v3));
+    // A name the plugin table inherits from Object.prototype is no plugin.
+    for (const name of ['constructor', 'toString', '__proto__']) {
+      assert.deepEqual(hardClosureViolations(set, ['runtime', 'companions', name]),
+        [{ plugin: name, requires: null, host: null, reason: 'unknown-plugin' }], name);
+    }
   });
 });
 
