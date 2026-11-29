@@ -17,6 +17,7 @@ import { basename, dirname, relative, resolve, sep } from 'node:path';
 import { runCommand } from './doctor.mjs';
 import { resolvePeerExecutionContext } from './lib/peer-execution-context.mjs';
 import { resolveCodexHome } from './lib/state-readers.mjs';
+import { callerHostFromUrl } from './lib/caller-host.mjs';
 import { expandArgsFile } from './lib/args-file.mjs';
 import { EVIDENCE_BOUNDARY, withEvidenceBoundaryBytes } from './lib/evidence-boundary.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
@@ -770,10 +771,17 @@ export async function executeRound(options = {}) {
   // probed both host CLIs ~14 times (~3.1s) for output consensus never read, and handed
   // those probe processes the ambient egress credential. The seam takes no `env` and no
   // `runner`, so it cannot spawn anything.
+  //
+  // The companion each peer runs through comes in the order of the host this
+  // runtime runs from (C49, ADR-0061 §Decision 3): its own cache first, the
+  // other host's only when its own has no companions installed. No wrapper
+  // passes a host; doctor's rule reads it from this module's installed path and
+  // the resolved CODEX_HOME. The model/effort stay per peer direction.
   const peerContext = await resolvePeerExecutionContext({
     repoRoot,
     homeDir,
     codexHome: resolveCodexHome(env, homeDir),
+    callerHost: callerHostFromUrl(options.selfUrl ?? import.meta.url, { env, home: homeDir }),
     // The development override (ADR-0061 §Decision 3) is read here, not in
     // the env-free seam: an installed runtime reaches repository companions
     // only when AGENTIC_COMPANIONS_ROOT says so.
@@ -1130,8 +1138,14 @@ async function executePeer({
     });
   }
 
-  const companionDirection = peerContext.companions.directions[directionKey];
+  const companionExecution = peerContext.companions.execution?.peers?.[peer] ?? null;
   const directionSettings = peerContext.model_effort.directions[directionKey];
+  const provenance = {
+    caller_host: peerContext.companions.execution?.caller_host ?? null,
+    companion_source: companionExecution?.selected?.source ?? null,
+    // A crossing only when the other host's cache gave the companion run.
+    companion_cross_host_fallback: companionExecution?.cross_host_fallback === true && Boolean(companionExecution?.selected),
+  };
   const prompt = round.prompts.find((entry) => entry.peer === peer);
   const promptPointer = prompt?.pointer ?? null;
   if (!prompt) {
@@ -1162,12 +1176,13 @@ async function executePeer({
         peer_model: null,
         peer_exit_code: null,
         metadata: null,
+        ...provenance,
         error: { kind: 'prompt_missing', message: 'peer prompt artifact is missing from the manifest round' },
       },
     });
   }
 
-  const companionPath = companionDirection?.selected?.path ?? null;
+  const companionPath = companionExecution?.selected?.path ?? null;
   if (!companionPath) {
     return writeFailedExecution({
       repoRoot,
@@ -1196,7 +1211,8 @@ async function executePeer({
         peer_model: null,
         peer_exit_code: null,
         metadata: null,
-        error: { kind: 'companion_unavailable', message: `${companionDirection?.filename ?? 'companion'} is not available` },
+        ...provenance,
+        error: { kind: 'companion_unavailable', message: describeCompanionUnavailable(companionExecution) },
       },
     });
   }
@@ -1238,6 +1254,7 @@ async function executePeer({
         peer_model: null,
         peer_exit_code: null,
         metadata: null,
+        ...provenance,
         error: { kind: 'prompt_unreadable', message: `peer prompt artifact cannot be read (${err?.code ?? 'error'})` },
       },
     });
@@ -1296,9 +1313,22 @@ async function executePeer({
       peer_model: parsed?.peer_model ?? null,
       peer_exit_code: parsed?.exit_code ?? null,
       metadata: normalizeExecutionMetadata(parsed?.metadata),
+      ...provenance,
       error: normalizeExecutionError(parsed?.error, failure),
     },
   });
+}
+
+// Why no companion could run for a peer: the script, its status, and the
+// sources the lookup tried, in order.
+function describeCompanionUnavailable(companionExecution) {
+  const filename = companionExecution?.filename ?? 'companion';
+  const override = companionExecution?.sources_tried?.[0]?.source === 'env-override';
+  const status = override ? 'the AGENTIC_COMPANIONS_ROOT override is not usable'
+    : companionExecution?.status === 'blocked' ? 'installed but not usable' : 'not installed';
+  const tried = (companionExecution?.sources_tried ?? []).map((s) => `${s.source} ${s.path}`).join(', ');
+  const reason = (companionExecution?.candidates ?? []).find((c) => c.reason)?.reason;
+  return `${filename} is not available (${status}${reason ? `: ${reason}` : ''}); tried: ${tried || 'none'}`;
 }
 
 async function writeSkippedExecution({ repoRoot, runId, roundNumber, peer, reason, promptPointer, now }) {
@@ -2598,9 +2628,15 @@ export function formatText(report) {
     lines.push('', 'executions:');
     for (const execution of report.executions) {
       lines.push(`- ${execution.peer}: status=${execution.status}; prompt=${execution.prompt_pointer ?? '<none>'}; raw=${execution.raw_output.pointer}; bytes=${execution.raw_output.bytes}; sha256=${execution.raw_output.sha256}`);
+      if (execution.companion_cross_host_fallback && execution.companion_path) {
+        lines.push(`  companion fallback: ${execution.companion_source} ${execution.companion_path ?? '<none>'} (the ${execution.caller_host} cache holds no companions install)`);
+      }
       if (execution.failure_type) {
         lines.push(`  failure=${execution.failure_type}; operator-action-required=${Boolean(execution.operator_action_required)}; retryable=${execution.retryable}; retry-after=${execution.retry_after ?? '<none>'}`);
         if (execution.retry_command) lines.push(`  retry-command=${execution.retry_command}`);
+        if (execution.failure_type === 'companion_unavailable' && execution.error?.message) {
+          lines.push(`  companion lookup: ${execution.error.message}`);
+        }
       }
     }
   }

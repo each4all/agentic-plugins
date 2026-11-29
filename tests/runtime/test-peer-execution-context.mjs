@@ -13,7 +13,7 @@
 
 import { describe, it } from 'node:test';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
-import { copyFile, mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -328,6 +328,231 @@ describe('peer execution context (filesystem-only seam)', () => {
       await copyFile(LAUNCH_HELPER, join(dir, 'peer-cli.mjs'));
       const whole = (await resolvePeerExecutionContext({ repoRoot, homeDir, companionsOverride: dir })).companions.directions.codex_to_claude;
       strictEqual(whole.selected.path, join(dir, 'claude-companion.mjs'));
+    });
+  });
+
+  // C49, ADR-0061 §Decision 3: a dispatch EXECUTES from the calling host's
+  // cache first and crosses to the other host's only when the caller's has no
+  // companions installed. The directions above stay keyed by peer, for doctor's
+  // per-direction diagnosis; this order is a separate section, present only
+  // when the caller names its host.
+  describe('execution order (C49)', () => {
+    const COMPANION = "const CONTRACT_VERSION = '0.1.1'; // --prompt-file\n";
+    const BLOCKED = "const CONTRACT_VERSION = '9.0.0';\n";
+    const HOSTS = {
+      claude: { dir: (homeDir) => join(homeDir, '.claude'), manifestDir: '.claude-plugin' },
+      codex: { dir: (homeDir, codexHome) => codexHome, manifestDir: '.codex-plugin' },
+    };
+
+    // One companions install holding BOTH scripts, as the companions plugin ships.
+    async function plantInstall(host, version, { homeDir, codexHome, script = COMPANION }) {
+      const root = join(HOSTS[host].dir(homeDir, codexHome), 'plugins', 'cache', 'agentic-plugins', 'companions', version);
+      await mkdir(join(root, HOSTS[host].manifestDir), { recursive: true });
+      await mkdir(join(root, 'scripts'), { recursive: true });
+      await writeFile(join(root, HOSTS[host].manifestDir, 'plugin.json'), JSON.stringify({ name: 'companions', version }));
+      for (const name of ['claude-companion.mjs', 'codex-companion.mjs']) await writeFile(join(root, 'scripts', name), script);
+      return join(root, 'scripts');
+    }
+
+    async function fixture() {
+      const repoRoot = await canonicalTmp('peer-ctx-exec-repo-');
+      const homeDir = await canonicalTmp('peer-ctx-exec-home-');
+      const codexHome = await canonicalTmp('peer-ctx-exec-codex-');
+      return { repoRoot, homeDir, codexHome };
+    }
+
+    const execution = async (args) => (await resolvePeerExecutionContext(args)).companions.execution;
+
+    it('is absent unless the caller names its host, so doctor\'s report keeps its shape', async () => {
+      const { repoRoot, homeDir } = await seedFixture();
+      strictEqual((await resolvePeerExecutionContext({ repoRoot, homeDir })).companions.execution, undefined);
+    });
+
+    it('a Codex caller with only the Codex cache runs both peers from it (availability)', async () => {
+      const f = await fixture();
+      const codexScripts = await plantInstall('codex', '0.2.0', f);
+      const exec = await execution({ ...f, callerHost: 'codex' });
+      strictEqual(exec.caller_host, 'codex');
+      for (const peer of ['codex', 'claude']) {
+        strictEqual(exec.peers[peer].status, 'available', peer);
+        strictEqual(exec.peers[peer].selected.path, join(codexScripts, `${peer}-companion.mjs`));
+        strictEqual(exec.peers[peer].selected.source, 'codex-cache');
+        strictEqual(exec.peers[peer].cross_host_fallback, false);
+      }
+    });
+
+    it('a Codex caller with both caches runs both peers from its own, even when the Claude cache is newer (precedence)', async () => {
+      const f = await fixture();
+      const codexScripts = await plantInstall('codex', '0.2.0', f);
+      await plantInstall('claude', '0.9.0', f);
+      const exec = await execution({ ...f, callerHost: 'codex' });
+      for (const peer of ['codex', 'claude']) {
+        strictEqual(exec.peers[peer].selected.path, join(codexScripts, `${peer}-companion.mjs`), peer);
+        strictEqual(exec.peers[peer].cross_host_fallback, false);
+        deepStrictEqual(exec.peers[peer].sources_tried.map((s) => s.source), ['codex-cache']);
+      }
+    });
+
+    it('a Claude caller with both caches runs both peers from the Claude cache', async () => {
+      const f = await fixture();
+      await plantInstall('codex', '0.9.0', f);
+      const claudeScripts = await plantInstall('claude', '0.2.0', f);
+      const exec = await execution({ ...f, callerHost: 'claude' });
+      for (const peer of ['codex', 'claude']) {
+        strictEqual(exec.peers[peer].selected.path, join(claudeScripts, `${peer}-companion.mjs`), peer);
+        strictEqual(exec.peers[peer].selected.source, 'claude-cache');
+      }
+    });
+
+    it('crosses to the other host\'s cache only when the caller\'s holds no companions, and says so', async () => {
+      const f = await fixture();
+      const claudeScripts = await plantInstall('claude', '0.2.0', f);
+      const exec = await execution({ ...f, callerHost: 'codex' });
+      for (const peer of ['codex', 'claude']) {
+        strictEqual(exec.peers[peer].selected.path, join(claudeScripts, `${peer}-companion.mjs`), peer);
+        strictEqual(exec.peers[peer].cross_host_fallback, true);
+        deepStrictEqual(exec.peers[peer].sources_tried.map((s) => s.source), ['codex-cache', 'claude-cache']);
+      }
+    });
+
+    it('an installed but unusable companion on the caller\'s host blocks; it is no reason to cross', async () => {
+      const f = await fixture();
+      await plantInstall('codex', '0.2.0', { ...f, script: BLOCKED });
+      await plantInstall('claude', '0.2.0', f);
+      const exec = await execution({ ...f, callerHost: 'codex' });
+      for (const peer of ['codex', 'claude']) {
+        strictEqual(exec.peers[peer].status, 'blocked', peer);
+        strictEqual(exec.peers[peer].selected, null);
+        strictEqual(exec.peers[peer].cross_host_fallback, false);
+        deepStrictEqual(exec.peers[peer].sources_tried.map((s) => s.source), ['codex-cache']);
+      }
+    });
+
+    it('a caller cache that cannot be read blocks; it is not taken for absent', { skip: process.getuid?.() === 0 || process.platform === 'win32' }, async (t) => {
+      const f = await fixture();
+      const codexScripts = await plantInstall('codex', '0.2.0', f);
+      await plantInstall('claude', '0.2.0', f);
+      const base = dirname(dirname(codexScripts));
+      await chmod(base, 0o000);
+      t.after(() => chmod(base, 0o700));
+      const exec = await execution({ ...f, callerHost: 'codex' });
+      for (const peer of ['codex', 'claude']) {
+        strictEqual(exec.peers[peer].status, 'blocked', peer);
+        strictEqual(exec.peers[peer].cross_host_fallback, false);
+        ok(/codex-cache cannot be read \(EACCES\)/.test(exec.peers[peer].candidates[0].reason), exec.peers[peer].candidates[0].reason);
+      }
+    });
+
+    // Only a missing manifest means "no install here"; one that cannot be read
+    // or parsed may be an install, so it blocks like an unreadable cache.
+    const manifestOf = (scripts) => join(dirname(scripts), HOSTS.codex.manifestDir, 'plugin.json');
+    const assertManifestBlocks = (exec, pattern) => {
+      for (const peer of ['codex', 'claude']) {
+        strictEqual(exec.peers[peer].status, 'blocked', peer);
+        strictEqual(exec.peers[peer].selected, null);
+        strictEqual(exec.peers[peer].cross_host_fallback, false);
+        deepStrictEqual(exec.peers[peer].sources_tried.map((s) => s.source), ['codex-cache']);
+        ok(pattern.test(exec.peers[peer].candidates[0].reason), exec.peers[peer].candidates[0].reason);
+      }
+    };
+
+    it('a caller install whose manifest is malformed blocks; it is not taken for absent', async () => {
+      const f = await fixture();
+      const codexScripts = await plantInstall('codex', '0.2.0', f);
+      await plantInstall('claude', '0.2.0', f);
+      await writeFile(manifestOf(codexScripts), '{ "name": "companions", ');
+      const context = await resolvePeerExecutionContext({ ...f, callerHost: 'codex' });
+      assertManifestBlocks(context.companions.execution, /companions manifest cannot be read \(malformed JSON\)/);
+      // Doctor's direction report reads the same scan: blocked, not not_installed.
+      strictEqual(context.companions.directions.codex_to_claude.status, 'blocked');
+    });
+
+    it('a caller install whose manifest parses to no plugin name blocks; it is not taken for absent', async () => {
+      for (const body of ['null', '[]', '7', '{}', '{"name": 3}', '{"name": ""}']) {
+        const f = await fixture();
+        const codexScripts = await plantInstall('codex', '0.2.0', f);
+        await plantInstall('claude', '0.2.0', f);
+        await writeFile(manifestOf(codexScripts), body);
+        assertManifestBlocks(await execution({ ...f, callerHost: 'codex' }), /companions manifest cannot be read \(no plugin name\)/);
+      }
+    });
+
+    it('a malformed manifest beside a valid newer install does not hide it, and is reported blocked', async () => {
+      const f = await fixture();
+      const broken = await plantInstall('codex', '0.1.0', f);
+      const valid = await plantInstall('codex', '0.2.0', f);
+      await writeFile(manifestOf(broken), '{');
+      const exec = await execution({ ...f, callerHost: 'codex' });
+      strictEqual(exec.peers.codex.status, 'available');
+      strictEqual(exec.peers.codex.selected.path, join(valid, 'codex-companion.mjs'));
+      ok(exec.peers.codex.candidates.some((c) => c.status === 'blocked' && c.path === manifestOf(broken)), JSON.stringify(exec.peers.codex.candidates));
+    });
+
+    it('a caller install whose manifest cannot be read blocks; it is not taken for absent', { skip: process.getuid?.() === 0 || process.platform === 'win32' }, async (t) => {
+      const f = await fixture();
+      const codexScripts = await plantInstall('codex', '0.2.0', f);
+      await plantInstall('claude', '0.2.0', f);
+      await chmod(manifestOf(codexScripts), 0o000);
+      t.after(() => chmod(manifestOf(codexScripts), 0o600));
+      assertManifestBlocks(await execution({ ...f, callerHost: 'codex' }), /companions manifest cannot be read \(EACCES\)/);
+    });
+
+    it('a caller cache directory with no manifest is no install, so the lookup crosses', async () => {
+      const f = await fixture();
+      const codexScripts = await plantInstall('codex', '0.2.0', f);
+      const claudeScripts = await plantInstall('claude', '0.2.0', f);
+      await rm(manifestOf(codexScripts));
+      const exec = await execution({ ...f, callerHost: 'codex' });
+      for (const peer of ['codex', 'claude']) {
+        strictEqual(exec.peers[peer].selected.path, join(claudeScripts, `${peer}-companion.mjs`), peer);
+        strictEqual(exec.peers[peer].cross_host_fallback, true);
+      }
+    });
+
+    it('a manifest version that is not a string orders by the directory name and never throws', async () => {
+      const f = await fixture();
+      await plantInstall('codex', '0.1.0', f);
+      const newer = await plantInstall('codex', '0.2.0', f);
+      // The newer directory's version is the one not given as a string, so only
+      // ordering by its directory name selects it.
+      await writeFile(manifestOf(newer), JSON.stringify({ name: 'companions', version: { toString: null } }));
+      const exec = await execution({ ...f, callerHost: 'codex' });
+      strictEqual(exec.peers.codex.selected.path, join(newer, 'codex-companion.mjs'));
+    });
+
+    it('a caller install missing one peer\'s script blocks that peer, without crossing', async () => {
+      const f = await fixture();
+      const codexScripts = await plantInstall('codex', '0.2.0', f);
+      await rm(join(codexScripts, 'codex-companion.mjs'));
+      await plantInstall('claude', '0.2.0', f);
+      const exec = await execution({ ...f, callerHost: 'codex' });
+      strictEqual(exec.peers.codex.status, 'blocked');
+      strictEqual(exec.peers.codex.selected, null);
+      strictEqual(exec.peers.codex.cross_host_fallback, false);
+      strictEqual(exec.peers.claude.selected.path, join(codexScripts, 'claude-companion.mjs'));
+    });
+
+    it('a checkout caller keeps the per-peer direction cache, with no fallback', async () => {
+      const f = await fixture();
+      // Only the Codex cache: the codex peer's direction reads the Claude cache.
+      const codexScripts = await plantInstall('codex', '0.2.0', f);
+      const exec = await execution({ ...f, callerHost: null });
+      strictEqual(exec.caller_host, 'checkout');
+      strictEqual(exec.peers.codex.status, 'not_installed');
+      strictEqual(exec.peers.codex.selected, null);
+      deepStrictEqual(exec.peers.codex.sources_tried.map((s) => s.source), ['claude-cache']);
+      strictEqual(exec.peers.claude.selected.path, join(codexScripts, 'claude-companion.mjs'));
+    });
+
+    it('an invalid override blocks even with valid caches on the caller\'s host', async () => {
+      const f = await fixture();
+      await plantInstall('codex', '0.2.0', f);
+      const exec = await execution({ ...f, callerHost: 'codex', companionsOverride: 'companions' });
+      for (const peer of ['codex', 'claude']) {
+        strictEqual(exec.peers[peer].status, 'blocked', peer);
+        strictEqual(exec.peers[peer].selected, null);
+        deepStrictEqual(exec.peers[peer].sources_tried.map((s) => s.source), ['env-override']);
+      }
     });
   });
 });
