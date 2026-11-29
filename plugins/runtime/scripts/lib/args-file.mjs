@@ -26,9 +26,10 @@
 // own `mktemp -d` step created it (see "Removing what was read" below), so no
 // runbook line has to run `rm`.
 //
-// Byte-identical copies ship in plugins/{runtime,engineer,designer,founder}/
-// scripts/lib/args-file.mjs, because each package is installed on its own;
-// tests/plugin-shape/test-args-file-transport.mjs fails when they differ.
+// Byte-identical copies ship in plugins/{designer,engineer,founder,
+// orchestrator,runtime}/scripts/lib/args-file.mjs, because each package is
+// installed on its own; tests/plugin-shape/test-args-file-transport.mjs fails
+// when they differ, or when a package gains or loses a copy.
 // Library only — no CLI entry.
 
 import { lstatSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
