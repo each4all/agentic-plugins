@@ -1,8 +1,9 @@
 import { describe, it } from 'node:test';
 import { deepStrictEqual, ok, rejects, strictEqual, throws } from 'node:assert/strict';
-import { realpath, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, realpath, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   formatText,
@@ -11,6 +12,7 @@ import {
 } from '../../plugins/runtime/scripts/consensus.mjs';
 
 const RUN_ID = 'consensus-20260513T000000Z-abcdef';
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
 // Module-load scrub (the pattern the former tests/runtime/test-notify.mjs set). Several tests hand
 // consensus `process.env` or a spread of it; an ambient AGENTIC_COMPANIONS_ROOT (the
@@ -421,6 +423,151 @@ describe('runtime consensus', () => {
       join(overrideDir, 'claude-companion.mjs'),
       join(overrideDir, 'codex-companion.mjs'),
     ]);
+  });
+
+  // C49, ADR-0061 §Decision 3: an installed consensus runs both companions
+  // from the cache of the host it runs from, found from its own path and the
+  // resolved CODEX_HOME (here a custom one, reached through a symlink), and
+  // crosses to the other host's cache only when its own has no companions.
+  describe('companion execution order of an installed caller (C49)', () => {
+    async function callerFixture() {
+      const root = await seedPlan();
+      const homeDir = await realpath(await mkdtemp(join(tmpdir(), 'runtime-consensus-caller-home-')));
+      const realCodex = await realpath(await mkdtemp(join(tmpdir(), 'runtime-consensus-caller-codex-')));
+      const codexLink = join(homeDir, 'codex-link');
+      await symlink(realCodex, codexLink);
+      // Each peer's own model/effort, so a launch shows which direction's it got.
+      await mkdir(join(root, '.agentic-plugins'), { recursive: true });
+      await writeFile(join(root, '.agentic-plugins', 'config.toml'), [
+        'codex_model = "codex-model-x"', 'codex_effort = "high"',
+        'claude_model = "claude-model-y"', 'claude_effort = "low"', '',
+      ].join('\n'));
+      return { root, homeDir, realCodex, codexLink };
+    }
+    const runtimeUnder = (cacheRoot) => pathToFileURL(join(cacheRoot, 'plugins', 'cache', 'agentic-plugins', 'runtime', '0.105.0', 'scripts', 'consensus.mjs')).href;
+    async function run({ root, homeDir, codexLink, selfUrl }) {
+      const calls = [];
+      const inner = fakeConsensusRunner();
+      const report = await runConsensus({
+        command: 'execute',
+        repoRoot: root,
+        homeDir,
+        runId: RUN_ID,
+        execute: true,
+        env: { CODEX_HOME: codexLink },
+        selfUrl,
+        now: new Date('2026-05-13T00:02:00.000Z'),
+        runner: async (command, args = [], options = {}) => {
+          calls.push({ command, args });
+          return inner(command, args, options);
+        },
+      });
+      const launch = (script) => calls.find((call) => call.args[0].endsWith(script))?.args ?? null;
+      return { report, calls, launch };
+    }
+    const flag = (args, name) => args[args.indexOf(name) + 1];
+
+    it('a Codex-hosted runtime with only the Codex cache runs both peers from it (availability)', async () => {
+      const f = await callerFixture();
+      const scripts = await seedBothCompanions(f.codexLink, '.codex-plugin', '0.2.0');
+      const { report, calls } = await run({ ...f, selfUrl: runtimeUnder(f.codexLink) });
+      strictEqual(report.execution_summary.passed, 2);
+      deepStrictEqual(calls.map((call) => call.args[0]).sort(), [
+        join(f.realCodex, scripts, 'claude-companion.mjs'),
+        join(f.realCodex, scripts, 'codex-companion.mjs'),
+      ]);
+      for (const execution of report.executions) {
+        strictEqual(execution.caller_host, 'codex');
+        strictEqual(execution.companion_source, 'codex-cache');
+        strictEqual(execution.companion_cross_host_fallback, false);
+      }
+    });
+
+    it('a Codex-hosted runtime prefers its own cache over a newer Claude cache, keeping each peer\'s model and effort (precedence)', async () => {
+      const f = await callerFixture();
+      const scripts = await seedBothCompanions(f.codexLink, '.codex-plugin', '0.2.0');
+      await seedBothCompanions(join(f.homeDir, '.claude'), '.claude-plugin', '0.9.0');
+      const { report, launch } = await run({ ...f, selfUrl: runtimeUnder(f.codexLink) });
+      strictEqual(report.execution_summary.passed, 2);
+      const codexArgs = launch('codex-companion.mjs');
+      const claudeArgs = launch('claude-companion.mjs');
+      strictEqual(codexArgs[0], join(f.realCodex, scripts, 'codex-companion.mjs'));
+      strictEqual(claudeArgs[0], join(f.realCodex, scripts, 'claude-companion.mjs'));
+      deepStrictEqual([flag(codexArgs, '--model'), flag(codexArgs, '--effort')], ['codex-model-x', 'high']);
+      deepStrictEqual([flag(claudeArgs, '--model'), flag(claudeArgs, '--effort')], ['claude-model-y', 'low']);
+    });
+
+    it('a Claude-hosted runtime with only the Codex cache runs from it, and records and prints the fallback', async () => {
+      const f = await callerFixture();
+      const scripts = await seedBothCompanions(f.codexLink, '.codex-plugin', '0.2.0');
+      const { report, launch } = await run({ ...f, selfUrl: runtimeUnder(join(f.homeDir, '.claude')) });
+      strictEqual(report.execution_summary.passed, 2);
+      strictEqual(launch('codex-companion.mjs')[0], join(f.realCodex, scripts, 'codex-companion.mjs'));
+      for (const execution of report.executions) {
+        strictEqual(execution.caller_host, 'claude');
+        strictEqual(execution.companion_source, 'codex-cache');
+        strictEqual(execution.companion_cross_host_fallback, true);
+      }
+      const text = formatText(report);
+      ok(text.includes(`  companion fallback: codex-cache ${join(f.realCodex, scripts, 'codex-companion.mjs')} (the claude cache holds no companions install)`), text);
+    });
+
+    // The production default: no selfUrl, so the module finds its host from
+    // its own installed path. A copy of runtime's scripts under the Codex cache
+    // stands for the installed runtime.
+    it('an installed copy of consensus, given no selfUrl, finds its host from its own path', async () => {
+      const f = await callerFixture();
+      const scripts = await seedBothCompanions(f.codexLink, '.codex-plugin', '0.2.0');
+      await seedBothCompanions(join(f.homeDir, '.claude'), '.claude-plugin', '0.9.0');
+      const installed = join(f.codexLink, 'plugins', 'cache', 'agentic-plugins', 'runtime', '0.105.0', 'scripts');
+      await cp(join(REPO_ROOT, 'plugins', 'runtime', 'scripts'), installed, { recursive: true });
+      const { runConsensus: installedRun } = await import(pathToFileURL(join(installed, 'consensus.mjs')).href);
+      const calls = [];
+      const inner = fakeConsensusRunner();
+      const report = await installedRun({
+        command: 'execute',
+        repoRoot: f.root,
+        homeDir: f.homeDir,
+        runId: RUN_ID,
+        execute: true,
+        env: { CODEX_HOME: f.codexLink },
+        now: new Date('2026-05-13T00:02:00.000Z'),
+        runner: async (command, args = [], options = {}) => {
+          calls.push({ command, args });
+          return inner(command, args, options);
+        },
+      });
+      strictEqual(report.execution_summary.passed, 2);
+      deepStrictEqual(calls.map((call) => call.args[0]).sort(), [
+        join(f.realCodex, scripts, 'claude-companion.mjs'),
+        join(f.realCodex, scripts, 'codex-companion.mjs'),
+      ]);
+      for (const execution of report.executions) strictEqual(execution.caller_host, 'codex');
+    });
+
+    it('a caller install missing one peer\'s script fails that peer, with no fallback reported', async () => {
+      const f = await callerFixture();
+      const scripts = await seedBothCompanions(f.codexLink, '.codex-plugin', '0.2.0');
+      await rm(join(f.codexLink, scripts, 'codex-companion.mjs'));
+      await seedBothCompanions(join(f.homeDir, '.claude'), '.claude-plugin', '0.9.0');
+      const { report, calls } = await run({ ...f, selfUrl: runtimeUnder(f.codexLink) });
+      deepStrictEqual(calls.map((call) => call.args[0]), [join(f.realCodex, scripts, 'claude-companion.mjs')]);
+      const codex = report.executions.find((execution) => execution.peer === 'codex');
+      strictEqual(codex.failure_type, 'companion_unavailable');
+      strictEqual(codex.companion_cross_host_fallback, false);
+      ok(codex.error.message.includes('installed but not usable'), codex.error.message);
+      ok(!formatText(report).includes('companion fallback'));
+    });
+
+    it('a runtime whose caches are both empty names the sources it tried', async () => {
+      const f = await callerFixture();
+      const { report, calls } = await run({ ...f, selfUrl: runtimeUnder(f.codexLink) });
+      deepStrictEqual(calls, []);
+      const codex = report.executions.find((execution) => execution.peer === 'codex');
+      strictEqual(codex.failure_type, 'companion_unavailable');
+      ok(codex.error.message.includes(`tried: codex-cache ${join(f.codexLink, 'plugins', 'cache', 'agentic-plugins', 'companions')}, claude-cache`), codex.error.message);
+      ok(formatText(report).includes(`  companion lookup: ${codex.error.message}`));
+    });
   });
 
   it('never launches source-tree companions under the repository when the install caches are empty', async () => {
@@ -1993,6 +2140,20 @@ async function seedCompanionCache(homeDir) {
   await mkdir(join(homeDir, '.codex', 'plugins', 'cache', 'agentic-plugins', 'companions', '0.1.0', 'scripts'), { recursive: true });
   await writeFile(join(homeDir, '.codex', 'plugins', 'cache', 'agentic-plugins', 'companions', '0.1.0', '.codex-plugin', 'plugin.json'), JSON.stringify({ name: 'companions', version: '0.1.0' }));
   await writeFile(join(homeDir, '.codex', 'plugins', 'cache', 'agentic-plugins', 'companions', '0.1.0', 'scripts', 'claude-companion.mjs'), "const CONTRACT_VERSION = '0.1.1'; // --prompt-file\n");
+}
+
+// One companions install holding BOTH scripts, as the companions plugin ships,
+// under a host's cache root (~/.claude or CODEX_HOME). Returns the scripts
+// directory relative to that root.
+async function seedBothCompanions(cacheRoot, manifestDir, version) {
+  const rel = join('plugins', 'cache', 'agentic-plugins', 'companions', version);
+  await mkdir(join(cacheRoot, rel, manifestDir), { recursive: true });
+  await mkdir(join(cacheRoot, rel, 'scripts'), { recursive: true });
+  await writeFile(join(cacheRoot, rel, manifestDir, 'plugin.json'), JSON.stringify({ name: 'companions', version }));
+  for (const script of ['claude-companion.mjs', 'codex-companion.mjs']) {
+    await writeFile(join(cacheRoot, rel, 'scripts', script), "const CONTRACT_VERSION = '0.1.1'; // --prompt-file\n");
+  }
+  return join(rel, 'scripts');
 }
 
 function fakeConsensusRunner({

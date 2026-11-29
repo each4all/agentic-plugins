@@ -32,6 +32,17 @@
 // path is canonical: the companion's CLI entry guard compares argv[1] with Node's
 // canonical module path and silently does nothing through a symlink spelling (a
 // symlinked CODEX_HOME, or an override that names a link).
+//
+// Two orders read those caches (C49). The DIRECTIONS above are keyed by peer:
+// the Claude -> Codex companion from the Claude cache, the Codex -> Claude one
+// from the Codex cache. doctor diagnoses each direction that way, and the
+// model/effort settings stay per peer. EXECUTION, when the caller names the
+// host it runs from (`callerHost`), follows Decision 3's order for that host:
+// both companions from the caller's own cache, then from the other host's only
+// when the caller's holds no companions install at all. An install there that
+// is unusable blocks rather than crossing, and a crossing is reported
+// (`cross_host_fallback`). A checkout caller (`callerHost` null) keeps the
+// direction lookup, one cache per peer; the override replaces both orders.
 
 import { readdir, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -58,58 +69,125 @@ export async function resolvePeerExecutionContext({
   homeDir,
   codexHome = join(homeDir, '.codex'),
   companionsOverride = null,
+  callerHost = undefined,
   explicitModel = null,
   explicitEffort = null,
 }) {
   const [companions, modelEffort] = await Promise.all([
-    inspectCompanionContract({ repoRoot, homeDir, codexHome, companionsOverride }),
+    inspectCompanionContract({ repoRoot, homeDir, codexHome, companionsOverride, callerHost }),
     inspectModelEffort({ repoRoot, homeDir, explicitModel, explicitEffort }),
   ]);
   return { companions, model_effort: modelEffort };
 }
 
-async function inspectCompanionContract({ repoRoot, homeDir, codexHome, companionsOverride }) {
+// Each host's companions install cache, and the companion script each peer
+// runs through. The direction of a peer is the host its companion starts from.
+const HOST_CACHES = {
+  claude: {
+    baseDir: ({ homeDir }) => join(homeDir, '.claude', 'plugins', 'cache', 'agentic-plugins', 'companions'),
+    manifestRel: join('.claude-plugin', 'plugin.json'),
+    source: 'claude-cache',
+  },
+  codex: {
+    baseDir: ({ codexHome }) => join(codexHome, 'plugins', 'cache', 'agentic-plugins', 'companions'),
+    manifestRel: join('.codex-plugin', 'plugin.json'),
+    source: 'codex-cache',
+  },
+};
+const PEER_COMPANIONS = {
+  codex: { filename: 'codex-companion.mjs', direction: 'claude_to_codex', directionHost: 'claude', label: 'Claude -> Codex' },
+  claude: { filename: 'claude-companion.mjs', direction: 'codex_to_claude', directionHost: 'codex', label: 'Codex -> Claude' },
+};
+const OTHER_HOST = { claude: 'codex', codex: 'claude' };
+
+async function inspectCompanionContract({ repoRoot, homeDir, codexHome, companionsOverride, callerHost }) {
   const contractPath = join(repoRoot, 'companions', 'contract.md');
   const contractText = await readTextIfExists(contractPath);
   const contractVersion = contractText.ok ? parseContractDocVersion(contractText.text) : null;
   const override = typeof companionsOverride === 'string' && companionsOverride.length > 0 ? companionsOverride : null;
-  const directions = {
-    claude_to_codex: await inspectCompanionDirection({
-      label: 'Claude -> Codex',
-      peer: 'codex',
-      filename: 'codex-companion.mjs',
-      candidates: override
-        ? overrideCandidates(override, 'codex-companion.mjs')
-        : await latestVersionedScriptCandidates({
-          baseDir: join(homeDir, '.claude', 'plugins', 'cache', 'agentic-plugins', 'companions'),
-          scriptRel: join('scripts', 'codex-companion.mjs'),
-          manifestRel: join('.claude-plugin', 'plugin.json'),
-          source: 'claude-cache',
+  // One inspection per host cache and peer, shared by both orders.
+  const inspected = new Map();
+  const inspectHostPeer = async (host, peer) => {
+    const key = `${host}:${peer}`;
+    if (!inspected.has(key)) {
+      const cache = HOST_CACHES[host];
+      const { filename, label } = PEER_COMPANIONS[peer];
+      inspected.set(key, inspectCompanionDirection({
+        label,
+        peer,
+        filename,
+        candidates: await latestVersionedScriptCandidates({
+          baseDir: cache.baseDir({ homeDir, codexHome }),
+          scriptRel: join('scripts', filename),
+          manifestRel: cache.manifestRel,
+          source: cache.source,
         }),
-      contractVersion,
-    }),
-    codex_to_claude: await inspectCompanionDirection({
-      label: 'Codex -> Claude',
-      peer: 'claude',
-      filename: 'claude-companion.mjs',
-      candidates: override
-        ? overrideCandidates(override, 'claude-companion.mjs')
-        : await latestVersionedScriptCandidates({
-          baseDir: join(codexHome, 'plugins', 'cache', 'agentic-plugins', 'companions'),
-          scriptRel: join('scripts', 'claude-companion.mjs'),
-          manifestRel: join('.codex-plugin', 'plugin.json'),
-          source: 'codex-cache',
-        }),
-      contractVersion,
-    }),
+        contractVersion,
+      }));
+    }
+    return inspected.get(key);
   };
-  return {
+  const inspectDirection = async (peer) => {
+    const { filename, label, directionHost } = PEER_COMPANIONS[peer];
+    return override
+      ? inspectCompanionDirection({ label, peer, filename, candidates: overrideCandidates(override, filename), contractVersion })
+      : inspectHostPeer(directionHost, peer);
+  };
+  const directions = {
+    claude_to_codex: await inspectDirection('codex'),
+    codex_to_claude: await inspectDirection('claude'),
+  };
+  const result = {
     contract_path: contractText.ok ? contractPath : null,
     contract_version: contractVersion,
     compatible_major: CONTRACT_COMPATIBLE_MAJOR,
     override: override ? { variable: 'AGENTIC_COMPANIONS_ROOT', path: override } : null,
     directions,
   };
+  if (callerHost !== undefined) {
+    const peers = {};
+    for (const peer of Object.keys(PEER_COMPANIONS)) {
+      peers[peer] = await resolveExecutionCompanion({
+        peer, callerHost, override, directions, homeDir, codexHome, inspectHostPeer,
+      });
+    }
+    result.execution = { caller_host: callerHost ?? 'checkout', peers };
+  }
+  return result;
+}
+
+// The companion a dispatch from `callerHost` runs for `peer` (C49, ADR-0061
+// §Decision 3): the override when set; the direction's cache for a checkout
+// caller; else the caller's own cache, then the other host's only when the
+// caller's has no companions install (its candidates are the manifest-verified
+// installs). An install that holds no usable companion blocks.
+async function resolveExecutionCompanion({ peer, callerHost, override, directions, homeDir, codexHome, inspectHostPeer }) {
+  const { direction, directionHost, filename } = PEER_COMPANIONS[peer];
+  const tried = (host) => ({ source: HOST_CACHES[host].source, path: HOST_CACHES[host].baseDir({ homeDir, codexHome }) });
+  const shaped = (inspection, sources, crossHostFallback) => ({
+    peer,
+    filename,
+    status: inspection.status === 'available' ? 'available'
+      : inspection.candidates.length > 0 ? 'blocked' : 'not_installed',
+    selected: inspection.selected,
+    candidates: inspection.candidates,
+    sources_tried: sources,
+    cross_host_fallback: crossHostFallback,
+  });
+  if (override) {
+    return shaped(directions[direction], [{ source: 'env-override', path: override }], false);
+  }
+  if (callerHost !== 'claude' && callerHost !== 'codex') {
+    return shaped(directions[direction], [tried(directionHost)], false);
+  }
+  const sources = [];
+  for (const host of [callerHost, OTHER_HOST[callerHost]]) {
+    sources.push(tried(host));
+    const inspection = await inspectHostPeer(host, peer);
+    if (inspection.candidates.length === 0) continue;
+    return shaped(inspection, sources, host !== callerHost);
+  }
+  return shaped({ status: 'not_installed', selected: null, candidates: [] }, sources, false);
 }
 
 // The development override names a directory holding the companion scripts
@@ -127,21 +205,41 @@ async function latestVersionedScriptCandidates({ baseDir, scriptRel, manifestRel
   let entries;
   try {
     entries = await readdir(baseDir, { withFileTypes: true });
-  } catch {
-    return [];
+  } catch (err) {
+    // A cache that is not there holds no install. One that cannot be read may
+    // hold one: it blocks, so no lookup takes it for absent and crosses hosts.
+    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return [];
+    return [{ path: baseDir, source, invalid: `the ${source} cannot be read (${err?.code ?? 'error'})` }];
   }
   const candidates = [];
+  const unreadable = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    const manifest = await readJsonIfExists(join(baseDir, entry.name, manifestRel));
-    if (!manifest.ok || manifest.json?.name !== 'companions') continue;
-    candidates.push({
-      version: manifest.json.version ?? entry.name,
-      path: join(baseDir, entry.name, scriptRel),
-    });
+    const manifestPath = join(baseDir, entry.name, manifestRel);
+    const manifest = await readJsonIfExists(manifestPath);
+    if (!manifest.ok) {
+      // A directory with no manifest is no install. A manifest that cannot be
+      // read or parsed may be one: it blocks, as an unreadable cache does, so
+      // no lookup takes it for absent and crosses hosts (ADR-0061 §Decision 3).
+      if (manifest.reason === 'ENOENT' || manifest.reason === 'ENOTDIR') continue;
+      // readJsonIfExists reports a filesystem error by its code, and a parse
+      // error by its message.
+      const code = typeof manifest.reason === 'string' && /^(E|ERR_)[A-Z0-9_]+$/.test(manifest.reason) ? manifest.reason : 'malformed JSON';
+      unreadable.push({ path: manifestPath, source, invalid: `the companions manifest cannot be read (${code})` });
+      continue;
+    }
+    const json = manifest.json;
+    if (json === null || typeof json !== 'object' || Array.isArray(json) || typeof json.name !== 'string' || json.name === '') {
+      // Parsed, but no manifest: it names no plugin, so it may be this one.
+      unreadable.push({ path: manifestPath, source, invalid: 'the companions manifest cannot be read (no plugin name)' });
+      continue;
+    }
+    if (json.name !== 'companions') continue;
+    const version = typeof manifest.json.version === 'string' ? manifest.json.version : entry.name;
+    candidates.push({ version, path: join(baseDir, entry.name, scriptRel) });
   }
-  candidates.sort((a, b) => semverCompare(String(b.version), String(a.version)));
-  return candidates.map((c) => ({ path: c.path, source }));
+  candidates.sort((a, b) => semverCompare(b.version, a.version));
+  return [...candidates.map((c) => ({ path: c.path, source })), ...unreadable];
 }
 
 async function inspectCompanionDirection({ label, peer, filename, candidates, contractVersion }) {
