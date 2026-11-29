@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.18.1](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.18.0...plugin-designer-v0.18.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **designer:** name the subject files in the autopilot commit banner ([61f64cc](https://github.com/each4all/agentic-plugins/commit/61f64cc1e52678eaa8e05c7f1664e8884ebded9a))
+* **designer:** refuse to resume an ended start and read the resume profile from a file ([e79822d](https://github.com/each4all/agentic-plugins/commit/e79822d9518c86ed1f2b174a1d892404efe80113))
+* **designer:** resolve decide arguments before any workflow write and name the three ensemble outcomes ([891858f](https://github.com/each4all/agentic-plugins/commit/891858fac96762a8243203cf5b046aa81e2f134a))
+
 ## [0.18.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.17.0...plugin-designer-v0.18.0) (2026-11-27)
 
 

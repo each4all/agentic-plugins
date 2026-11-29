@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.39.1](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.39.0...plugin-engineer-v0.39.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **engineer:** point autopilot commit guidance at subject files, not suggestions ([ab6818f](https://github.com/each4all/agentic-plugins/commit/ab6818f041eb9519549ef87e4c080d7470655834))
+* **engineer:** refuse to resume an ended start and read the resume profile from a file ([acb0bd9](https://github.com/each4all/agentic-plugins/commit/acb0bd95606b5d1cfc4141bcdadf4428ef7470f0))
+* **engineer:** resolve decide arguments before any workflow write and name the three ensemble outcomes ([3c8e1b8](https://github.com/each4all/agentic-plugins/commit/3c8e1b8b7296e96e6a43750d84a77f5e3390be6e))
+
 ## [0.39.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.38.0...plugin-engineer-v0.39.0) (2026-11-27)
 
 
