@@ -900,10 +900,10 @@ describe('C54 — doctor shows the snapshot revision at info level, never as a w
     const report = await doctorFor(built);
     const evidence = report.codex_install_identity.phase_evidence;
     strictEqual(evidence.revision, built.recorded);
-    strictEqual(evidence.revision_committed_at, '2020-01-02T03:04:05+00:00');
+    strictEqual(evidence.revision_committed_at, '2020-01-02T03:04:05Z');
     const line = formatText(report).split('\n').find((entry) => entry.startsWith('- snapshot: '));
     ok(line, 'the snapshot line is printed');
-    match(line, new RegExp(`^- snapshot: recorded revision=${built.recorded.slice(0, 12)} \\(committed 2020-01-02T03:04:05\\+00:00\\); recorded ref=default \\(info: `));
+    match(line, new RegExp(`^- snapshot: recorded revision=${built.recorded.slice(0, 12)} \\(committed 2020-01-02T03:04:05Z\\); recorded ref=default \\(info: `));
     match(line, /cannot tell whether a newer revision exists/);
     match(line, /can fail silently/);
     match(line, /`codex plugin marketplace upgrade agentic-plugins`/);
@@ -972,6 +972,10 @@ describe('C54 — doctor shows the snapshot revision at info level, never as a w
     strictEqual(calls[0].env.GIT_DIR, undefined);
     strictEqual(calls[0].env.GIT_NO_LAZY_FETCH, '1');
     strictEqual(calls[0].env.GIT_ALLOW_PROTOCOL, '', 'no transport is allowed');
+    // A zero offset reads Z whichever spelling the installed git prints for UTC.
+    for (const spelled of ['2020-01-02T03:04:05+00:00\n', '2020-01-02T03:04:05-00:00\n', '2020-01-02T03:04:05Z\n']) {
+      strictEqual(await readSnapshotRevisionDate({ runner: async () => okResult(spelled), env: {}, cwd: '/', timeoutMs: 1000, snapshotRoot: '/snap', revision }), '2020-01-02T03:04:05Z');
+    }
     for (const answer of [okResult('not a date\n'), okResult('2026-11-29T05:00:00Z\n2026-11-29T05:00:00Z\n'), { ok: false, exit_code: 128, stdout: '', stderr: '' }]) {
       strictEqual(await readSnapshotRevisionDate({ runner: async () => answer, env: {}, cwd: '/', timeoutMs: 1000, snapshotRoot: '/snap', revision }), null);
     }

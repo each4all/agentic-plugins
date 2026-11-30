@@ -1263,7 +1263,9 @@ export async function readCodexSnapshot({ installLocation, readJson = readJsonIf
  * nothing about whether a newer revision exists, which only a network read could tell.
  * readCodexSnapshot calls it inside its pass, so a snapshot that moves meanwhile is
  * reported `changed`. Null when the revision is not a 40/64-hex id, git cannot run, or
- * the answer is not one ISO-8601 date. Never throws.
+ * the answer is not one ISO-8601 date. A zero offset is written `Z`: git releases differ
+ * in how `%cI` spells UTC (`+00:00` before, `Z` after), and the date shown must not
+ * depend on which git the machine has. Never throws.
  */
 const ISO_COMMIT_DATE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/;
 
@@ -1282,7 +1284,7 @@ export async function readSnapshotRevisionDate({ runner, env, cwd, timeoutMs, sn
   }
   if (!shown?.ok) return null;
   const date = String(shown.stdout ?? '').trim();
-  return ISO_COMMIT_DATE_RE.test(date) ? date : null;
+  return ISO_COMMIT_DATE_RE.test(date) ? date.replace(/[+-]00:00$/, 'Z') : null;
 }
 
 // The git environment variables that would redirect `git -C <dir>` to some other
