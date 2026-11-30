@@ -116,8 +116,8 @@
         "source": "git-subdir",
         "url": "./",
         "path": "plugins/runtime",
-        "ref": "plugin-runtime-v0.105.0",
-        "sha": "1453186f680002790c8e34df848f885b50bcf928"
+        "ref": "plugin-runtime-v0.105.1",
+        "sha": "f21d07e7deeb4cd8ff6673d028933de38bb34eba"
       },
       "policy": {
         "installation": "AVAILABLE",
