@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { evaluateCodexHookStateGate, formatText, parseArgs, projectCodexHookStateForProbe, runCommand, runDoctor, RUNTIME_VERSION, PLUGIN_NAMES, resolveInstalledEngineerRoot } from '../../plugins/runtime/scripts/doctor.mjs';
+import { codexHookPortabilityNextStep, evaluateCodexHookStateGate, formatText, parseArgs, projectCodexHookStateForProbe, runCommand, runDoctor, RUNTIME_VERSION, PLUGIN_NAMES, resolveInstalledEngineerRoot } from '../../plugins/runtime/scripts/doctor.mjs';
 import { recomputeHookAttestation } from '../../plugins/runtime/scripts/lib/completion-reducer.mjs';
 import { makeDefValidator } from '../../plugins/runtime/scripts/lib/schema-validate.mjs';
 import { buildClone, installFromClone, pinned, writeCatalog } from './_codex-pinned-fixture.mjs';
@@ -29,6 +29,8 @@ for (const k of ['AGENTIC_COMPANIONS_ROOT', 'AGENTIC_ENGINEER_ROOT', 'CODEX_HOME
 
 
 const PORTABLE_HOOK_COMMAND = '/bin/sh "${PLUGIN_ROOT}/adapters/codex/hooks/run-node-hook.sh" "${PLUGIN_ROOT}/adapters/codex/hooks/hook.mjs"';
+// What Codex runs on Windows in place of the command above (C185).
+const WINDOWS_HOOK_COMMAND = 'node "${PLUGIN_ROOT}/adapters/codex/hooks/hook.mjs"';
 
 describe('runtime doctor', () => {
   // ADR-0064 Decision 9: the probes run in the environment doctor was given. Until
@@ -945,6 +947,9 @@ describe('runtime doctor', () => {
     strictEqual(engineerTarget.handler_count, 3);
     strictEqual(engineerTarget.command_count, 1);
     deepStrictEqual(engineerTarget.commands, [PORTABLE_HOOK_COMMAND]);
+    // The seeded handlers carry a commandWindows too; off Windows /hooks shows only
+    // the POSIX command, so that is the one set the target lists, and it says so.
+    strictEqual(engineerTarget.command_platform, 'posix');
     deepStrictEqual(followup.review_targets, report.codex_plugin_hooks.review_targets);
     strictEqual(report.experience_parity.status, 'blocked');
     ok(report.experience_parity.criteria.some((entry) => entry.id === 'plugin_management_followups' && entry.status === 'partial' && entry.next_step.includes('runtime:settings --attest-codex-hook-review')));
@@ -954,6 +959,19 @@ describe('runtime doctor', () => {
     ok(formatText(report).includes('review-target: engineer@1.0.0'));
     ok(formatText(report).includes(`path=${engineerTarget.hooks_path}`));
     ok(formatText(report).includes(`hook-command: ${PORTABLE_HOOK_COMMAND}`));
+    ok(!formatText(report).includes(WINDOWS_HOOK_COMMAND));
+    ok(formatText(report).includes('command-platform=posix'));
+  });
+
+  // C185: on Windows a handler with no runnable Windows command never fires, so
+  // the step names the fix; elsewhere it stays the generic in-session check.
+  it('the hook portability next step names commandWindows only for a Windows gap on Windows', () => {
+    const gap = { posix_only_command_plugins: ['engineer'], empty_windows_command_plugins: [] };
+    const blank = { posix_only_command_plugins: [], empty_windows_command_plugins: ['founder'] };
+    ok(codexHookPortabilityNextStep(gap, 'win32').includes('commandWindows'));
+    ok(codexHookPortabilityNextStep(blank, 'win32').includes('commandWindows'));
+    ok(!codexHookPortabilityNextStep(gap, 'linux').includes('commandWindows'));
+    ok(!codexHookPortabilityNextStep({ posix_only_command_plugins: [], empty_windows_command_plugins: [] }, 'win32').includes('commandWindows'));
   });
 
   it('reports disabled Codex hook state for bundled hooks', async () => {
@@ -4589,9 +4607,9 @@ async function seedRepo(root) {
       await mkdir(join(root, 'plugins', name, 'hooks'), { recursive: true });
       await writeJson(join(root, 'plugins', name, 'hooks', 'hooks.json'), {
         hooks: {
-          SessionStart: [{ matcher: 'compact', hooks: [{ type: 'command', command: PORTABLE_HOOK_COMMAND }] }],
-          PreCompact: [{ hooks: [{ type: 'command', command: PORTABLE_HOOK_COMMAND }] }],
-          Stop: [{ hooks: [{ type: 'command', command: PORTABLE_HOOK_COMMAND }] }],
+          SessionStart: [{ matcher: 'compact', hooks: [{ type: 'command', command: PORTABLE_HOOK_COMMAND, commandWindows: WINDOWS_HOOK_COMMAND }] }],
+          PreCompact: [{ hooks: [{ type: 'command', command: PORTABLE_HOOK_COMMAND, commandWindows: WINDOWS_HOOK_COMMAND }] }],
+          Stop: [{ hooks: [{ type: 'command', command: PORTABLE_HOOK_COMMAND, commandWindows: WINDOWS_HOOK_COMMAND }] }],
         },
       });
     }

@@ -757,6 +757,11 @@ async function buildCodexPluginHookReport({ codex, plugins, observedCodexHookCon
     claude_root_command_plugins: [],
     claude_adapter_command_plugins: [],
     bare_node_command_plugins: [],
+    // A handler Codex cannot run on Windows: its Windows command (`commandWindows`,
+    // else `command`) needs a POSIX shell, or is blank and skipped. Listed on every
+    // platform; a warning on Windows.
+    posix_only_command_plugins: [],
+    empty_windows_command_plugins: [],
     install_unreadable_plugins: [],
   };
 
@@ -818,6 +823,8 @@ async function buildCodexPluginHookReport({ codex, plugins, observedCodexHookCon
     if ((effective.hooks_file?.command_analysis?.claude_plugin_root_references ?? 0) > 0) summary.claude_root_command_plugins.push(name);
     if ((effective.hooks_file?.command_analysis?.claude_adapter_references ?? 0) > 0) summary.claude_adapter_command_plugins.push(name);
     if ((effective.hooks_file?.command_analysis?.bare_node_command_references ?? 0) > 0) summary.bare_node_command_plugins.push(name);
+    if ((effective.hooks_file?.command_analysis?.posix_only_handler_count ?? 0) > 0) summary.posix_only_command_plugins.push(name);
+    if ((effective.hooks_file?.command_analysis?.empty_windows_handler_count ?? 0) > 0) summary.empty_windows_command_plugins.push(name);
   }
 
   for (const value of Object.values(summary)) value.sort();
@@ -859,7 +866,7 @@ async function buildCodexPluginHookReport({ codex, plugins, observedCodexHookCon
       action: 'verify-codex-hook-command-portability',
       executable: false,
       detail: `Codex-exposed hooks have command portability warnings for: ${summary.command_warning_plugins.join(', ')}.`,
-      next_step: 'Verify Codex /hooks active execution in-session, or route hook commands through a host-appropriate wrapper before accepting automatic lifecycle hook parity.',
+      next_step: codexHookPortabilityNextStep(summary),
     });
   }
   if (summary.bundled_plugins.length > 0) {
@@ -976,6 +983,19 @@ function installedCodexCacheEntry(plugin) {
   return selectInstalledCacheDir(versions, version).dir;
 }
 
+const GENERIC_HOOK_PORTABILITY_STEP = 'Verify Codex /hooks active execution in-session, or route hook commands through a host-appropriate wrapper before accepting automatic lifecycle hook parity.';
+
+// On Windows a handler with no runnable Windows command never fires, so the step
+// names the fix (C185) rather than a generic in-session check.
+export function codexHookPortabilityNextStep(summary, platform = process.platform) {
+  const windowsGap = (summary?.posix_only_command_plugins ?? []).length > 0
+    || (summary?.empty_windows_command_plugins ?? []).length > 0;
+  if (platform === 'win32' && windowsGap) {
+    return 'Add a commandWindows to each hook handler Codex cannot run on Windows (a /bin/sh or other POSIX-shell command, or a blank commandWindows), or upgrade the plugin to a release that carries one; then review the hooks again in /hooks.';
+  }
+  return GENERIC_HOOK_PORTABILITY_STEP;
+}
+
 function buildCodexHookReviewTargets({ summary, plugin_entries, plugins }) {
   const targets = [];
   for (const pluginName of summary?.bundled_plugins ?? []) {
@@ -993,6 +1013,9 @@ function buildCodexHookReviewTargets({ summary, plugin_entries, plugins }) {
       handler_count: Number.isFinite(hooksFile.handler_count) ? hooksFile.handler_count : 0,
       command_count: Number.isFinite(commandAnalysis.command_count) ? commandAnalysis.command_count : 0,
       commands: Array.isArray(commandAnalysis.commands) ? commandAnalysis.commands.map((command) => sanitizeValue(command)).filter(Boolean).sort() : [],
+      // Which set `commands` is: what Codex runs and /hooks shows on this platform
+      // (`commandWindows` on Windows when a handler has one, else `command`).
+      command_platform: commandAnalysis.command_platform ?? null,
       command_warnings: Array.isArray(commandAnalysis.warnings) ? commandAnalysis.warnings.map((warning) => sanitizeValue(warning)).filter(Boolean).sort() : [],
       expected_review: 'Open /hooks, review this plugin hook set, trust it if the listed commands match expectations, then record runtime:settings --attest-codex-hook-review.',
     });
@@ -1342,8 +1365,8 @@ function buildHostParity({ claude, codex, plugins, claudePluginList, codexPlugin
       host: 'codex',
       area: 'hooks',
       summary: 'Codex-exposed hook commands have portability warnings.',
-      evidence: `plugins=${codexPluginHooks.summary.command_warning_plugins.join(',')}; claude-root=${codexPluginHooks.summary.claude_root_command_plugins.join(',') || 'none'}; claude-adapter=${codexPluginHooks.summary.claude_adapter_command_plugins.join(',') || 'none'}; bare-node=${codexPluginHooks.summary.bare_node_command_plugins.join(',') || 'none'}`,
-      next_step: 'Verify Codex /hooks active execution in-session, or route hook commands through a host-appropriate wrapper before accepting automatic lifecycle hook parity.',
+      evidence: `plugins=${codexPluginHooks.summary.command_warning_plugins.join(',')}; claude-root=${codexPluginHooks.summary.claude_root_command_plugins.join(',') || 'none'}; claude-adapter=${codexPluginHooks.summary.claude_adapter_command_plugins.join(',') || 'none'}; bare-node=${codexPluginHooks.summary.bare_node_command_plugins.join(',') || 'none'}; posix-only=${(codexPluginHooks.summary.posix_only_command_plugins ?? []).join(',') || 'none'}; empty-windows=${(codexPluginHooks.summary.empty_windows_command_plugins ?? []).join(',') || 'none'}`,
+      next_step: codexHookPortabilityNextStep(codexPluginHooks.summary),
     }));
   }
 
@@ -4899,7 +4922,7 @@ export function formatText(report) {
   // describe the same machine differently.
   lines.push(...formatCodexHookStateLines(codexHooks.hook_state));
   for (const target of codexHooks.review_targets ?? []) {
-    lines.push(`  review-target: ${target.plugin}@${target.version ?? 'unknown'}; origin=${target.origin ?? '<unknown>'}; manifest-exposed=${target.manifest_exposed}; path=${target.hooks_path ?? '<unknown>'}; events=${target.events.join(',') || 'none'}; handlers=${target.handler_count}; commands=${target.command_count}; warnings=${target.command_warnings.join(',') || 'none'}`);
+    lines.push(`  review-target: ${target.plugin}@${target.version ?? 'unknown'}; origin=${target.origin ?? '<unknown>'}; manifest-exposed=${target.manifest_exposed}; path=${target.hooks_path ?? '<unknown>'}; events=${target.events.join(',') || 'none'}; handlers=${target.handler_count}; commands=${target.command_count}; command-platform=${target.command_platform ?? 'unknown'}; warnings=${target.command_warnings.join(',') || 'none'}`);
     for (const command of target.commands ?? []) {
       lines.push(`    hook-command: ${command}`);
     }

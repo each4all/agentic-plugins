@@ -1581,7 +1581,7 @@ export function summarizeManifestHookField(value) {
   };
 }
 
-export async function manifestHooksFileSummary({ pluginRoot, manifestHooks }) {
+export async function manifestHooksFileSummary({ pluginRoot, manifestHooks, platform = process.platform }) {
   if (!manifestHooks?.declared) {
     return {
       status: 'not_declared',
@@ -1613,7 +1613,7 @@ export async function manifestHooksFileSummary({ pluginRoot, manifestHooks }) {
       });
       continue;
     }
-    summaries.push(await hooksFileSummary(resolved));
+    summaries.push(await hooksFileSummary(resolved, { platform }));
   }
   if (summaries.length === 1) return summaries[0];
 
@@ -1625,19 +1625,23 @@ export async function manifestHooksFileSummary({ pluginRoot, manifestHooks }) {
       summaries,
     };
   }
-  const commands = available.flatMap((entry) => entry.command_analysis?.commands ?? []);
+  const handlers = available.flatMap((entry) => entry.command_handlers ?? []);
   return {
     status: 'available',
     path: available[0].path,
     paths: available.map((entry) => entry.path).filter(Boolean),
     events: uniqueStrings(available.flatMap((entry) => entry.events ?? [])).sort(),
     handler_count: available.reduce((sum, entry) => sum + (entry.handler_count ?? 0), 0),
-    command_analysis: analyzeHookCommands(commands),
+    command_handlers: handlers,
+    command_analysis: analyzeHookCommands(handlers, { platform }),
     summaries,
   };
 }
 
-export async function hooksFileSummary(path) {
+// `platform` picks the command Codex runs for each handler (and /hooks shows):
+// `commandWindows` when the handler has one and the platform is Windows, else
+// `command`. The portability checks read that effective command.
+export async function hooksFileSummary(path, { platform = process.platform } = {}) {
   const readResult = await readJsonIfExists(path);
   if (!readResult.ok) {
     return {
@@ -1653,14 +1657,18 @@ export async function hooksFileSummary(path) {
     : {};
   const events = Object.keys(hooks).sort();
   let handlerCount = 0;
-  const commands = [];
+  const handlers = [];
   for (const groups of Object.values(hooks)) {
     if (!Array.isArray(groups)) continue;
     for (const group of groups) {
       if (!Array.isArray(group?.hooks)) continue;
       handlerCount += group.hooks.length;
       for (const hook of group.hooks) {
-        if (hook?.type === 'command' && typeof hook.command === 'string') commands.push(hook.command);
+        if (hook?.type !== 'command' || typeof hook.command !== 'string') continue;
+        handlers.push({
+          command: hook.command,
+          command_windows: typeof hook.commandWindows === 'string' ? hook.commandWindows : null,
+        });
       }
     }
   }
@@ -1669,21 +1677,54 @@ export async function hooksFileSummary(path) {
     path,
     events,
     handler_count: handlerCount,
-    command_analysis: analyzeHookCommands(commands),
+    command_handlers: handlers,
+    command_analysis: analyzeHookCommands(handlers, { platform }),
   };
 }
 
-function analyzeHookCommands(commands) {
-  const uniqueCommands = uniqueStrings(commands);
+// The command Codex runs for a handler on Windows: `commandWindows` whenever it is
+// a string, blank included (codex-rs 0.172.0 hooks discovery takes
+// `command_windows.unwrap_or(command)`, then skips a blank result as an empty
+// command — the handler does not run at all).
+function windowsHookCommand(handler) {
+  return handler.command_windows ?? handler.command;
+}
+
+// A command Codex cannot run on Windows, where it hands the line to the session
+// shell or `cmd.exe /C`: its program is an absolute POSIX path (`/bin/sh …`), a
+// POSIX shell by name (`sh`, `bash`, `dash`, `zsh`), or a `.sh` script. Narrow on
+// purpose: a Git Bash `bash` on PATH could run, and still counts here.
+function isPosixOnlyHookCommand(command) {
+  const program = command.trim().replace(/^["']/, '').split(/[\s"']/)[0];
+  return program.startsWith('/') || /^(?:sh|bash|dash|zsh)$/.test(program) || program.endsWith('.sh');
+}
+
+function analyzeHookCommands(handlers, { platform = process.platform } = {}) {
+  const windows = platform === 'win32';
+  const windowsCommands = handlers.map(windowsHookCommand);
+  const emptyWindowsHandlers = windowsCommands.filter((command) => command.trim().length === 0).length;
+  const posixOnlyHandlers = windowsCommands.filter((command) => command.trim().length > 0 && isPosixOnlyHookCommand(command)).length;
+  // What Codex runs, and /hooks shows, on this platform; a blank one is skipped.
+  const effective = (windows ? windowsCommands : handlers.map((handler) => handler.command))
+    .filter((command) => command.trim().length > 0);
+  const uniqueCommands = uniqueStrings(effective);
   const claudePluginRootReferences = uniqueCommands.filter((command) => command.includes('${CLAUDE_PLUGIN_ROOT}') || command.includes('$CLAUDE_PLUGIN_ROOT')).length;
   const claudeAdapterReferences = uniqueCommands.filter((command) => /\/adapters\/claude\/hooks\//.test(command)).length;
-  const bareNodeCommandReferences = uniqueCommands.filter((command) => /^node(?:\s|$)/.test(command.trim())).length;
+  const bareNodeCommandReferences = windows
+    ? 0 // On Windows `node` on the session PATH is the expected form, not a gap.
+    : uniqueCommands.filter((command) => /^node(?:\s|$)/.test(command.trim())).length;
   const warnings = [];
   if (claudeAdapterReferences > 0) warnings.push('claude-adapter-hook-command');
   if (bareNodeCommandReferences > 0) warnings.push('bare-node-hook-command');
+  if (windows && posixOnlyHandlers > 0) warnings.push('posix-only-hook-command');
+  if (windows && emptyWindowsHandlers > 0) warnings.push('empty-windows-hook-command');
   return {
+    command_platform: windows ? 'windows' : 'posix',
     commands: uniqueCommands,
     command_count: uniqueCommands.length,
+    // Counted on every platform, from the command Codex would run on Windows.
+    posix_only_handler_count: posixOnlyHandlers,
+    empty_windows_handler_count: emptyWindowsHandlers,
     claude_plugin_root_references: claudePluginRootReferences,
     claude_adapter_references: claudeAdapterReferences,
     bare_node_command_references: bareNodeCommandReferences,
