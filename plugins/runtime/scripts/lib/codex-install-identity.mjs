@@ -111,17 +111,70 @@ export function summarizeCodexCatalogTargets(plugins) {
   const targets = {};
   let local = 0;
   let pinIntent = 0;
-  for (const entry of Array.isArray(plugins) ? plugins : []) {
-    if (typeof entry?.name !== 'string') continue;
+  let other = 0;
+  let unnamed = 0;
+  const rows = Array.isArray(plugins) ? plugins : [];
+  for (const entry of rows) {
+    if (typeof entry?.name !== 'string' || entry.name.trim() === '') {
+      unnamed += 1;
+      continue;
+    }
     const target = parseCodexCatalogTarget(entry);
     targets[entry.name] = target;
-    if (target.source_kind === 'local') local += 1;
+    // A local row counts as one only with its path; one without is not a catalog entry.
+    if (target.source_kind === 'local' && target.path !== null) local += 1;
     else if (PINNED_SOURCE_KINDS.has(target.source_kind)) pinIntent += 1;
+    else other += 1;
   }
   const pinPhase = local === 0 && pinIntent === 0
     ? 'empty'
     : local > 0 && pinIntent > 0 ? 'mixed' : pinIntent > 0 ? 'pinned' : 'unpinned';
-  return { pin_phase: pinPhase, targets };
+  // Every row counted, so a phase read from the named rows alone can be told from a
+  // catalog whose every row is a named local entry (C52).
+  return { pin_phase: pinPhase, targets, row_counts: { total: rows.length, local, pinned: pinIntent, other, unnamed } };
+}
+
+/**
+ * C52 — what the registered Codex catalog's pin state means, from three facts read by the
+ * machine probe: the registration's provenance, the catalog, and the ADR-0061 Decision 2
+ * phase marker read from the same snapshot (`readCodexSnapshot`). Pure.
+ *
+ *   not-registered    — no agentic-plugins marketplace is registered (the list said so)
+ *   local-override    — registered from a local source: a deliberate override, not read
+ *   provenance-unknown — no canonical registration could be resolved
+ *   no-root           — canonical, but no snapshot root is registered
+ *   unreadable        — the snapshot's catalog could not be read, or is not a catalog
+ *   pinned / mixed    — the catalog's own pin phase (mixed is reported elsewhere)
+ *   empty             — a catalog with no rows
+ *   partial           — local rows beside unnamed or unrecognized ones: never a regression
+ *   before-activation — every row a named local entry, and the marker reads false
+ *   regression        — every row a named local entry, and the marker reads true: the
+ *                       canonical catalog lost its pins after activation
+ *   phase-unknown     — every row a named local entry, and the marker could not be read
+ *                       from that snapshot; `reason_code` says why
+ */
+export function diagnoseCodexPinPhase({ registration, catalog, phaseEvidence }) {
+  const result = (diagnosis, reason_code = null) => ({ diagnosis, reason_code });
+  if (!registration) return result('provenance-unknown');
+  if (registration.status === 'missing') return result('not-registered');
+  if (registration.source_kind === 'local') return result('local-override');
+  if (registration.canonical !== true) return result('provenance-unknown');
+  if (!registration.install_location) return result('no-root');
+  // A snapshot that moved during the read: its catalog is withheld, and says nothing.
+  if (phaseEvidence?.status === 'changed') return result('phase-unknown', phaseEvidence.reason_code ?? 'snapshot-changed');
+  if (!catalog || (catalog.read_status !== 'read' && catalog.read_status !== 'versionless')) {
+    return result('unreadable', ['catalog-shape', 'catalog-missing'].includes(catalog?.reason) ? catalog.reason : 'catalog-unreadable');
+  }
+  const counts = catalog.row_counts ?? null;
+  if (catalog.pin_phase === 'pinned') return result('pinned');
+  if (catalog.pin_phase === 'mixed') return result('mixed');
+  if (catalog.pin_phase === 'empty') return result(counts && counts.total > 0 ? 'partial' : 'empty');
+  if (catalog.pin_phase !== 'unpinned' || !counts) return result('partial');
+  if (counts.unnamed > 0 || counts.other > 0 || counts.local !== counts.total) return result('partial');
+  if (!phaseEvidence || phaseEvidence.status !== 'read') {
+    return result('phase-unknown', phaseEvidence?.reason_code ?? 'phase-evidence-missing');
+  }
+  return result(phaseEvidence.activated === true ? 'regression' : 'before-activation');
 }
 
 /**

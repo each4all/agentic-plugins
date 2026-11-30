@@ -24,6 +24,8 @@ import {
   resolveCodexHome,
   parseMarketplaceRegistration,
   readRegisteredMarketplaceCatalog,
+  classifyCodexMarketplaceRow,
+  isCanonicalMarketplaceSource,
   CANONICAL_MARKETPLACE,
 } from '../../plugins/runtime/scripts/lib/machine-probe.mjs';
 import { serializeProbe } from '../../plugins/runtime/scripts/bootstrap.mjs';
@@ -523,6 +525,86 @@ describe('machine host probe (machine-only seam)', () => {
           })),
         });
         strictEqual(result.marketplaceRegistration.codex.status, 'unknown');
+      });
+    });
+
+    describe('C52 — the typed source of a Codex row decides its provenance', () => {
+      const codexReg = (rows) => parseMarketplaceRegistration({
+        host: 'codex',
+        result: { status: 'available', format: 'json', stdout: JSON.stringify({ marketplaces: rows }) },
+      });
+      const LOCAL_ROW = { name: 'agentic-plugins', root: '/home/dev/each4all/agentic-plugins', marketplaceSource: { sourceType: 'local', source: '/home/dev/each4all/agentic-plugins' } };
+      const GIT_ROW = { name: 'agentic-plugins', root: '/snap', marketplaceSource: { sourceType: 'git', source: 'https://github.com/each4all/agentic-plugins.git' } };
+
+      it('the real local shape is a local override, never canonical, and its root is not taken', () => {
+        const reg = codexReg([LOCAL_ROW]);
+        strictEqual(reg.canonical, false);
+        strictEqual(reg.source_kind, 'local');
+        strictEqual(reg.flagged, 'local-source');
+        strictEqual(reg.install_location, null);
+      });
+
+      it('CONTROL: the real git shape is canonical with its root', () => {
+        const reg = codexReg([GIT_ROW]);
+        strictEqual(reg.canonical, true);
+        strictEqual(reg.install_location, '/snap');
+      });
+
+      it('a fork or a foreign host ending in each4all/agentic-plugins is not canonical', () => {
+        for (const source of ['https://github.com/each4all/agentic-plugins-fork.git', 'https://evil.example/each4all/agentic-plugins.git', '/srv/each4all/agentic-plugins']) {
+          strictEqual(codexReg([{ ...GIT_ROW, marketplaceSource: { sourceType: 'git', source } }]).canonical, false, source);
+        }
+      });
+
+      it('a canonical row anywhere wins over a local agentic-plugins row', () => {
+        strictEqual(codexReg([LOCAL_ROW, { ...GIT_ROW, name: 'agentic-plugins-release' }]).canonical, true);
+      });
+
+      it('a local row named otherwise is not attributed as a local override', () => {
+        const reg = codexReg([{ ...LOCAL_ROW, name: 'my-checkout' }]);
+        strictEqual(reg.source_kind, null);
+        strictEqual(reg.flagged, null);
+      });
+
+      it('a row typed local is local whatever its other fields claim', () => {
+        strictEqual(classifyCodexMarketplaceRow({ ...LOCAL_ROW, repo: 'each4all/agentic-plugins' }), 'local');
+      });
+
+      it('the legacy shapes the bootstrap fixtures use stay canonical', () => {
+        for (const row of [
+          { name: 'agentic-plugins', source: 'github', repo: 'each4all/agentic-plugins' },
+          { name: 'agentic-plugins', source: { source: 'github', repo: 'each4all/agentic-plugins' } },
+          { name: 'agentic-plugins', source: { sourceType: 'github', source: 'each4all/agentic-plugins' } },
+          { name: 'agentic-plugins', marketplaceSource: { sourceType: 'git', source: 'git@github.com:each4all/agentic-plugins.git' } },
+        ]) {
+          strictEqual(classifyCodexMarketplaceRow(row), 'canonical', JSON.stringify(row));
+        }
+      });
+
+      it('an untyped field never vouches alone, nor overrides a typed foreign source', () => {
+        strictEqual(classifyCodexMarketplaceRow({ name: 'agentic-plugins', repo: 'each4all/agentic-plugins' }), 'other');
+        strictEqual(classifyCodexMarketplaceRow({ ...GIT_ROW, marketplaceSource: { sourceType: 'git', source: 'https://example.invalid/other.git' }, repo: 'each4all/agentic-plugins' }), 'other');
+      });
+
+      it('the canonical remote is recognized by its parsed URL: host case and default ports', () => {
+        for (const source of ['ssh://git@github.com:22/each4all/agentic-plugins.git', 'https://GITHUB.COM/each4all/agentic-plugins.git', 'https://github.com:443/each4all/agentic-plugins', 'git@GitHub.com:each4all/agentic-plugins.git']) {
+          strictEqual(isCanonicalMarketplaceSource(source), true, source);
+        }
+        for (const source of ['https://github.com:8443/each4all/agentic-plugins.git', 'http://github.com/each4all/agentic-plugins.git', 'https://user@github.com/each4all/agentic-plugins.git', 'https://github.com/each4all/agentic-plugins.git?x=1', 'https://github.com/Each4all/agentic-plugins.git']) {
+          strictEqual(isCanonicalMarketplaceSource(source), false, source);
+        }
+      });
+
+      it('the canonical registration carries its own row name', () => {
+        strictEqual(codexReg([LOCAL_ROW, { ...GIT_ROW, name: 'agentic-plugins-release' }]).marketplace_name, 'agentic-plugins-release');
+      });
+
+      it('the text fallback takes only an explicit canonical token, never a path segment or another host', () => {
+        strictEqual(parseMarketplaceRegistration({ host: 'codex', result: { status: 'available', format: 'text', stdout: 'agentic-plugins "/home/dev/a (each4all/agentic-plugins)"\n' } }).canonical, false);
+        const text = (stdout) => parseMarketplaceRegistration({ host: 'codex', result: { status: 'available', format: 'text', stdout } });
+        strictEqual(text('agentic-plugins  /home/dev/each4all/agentic-plugins\n').canonical, false);
+        strictEqual(text('agentic-plugins  https://evil.example/each4all/agentic-plugins.git\n').canonical, false);
+        strictEqual(text('agentic-plugins  https://github.com/each4all/agentic-plugins.git\n').canonical, true);
       });
     });
 

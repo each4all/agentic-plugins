@@ -362,9 +362,13 @@ export function serializeProbe({ raw, runtimeVersion = RUNTIME_VERSION, now }) {
       auth: ['available', 'unauthenticated', 'sandbox_limited'].includes(raw?.[host]?.auth?.status)
         ? raw[host].auth.status
         : 'unknown',
-      marketplace: ['registered', 'missing'].includes(raw?.marketplaceRegistration?.[host]?.status)
-        ? raw.marketplaceRegistration[host].status
-        : 'unknown',
+      // C52: a Codex local override is registered, flagged as a directory source is on
+      // Claude, never read as absent.
+      marketplace: raw?.marketplaceRegistration?.[host]?.flagged === 'local-source'
+        ? 'registered'
+        : ['registered', 'missing'].includes(raw?.marketplaceRegistration?.[host]?.status)
+          ? raw.marketplaceRegistration[host].status
+          : 'unknown',
       plugins: pluginStatesFor(host, raw),
     };
   }
@@ -500,7 +504,7 @@ export function judgeSteps({ expected, probe, raw, pluginSet, readers, hookVerdi
     if (/^marketplace\.[a-z]+\.registered$/.test(id)) {
       const host = hostOf();
       const fact = raw?.marketplaceRegistration?.[host];
-      if (fact?.status === 'registered') {
+      if (fact?.status === 'registered' || fact?.flagged === 'local-source') {
         // §1.2 — a directory source is accepted but reported explicitly; it is
         // the contributor-checkout shape, not the canonical consumer remote.
         return {

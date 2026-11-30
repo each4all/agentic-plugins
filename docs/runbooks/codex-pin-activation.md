@@ -129,6 +129,14 @@ hand-staged commit or a hand-made revert, and the gates flag each form.
 | A `local` entry after activation | `reverted from a pin to local` (against the baseline) | Dispatch with the input. The writer pins that entry forward to its current release, provided the package has a floor. Without the input, the writer refuses it. |
 | The marker without pins | `says activated, but no entry is pinned` | Dispatch with the input. The writer pins every `local` entry forward and leaves the marker set. Every package needs a floor, just as for a real activation. |
 
+On a consumer machine the same state shows as `runtime:doctor`'s
+`codex_catalog_unpinned_after_activation` warning: the registered canonical
+snapshot's marker reads `true` while every catalog entry is `local`. The
+recovery is this row's, on `main`; the machine then takes the corrected
+revision with `codex plugin marketplace upgrade agentic-plugins` (a configured
+historical ref does not move; the warning names the registered row), and doctor
+is run again.
+
 ## After activation: a release sync that refuses
 
 The writer plans every package before it writes anything. So one package it

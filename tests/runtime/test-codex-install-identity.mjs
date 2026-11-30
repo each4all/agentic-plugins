@@ -25,14 +25,15 @@ import {
   assessCodexCurrentness,
   compareInstalledToPinnedTree,
   hashInstalledTree,
+  diagnoseCodexPinPhase,
   hashInstalledTreeStable,
   parseCodexCatalogTarget,
   summarizeCodexCatalogTargets,
 } from '../../plugins/runtime/scripts/lib/codex-install-identity.mjs';
-import { probeMachineHostState, readRegisteredMarketplaceCatalog } from '../../plugins/runtime/scripts/lib/machine-probe.mjs';
+import { probeMachineHostState, readCodexSnapshot, readRegisteredMarketplaceCatalog } from '../../plugins/runtime/scripts/lib/machine-probe.mjs';
 import { judgeSteps, serializeProbe } from '../../plugins/runtime/scripts/bootstrap.mjs';
 import { recomputeHookAttestation } from '../../plugins/runtime/scripts/lib/completion-reducer.mjs';
-import { formatText, runDoctor } from '../../plugins/runtime/scripts/doctor.mjs';
+import { formatText, inspectCodexInstallIdentityParity, runDoctor } from '../../plugins/runtime/scripts/doctor.mjs';
 import {
   SHA,
   buildClone,
@@ -42,6 +43,7 @@ import {
   okResult,
   pinned,
   writeCatalog,
+  writeSnapshotPhase,
 } from './_codex-pinned-fixture.mjs';
 import { fileTmpDirs } from '../_tmp.mjs';
 
@@ -537,15 +539,16 @@ describe('ADR-0061 §Decision 4 — doctor reports the three facts', () => {
     await install(good.clone, good.c1, goodHome, '0.1.0');
     const report = await doctorFor({ clone: good.clone, codexHome: goodHome, listVersion: '0.1.0' });
     strictEqual(report.plugins.runtime.codex_install.currentness, 'current');
-    ok(!report.host_parity.issues.some((issue) => issue.id.startsWith('codex_install_') || issue.id.startsWith('codex_catalog_pin_')));
+    ok(!report.host_parity.issues.some((issue) => issue.id.startsWith('codex_install_') || issue.id.startsWith('codex_catalog_pin_') || issue.id === 'codex_catalog_unpinned_after_activation'));
 
     const unpinned = await buildClone();
     await writeCatalog(unpinned.clone, [{ name: 'runtime', source: { source: 'local', path: './plugins/runtime' } }]);
+    await writeSnapshotPhase(unpinned.clone, { activated: false });
     const unpinnedHome = tmp('codex-identity-codex-');
     await install(unpinned.clone, unpinned.c1, unpinnedHome, '0.1.0');
     const unpinnedReport = await doctorFor({ clone: unpinned.clone, codexHome: unpinnedHome, listVersion: '0.1.0' });
     strictEqual(unpinnedReport.codex_install_identity.pin_phase, 'unpinned');
-    ok(!unpinnedReport.host_parity.issues.some((issue) => issue.id.startsWith('codex_install_') || issue.id.startsWith('codex_catalog_pin_')));
+    ok(!unpinnedReport.host_parity.issues.some((issue) => issue.id.startsWith('codex_install_') || issue.id.startsWith('codex_catalog_pin_') || issue.id === 'codex_catalog_unpinned_after_activation'));
     match(formatText(unpinnedReport), /pin-phase=unpinned \(before activation: currentness unknown, not stale\)/);
   });
 
@@ -562,5 +565,336 @@ describe('ADR-0061 §Decision 4 — doctor reports the three facts', () => {
     ok(report.host_parity.issues.some((issue) => issue.id === 'codex_catalog_pin_mixed'));
     ok(report.host_parity.issues.some((issue) => issue.id === 'codex_catalog_pin_invalid' && issue.plugin === 'runtime'));
     strictEqual(report.plugins.runtime.codex_install.currentness, 'unknown');
+  });
+});
+
+// C52 — where an installed runtime reads the ADR-0061 phase: the registered snapshot's own
+// marker, read between two reads of its install record, and only for a canonical
+// registration. A catalog whose every entry is local is a regression only when that
+// marker says activation happened.
+describe('C52 — the pin-phase diagnosis', () => {
+  const canonical = { status: 'registered', canonical: true, source_kind: 'github', install_location: '/snap' };
+  const allLocal = { read_status: 'versionless', pin_phase: 'unpinned', row_counts: { total: 2, local: 2, pinned: 0, other: 0, unnamed: 0 } };
+  const read = (activated) => ({ status: 'read', activated, reason_code: null });
+
+  it('names each case, and only a canonical all-local catalog with the marker set is a regression', () => {
+    for (const [label, input, diagnosis, reasonCode] of [
+      ['regression', { registration: canonical, catalog: allLocal, phaseEvidence: read(true) }, 'regression', null],
+      ['before activation', { registration: canonical, catalog: allLocal, phaseEvidence: read(false) }, 'before-activation', null],
+      ['no marker', { registration: canonical, catalog: allLocal, phaseEvidence: { status: 'absent', reason_code: 'marker-missing' } }, 'phase-unknown', 'marker-missing'],
+      ['moved snapshot', { registration: canonical, catalog: allLocal, phaseEvidence: { status: 'changed', reason_code: 'snapshot-changed' } }, 'phase-unknown', 'snapshot-changed'],
+      ['no evidence (older probe)', { registration: canonical, catalog: allLocal, phaseEvidence: null }, 'phase-unknown', 'phase-evidence-missing'],
+      ['not registered', { registration: { status: 'missing', canonical: false }, catalog: allLocal, phaseEvidence: read(true) }, 'not-registered', null],
+      ['local override', { registration: { status: 'unknown', canonical: false, source_kind: 'local', install_location: null }, catalog: allLocal, phaseEvidence: read(true) }, 'local-override', null],
+      ['provenance unknown', { registration: { status: 'unknown', canonical: false, source_kind: null }, catalog: allLocal, phaseEvidence: read(true) }, 'provenance-unknown', null],
+      ['no root', { registration: { ...canonical, install_location: null }, catalog: allLocal, phaseEvidence: read(true) }, 'no-root', null],
+      ['unreadable', { registration: canonical, catalog: { read_status: 'unreadable', reason: 'ENOENT' }, phaseEvidence: read(true) }, 'unreadable', 'catalog-unreadable'],
+      ['not a catalog', { registration: canonical, catalog: { read_status: 'unreadable', reason: 'catalog-shape' }, phaseEvidence: read(true) }, 'unreadable', 'catalog-shape'],
+      ['a local row beside an npm row', { registration: canonical, catalog: { ...allLocal, row_counts: { total: 2, local: 1, pinned: 0, other: 1, unnamed: 0 } }, phaseEvidence: read(true) }, 'partial', null],
+      ['a local row beside an unnamed row', { registration: canonical, catalog: { ...allLocal, row_counts: { total: 2, local: 1, pinned: 0, other: 0, unnamed: 1 } }, phaseEvidence: read(true) }, 'partial', null],
+      ['empty', { registration: canonical, catalog: { read_status: 'versionless', pin_phase: 'empty', row_counts: { total: 0, local: 0, pinned: 0, other: 0, unnamed: 0 } }, phaseEvidence: read(true) }, 'empty', null],
+      ['pinned', { registration: canonical, catalog: { read_status: 'read', pin_phase: 'pinned', row_counts: { total: 1, local: 0, pinned: 1, other: 0, unnamed: 0 } }, phaseEvidence: read(true) }, 'pinned', null],
+    ]) {
+      deepStrictEqual(diagnoseCodexPinPhase(input), { diagnosis, reason_code: reasonCode }, label);
+    }
+  });
+
+  it('counts every catalog row, unnamed and unrecognized ones included', () => {
+    const counts = summarizeCodexCatalogTargets([
+      { name: 'runtime', source: { source: 'local', path: './plugins/runtime' } },
+      { source: { source: 'local', path: './plugins/x' } },
+      { name: 'engineer', source: { source: 'npm', package: 'x' } },
+    ]).row_counts;
+    deepStrictEqual(counts, { total: 3, local: 1, pinned: 0, other: 1, unnamed: 1 });
+    // A blank name is no name, and a local row without a path is not a local entry.
+    deepStrictEqual(summarizeCodexCatalogTargets([{ name: '', source: { source: 'local', path: './plugins/x' } }, { name: 'runtime', source: { source: 'local' } }]).row_counts,
+      { total: 2, local: 0, pinned: 0, other: 1, unnamed: 1 });
+  });
+});
+
+describe('C52 — the snapshot read pairs a catalog with the marker of the same revision', () => {
+  const ROOT = '/snap';
+  const RECORD = { source_type: 'git', source: 'https://github.com/each4all/agentic-plugins.git', ref_name: null, sparse_paths: [], revision: 'c'.repeat(40) };
+  const LOCAL_CATALOG = { plugins: [{ name: 'runtime', source: { source: 'local', path: './plugins/runtime' } }] };
+  const enoentRead = { ok: false, reason: 'ENOENT' };
+
+  // Files by path relative to the root; a function value is called once per read, so a
+  // test can change what the second install-record read sees.
+  function reader(files) {
+    const reads = [];
+    const readJson = async (path) => {
+      const rel = path.slice(ROOT.length + 1);
+      reads.push(rel);
+      const value = files[rel];
+      const resolved = typeof value === 'function' ? value() : value;
+      return resolved === undefined ? enoentRead : resolved;
+    };
+    return { readJson, reads };
+  }
+  const okRead = (json) => ({ ok: true, json });
+  const files = (overrides = {}) => ({
+    '.codex-marketplace-install.json': okRead(RECORD),
+    '.agents/plugins/marketplace.json': okRead(LOCAL_CATALOG),
+    'scripts/data/codex-pin-floors.json': okRead({ activated: true }),
+    ...overrides,
+  });
+
+  it('reads the record, the catalog, the marker, then the record again, in that order', async () => {
+    const { readJson, reads } = reader(files());
+    const snap = await readCodexSnapshot({ installLocation: ROOT, readJson });
+    deepStrictEqual(reads, ['.codex-marketplace-install.json', '.agents/plugins/marketplace.json', 'scripts/data/codex-pin-floors.json', '.codex-marketplace-install.json']);
+    strictEqual(snap.catalog.pin_phase, 'unpinned');
+    deepStrictEqual(snap.phase_evidence, { status: 'read', reason_code: null, activated: true, revision: RECORD.revision, ref_name: null, sparse: false });
+  });
+
+  it('a marker that reads false at a historical ref is evidence of the phase, not unknown', async () => {
+    const { readJson } = reader(files({
+      '.codex-marketplace-install.json': okRead({ ...RECORD, ref_name: 'plugin-runtime-v0.90.0' }),
+      'scripts/data/codex-pin-floors.json': okRead({ activated: false }),
+    }));
+    const snap = await readCodexSnapshot({ installLocation: ROOT, readJson });
+    strictEqual(snap.phase_evidence.status, 'read');
+    strictEqual(snap.phase_evidence.activated, false);
+    strictEqual(snap.phase_evidence.ref_name, 'plugin-runtime-v0.90.0');
+  });
+
+  it('names a missing or malformed marker and install record with fixed reason codes', async () => {
+    for (const [label, overrides, status, reasonCode] of [
+      ['no marker', { 'scripts/data/codex-pin-floors.json': undefined }, 'absent', 'marker-missing'],
+      ['activated is not a boolean', { 'scripts/data/codex-pin-floors.json': okRead({ activated: 'yes' }) }, 'invalid', 'marker-invalid'],
+      ['marker is not JSON', { 'scripts/data/codex-pin-floors.json': { ok: false, reason: 'Unexpected token } in JSON at position 3' } }, 'invalid', 'marker-invalid'],
+      ['no install record', { '.codex-marketplace-install.json': undefined }, 'unavailable', 'install-record-missing'],
+      ['a record without a revision', { '.codex-marketplace-install.json': okRead({ ...RECORD, revision: undefined }) }, 'unavailable', 'install-record-invalid'],
+    ]) {
+      const { readJson } = reader(files(overrides));
+      const snap = await readCodexSnapshot({ installLocation: ROOT, readJson });
+      strictEqual(snap.phase_evidence.status, status, label);
+      strictEqual(snap.phase_evidence.reason_code, reasonCode, label);
+      strictEqual(snap.phase_evidence.activated, null, label);
+    }
+  });
+
+  it('a snapshot that keeps moving is changed: its catalog is withheld, and no regression is diagnosed', async () => {
+    // Every record read sees another revision: the catalog of one revision is never
+    // paired with the marker of another, and none of its targets is reported.
+    let recordReads = 0;
+    const { readJson } = reader(files({
+      '.agents/plugins/marketplace.json': okRead({ plugins: [pinned('runtime', '0.1.0')] }),
+      '.codex-marketplace-install.json': () => okRead({ ...RECORD, revision: String(recordReads++ % 10).repeat(40) }),
+    }));
+    const snap = await readCodexSnapshot({ installLocation: ROOT, readJson });
+    strictEqual(snap.phase_evidence.status, 'changed');
+    strictEqual(snap.phase_evidence.reason_code, 'snapshot-changed');
+    strictEqual(snap.catalog.read_status, 'unknown');
+    deepStrictEqual(snap.catalog.targets, {}, 'no target of a superseded revision');
+    const registration = { status: 'registered', canonical: true, source_kind: 'github', install_location: ROOT };
+    deepStrictEqual(diagnoseCodexPinPhase({ registration, catalog: snap.catalog, phaseEvidence: snap.phase_evidence }), { diagnosis: 'phase-unknown', reason_code: 'snapshot-changed' });
+  });
+
+  it('a snapshot replaced once during the read is read again, and the second pass is the evidence', async () => {
+    let recordReads = 0;
+    const { readJson, reads } = reader(files({
+      '.codex-marketplace-install.json': () => okRead(recordReads++ === 0 ? RECORD : { ...RECORD, revision: 'd'.repeat(40) }),
+    }));
+    const snap = await readCodexSnapshot({ installLocation: ROOT, readJson });
+    strictEqual(reads.length, 8, 'two full passes');
+    strictEqual(snap.phase_evidence.status, 'read');
+    strictEqual(snap.phase_evidence.revision, 'd'.repeat(40));
+  });
+
+  it('a record that appears or vanishes between the two reads is a move, read again', async () => {
+    // Codex moves the old snapshot aside, then renames the staged one in: the first record
+    // read finds none, the second finds the new one. The second pass reads the new catalog.
+    const PINNED = { plugins: [pinned('runtime', '0.2.0')] };
+    for (const [label, sequence] of [
+      ['missing → valid', [undefined, okRead(RECORD)]],
+      ['valid → missing', [okRead(RECORD), undefined]],
+      ['invalid → valid', [okRead({ ...RECORD, revision: 'local' }), okRead(RECORD)]],
+    ]) {
+      let recordReads = 0;
+      let catalogReads = 0;
+      const { readJson, reads } = reader(files({
+        '.codex-marketplace-install.json': () => (recordReads < 2 ? sequence[recordReads++] : (recordReads++, okRead(RECORD))),
+        '.agents/plugins/marketplace.json': () => (catalogReads++ === 0 ? okRead(LOCAL_CATALOG) : okRead(PINNED)),
+      }));
+      const snap = await readCodexSnapshot({ installLocation: ROOT, readJson });
+      strictEqual(reads.length, 8, `${label}: two full passes`);
+      strictEqual(snap.phase_evidence.status, 'read', label);
+      strictEqual(snap.catalog.pin_phase, 'pinned', `${label}: the second pass's catalog`);
+    }
+    // Two parseable invalid records that differ are a move too.
+    {
+      let recordReads = 0;
+      const { readJson, reads } = reader(files({
+        '.codex-marketplace-install.json': () => okRead(recordReads++ === 0 ? { ...RECORD, revision: 'x1' } : { ...RECORD, revision: 'x2' }),
+      }));
+      await readCodexSnapshot({ installLocation: ROOT, readJson });
+      strictEqual(reads.length, 8, 'invalid → another invalid: two passes');
+    }
+    // CONTROL: a record missing from both reads is unavailable after one pass.
+    const { readJson, reads } = reader(files({ '.codex-marketplace-install.json': undefined }));
+    strictEqual((await readCodexSnapshot({ installLocation: ROOT, readJson })).phase_evidence.reason_code, 'install-record-missing');
+    strictEqual(reads.length, 4);
+  });
+
+  it('a ref with printable non-ASCII characters is a ref Codex writes', async () => {
+    const { readJson } = reader(files({ '.codex-marketplace-install.json': okRead({ ...RECORD, ref_name: 'release-한글' }) }));
+    const snap = await readCodexSnapshot({ installLocation: ROOT, readJson });
+    strictEqual(snap.phase_evidence.status, 'read');
+    strictEqual(snap.phase_evidence.ref_name, 'release-한글');
+    // CONTROL: a ref holding a space or a control character is not one word.
+    for (const ref of ['two words', 'tab\there']) {
+      const bad = reader(files({ '.codex-marketplace-install.json': okRead({ ...RECORD, ref_name: ref }) }));
+      strictEqual((await readCodexSnapshot({ installLocation: ROOT, readJson: bad.readJson })).phase_evidence.reason_code, 'install-record-invalid', ref);
+    }
+  });
+
+  it('a record missing a field Codex always writes is invalid', async () => {
+    for (const field of ['source_type', 'sparse_paths', 'ref_name']) {
+      for (const value of [undefined, ...(field === 'ref_name' ? [] : [null])]) {
+        const record = { ...RECORD };
+        if (value === undefined) delete record[field]; else record[field] = value;
+        const { readJson } = reader(files({ '.codex-marketplace-install.json': okRead(record) }));
+        const snap = await readCodexSnapshot({ installLocation: ROOT, readJson });
+        strictEqual(snap.phase_evidence.reason_code, 'install-record-invalid', `${field}=${value}`);
+      }
+    }
+  });
+
+  it('a move in any record field, the revision held, is a move', async () => {
+    for (const [field, value] of [
+      ['source', 'git@github.com:each4all/agentic-plugins.git'],
+      ['source_type', 'github'],
+      ['ref_name', 'main'],
+      ['sparse_paths', ['plugins/runtime']],
+    ]) {
+      let recordReads = 0;
+      const { readJson } = reader(files({
+        '.codex-marketplace-install.json': () => okRead(recordReads++ % 2 === 0 ? RECORD : { ...RECORD, [field]: value }),
+      }));
+      strictEqual((await readCodexSnapshot({ installLocation: ROOT, readJson })).phase_evidence.status, 'changed', field);
+    }
+  });
+
+  it('a record that is malformed, or attests a local checkout or a foreign remote, is no evidence', async () => {
+    for (const [label, record, reasonCode] of [
+      ['a numeric ref', { ...RECORD, ref_name: 42 }, 'install-record-invalid'],
+      ['a non-string sparse path', { ...RECORD, sparse_paths: [42] }, 'install-record-invalid'],
+      ['a revision that is not a commit id', { ...RECORD, revision: 'local' }, 'install-record-invalid'],
+      ['a local checkout', { ...RECORD, source_type: 'local', source: '/tmp/checkout' }, 'install-record-foreign'],
+      ['a foreign remote', { ...RECORD, source: 'https://example.invalid/other.git' }, 'install-record-foreign'],
+    ]) {
+      const { readJson } = reader(files({ '.codex-marketplace-install.json': okRead(record) }));
+      const snap = await readCodexSnapshot({ installLocation: ROOT, readJson });
+      strictEqual(snap.phase_evidence.status, 'unavailable', label);
+      strictEqual(snap.phase_evidence.reason_code, reasonCode, label);
+    }
+  });
+
+  it('a catalog that cannot be read records a fixed code, never the parse message', async () => {
+    const { readJson } = reader(files({ '.agents/plugins/marketplace.json': { ok: false, reason: 'Unexpected token C52_PRIVATE_FRAGMENT' } }));
+    const snap = await readCodexSnapshot({ installLocation: ROOT, readJson });
+    strictEqual(snap.catalog.reason, 'catalog-unreadable');
+    doesNotMatch(JSON.stringify(snap), /C52_PRIVATE_FRAGMENT/);
+  });
+
+  it('a catalog whose plugins field is not an array is unreadable; an empty array is empty', async () => {
+    const shapeless = reader(files({ '.agents/plugins/marketplace.json': okRead({ name: 'agentic-plugins' }) }));
+    const snap = await readCodexSnapshot({ installLocation: ROOT, readJson: shapeless.readJson });
+    strictEqual(snap.catalog.read_status, 'unreadable');
+    strictEqual(snap.catalog.reason, 'catalog-shape');
+    const none = reader(files({ '.agents/plugins/marketplace.json': okRead({ plugins: [] }) }));
+    strictEqual((await readCodexSnapshot({ installLocation: ROOT, readJson: none.readJson })).catalog.pin_phase, 'empty');
+  });
+});
+
+describe('C52 — doctor reports a canonical catalog that lost its pins after activation', () => {
+  const LOCAL_ROWS = [{ name: 'runtime', source: { source: 'local', path: './plugins/runtime' } }];
+
+  async function doctorWith({ clone, codexHome, registrationRows = null }) {
+    const map = probeMap(clone, { listVersion: '0.1.0' });
+    if (registrationRows) map['codex plugin marketplace list --json'] = okResult(JSON.stringify(registrationRows));
+    return runDoctor({ repoRoot: tmp('codex-identity-repo-'), homeDir: tmp('codex-identity-doctor-home-'), env: { CODEX_HOME: codexHome }, runner: mixedRunner(map) });
+  }
+
+  async function snapshot({ activated, record = {} }) {
+    const built = await buildClone();
+    await writeCatalog(built.clone, LOCAL_ROWS);
+    await writeSnapshotPhase(built.clone, { activated, record });
+    const codexHome = tmp('codex-identity-codex-');
+    await install(built.clone, built.c1, codexHome, '0.1.0');
+    return { clone: built.clone, codexHome };
+  }
+
+  it('the marker set and every entry local: one warning, with the revision and the recovery', async () => {
+    const report = await doctorWith(await snapshot({ activated: true, record: { revision: 'e'.repeat(40) } }));
+    deepStrictEqual(report.codex_install_identity.pin_diagnosis, { diagnosis: 'regression', reason_code: null });
+    const issues = report.host_parity.issues.filter((issue) => issue.id === 'codex_catalog_unpinned_after_activation');
+    strictEqual(issues.length, 1);
+    strictEqual(issues[0].severity, 'warning');
+    strictEqual(issues[0].evidence, `revision=${'e'.repeat(12)}, ref=default`);
+    match(issues[0].next_step, /marker-without-pins recovery in docs\/runbooks\/codex-pin-activation\.md/);
+    match(issues[0].next_step, /codex plugin marketplace upgrade agentic-plugins/);
+    match(formatText(report), /pin-phase=unpinned \(after activation: the canonical catalog lost its pins\)/);
+  });
+
+  it('an install record without a marker is phase-unknown, and raises nothing', async () => {
+    const report = await doctorWith(await snapshot({ activated: undefined }));
+    deepStrictEqual(report.codex_install_identity.pin_diagnosis, { diagnosis: 'phase-unknown', reason_code: 'marker-missing' });
+    ok(!report.host_parity.issues.some((issue) => issue.id === 'codex_catalog_unpinned_after_activation'));
+    match(formatText(report), /activation phase unknown \(marker-missing\): currentness unknown, not stale/);
+  });
+
+  it('a typed local registration over the same files is a local override: nothing of it is read', async () => {
+    const files = await snapshot({ activated: true });
+    const report = await doctorWith({
+      ...files,
+      registrationRows: [{ name: 'agentic-plugins', root: files.clone, marketplaceSource: { sourceType: 'local', source: '/home/dev/each4all/agentic-plugins' } }],
+    });
+    deepStrictEqual(report.codex_install_identity.pin_diagnosis, { diagnosis: 'local-override', reason_code: null });
+    strictEqual(report.codex_install_identity.catalog_read_status, 'unknown', 'the override root is not read as the registered snapshot');
+    strictEqual(report.codex_install_identity.phase_evidence, null);
+    ok(!report.host_parity.issues.some((issue) => issue.id === 'codex_catalog_unpinned_after_activation'));
+    match(formatText(report), /local override: registered from a local source/);
+  });
+
+  it('a report from a runtime that read no phase evidence never renders or raises a regression', async () => {
+    // A genuine legacy summary: the fields an older runtime wrote, and no phase evidence.
+    const legacy = { catalog_read_status: 'versionless', pin_phase: 'unpinned', snapshot_root_registered: true, invalid: [], unpinned: ['runtime'], plugins: {}, sibling_resolution: { cross_host: [] } };
+    deepStrictEqual(inspectCodexInstallIdentityParity(legacy), [], 'no warning without a diagnosis');
+    const report = await doctorWith(await snapshot({ activated: true }));
+    const text = formatText({ ...report, codex_install_identity: legacy, host_parity: { ...report.host_parity, issues: inspectCodexInstallIdentityParity(legacy) } });
+    match(text, /pin-phase=unpinned \(no phase evidence: currentness unknown, not stale\)/);
+    doesNotMatch(text, /after activation/);
+    doesNotMatch(text, /codex_catalog_unpinned_after_activation/);
+    match(formatText({ ...report, codex_install_identity: { ...legacy, pin_phase: 'mixed' } }), /pin-phase=mixed \(no phase evidence/);
+  });
+});
+
+describe('C52 — bootstrap reads a Codex local override as a flagged registration', () => {
+  const LOCAL = { status: 'unknown', canonical: false, source_kind: 'local', flagged: 'local-source', install_location: null };
+  function judgeMarketplace(fact) {
+    const [step] = judgeSteps({
+      expected: [{ id: 'marketplace.codex.registered', stage: 0, applicable: true, declinable: false, blocked_by: [] }],
+      probe: { hosts: { claude: { plugins: {} }, codex: { plugins: {} } } },
+      raw: { marketplaceRegistration: { codex: fact } },
+      pluginSet: { plugins: {} },
+      readers: {},
+      hookVerdict: null,
+      now: new Date('2026-11-30T00:00:00Z'),
+    });
+    return step;
+  }
+
+  it('satisfied and flagged, as a Claude directory source is, never unregistered', () => {
+    const step = judgeMarketplace(LOCAL);
+    strictEqual(step.status, 'satisfied');
+    strictEqual(step.observed, 'local:non-canonical');
+    match(step.recovery, /not the canonical github remote/);
+    strictEqual(serializeProbe({ raw: { marketplaceRegistration: { codex: LOCAL } }, now: '2026-11-30T00:00:00Z' }).hosts.codex.marketplace, 'registered');
+  });
+
+  it('CONTROL: an unresolved registration stays unknown', () => {
+    strictEqual(judgeMarketplace({ status: 'unknown', canonical: false, source_kind: null, flagged: null }).status, 'unknown');
   });
 });

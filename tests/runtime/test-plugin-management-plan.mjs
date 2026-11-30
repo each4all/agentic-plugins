@@ -10,7 +10,7 @@ import {
   collectMutationActions,
   computeMutationPlanHash,
 } from '../../plugins/runtime/scripts/lib/plugin-management-plan.mjs';
-import { PLUGIN_NAMES } from '../../plugins/runtime/scripts/lib/machine-probe.mjs';
+import { PLUGIN_NAMES, parseMarketplaceRegistration } from '../../plugins/runtime/scripts/lib/machine-probe.mjs';
 
 // C2 (machine-bootstrap-contract.md §1.3 extraction 5 + §1.6 drift guard). The
 // plan half is now a pure lib so bootstrap can recompute the SAME executor hash
@@ -267,6 +267,67 @@ describe('plugin-management-plan: recommendation computer composes purely (full 
     ok(!enable.detail.includes('Cache materialization is not the issue'), enable.detail);
     const management = buildPluginManagementPlan({ plugins: plans, clis: CLIS_UP, execute: false, hostFilter: 'all', timeoutMs: 120000 });
     ok(management.manual_followups.some((entry) => entry.id === 'codex-install-repair'));
+  });
+
+  it('C52: a Codex local override is not an absent registration: a manual follow-up, never an add', () => {
+    const facts = doctorPluginsFixture();
+    const local = { codex: { status: 'unknown', canonical: false, source_kind: 'local', flagged: 'local-source', catalog: { targets: {}, versions: {} } } };
+    const actions = (registration) => buildPluginPlans(deepFreeze(facts), { codexPerPluginVerbList: ['add'], marketplaceRegistration: registration })
+      .engineer.recommendations
+      // The repo-catalog entry this fixture also asks for is another recommendation.
+      .filter((rec) => rec.host === 'codex' && rec.action !== 'register-marketplace-entry').map((rec) => [rec.action, rec.executable]);
+    deepStrictEqual(actions(local), [['local-override-manual', false]]);
+    // CONTROL: with no registration at all, the add stays.
+    deepStrictEqual(actions(null), [['add-marketplace', true]]);
+  });
+
+  it('C52: a retained canonical clone does not turn a Codex local override into an install', () => {
+    const local = { codex: { status: 'unknown', canonical: false, source_kind: 'local', flagged: 'local-source', catalog: { targets: {}, versions: {} } } };
+    const retained = { status: 'available', manifest_version: '0.7.0', path: '/h/.codex/.tmp/marketplaces/agentic-plugins/plugins/engineer' };
+    const codexActions = (facts, registration) => buildPluginPlans(deepFreeze(facts), { codexPerPluginVerbList: ['add'], marketplaceRegistration: registration })
+      .engineer.recommendations
+      .filter((rec) => rec.host === 'codex' && rec.action !== 'register-marketplace-entry').map((rec) => [rec.action, rec.executable]);
+    // The list is authoritative and reports the plugin not installed.
+    const listed = doctorPluginsFixture();
+    listed.engineer.cache = { codex_tmp_marketplace: retained };
+    listed.engineer.installed = { codex_resolved: { decision: 'not_installed', version: null, enabled: null } };
+    deepStrictEqual(codexActions(listed, local), [['local-override-manual', false]]);
+    // CONTROL: the same retained clone under no local override is the executable add.
+    deepStrictEqual(codexActions(listed, null), [['install-plugin', true]]);
+    // The list could not decide: the cache fallback path.
+    const fallback = doctorPluginsFixture();
+    fallback.engineer.cache = { codex_tmp_marketplace: retained };
+    deepStrictEqual(codexActions(fallback, local), [['local-override-manual', false]]);
+    // CONTROL: without the override the fallback names the clone's materialization.
+    deepStrictEqual(codexActions(fallback, null), [['materialize-plugin-cache', false]]);
+  });
+
+  it('C52: a local agentic-plugins row beside a canonical row under another name still blocks the install', () => {
+    // From the marketplace-list output Codex prints with both registered, through the
+    // planner: every command names agentic-plugins, which resolves to the local row.
+    const fromList = (rows) => ({
+      codex: parseMarketplaceRegistration({ host: 'codex', result: { status: 'available', format: 'json', stdout: JSON.stringify({ marketplaces: rows }) } }),
+    });
+    const LOCAL_ROW = { name: 'agentic-plugins', root: '/home/dev/each4all/agentic-plugins', marketplaceSource: { sourceType: 'local', source: '/home/dev/each4all/agentic-plugins' } };
+    const GIT_ROW = { name: 'agentic-plugins-release', root: '/snap', marketplaceSource: { sourceType: 'git', source: 'https://github.com/each4all/agentic-plugins.git' } };
+    const both = fromList([LOCAL_ROW, GIT_ROW]);
+    strictEqual(both.codex.canonical, true, 'the canonical row is still the snapshot read');
+    strictEqual(both.codex.local_override_named, true);
+    const retained = { status: 'available', manifest_version: '0.7.0', path: '/h/.codex/.tmp/marketplaces/agentic-plugins/plugins/engineer' };
+    const codexActions = (facts, registration) => buildPluginPlans(deepFreeze(facts), { codexPerPluginVerbList: ['add'], marketplaceRegistration: registration })
+      .engineer.recommendations
+      .filter((rec) => rec.host === 'codex' && rec.action !== 'register-marketplace-entry').map((rec) => [rec.action, rec.executable]);
+    const listed = doctorPluginsFixture();
+    listed.engineer.cache = { codex_tmp_marketplace: retained };
+    listed.engineer.installed = { codex_resolved: { decision: 'not_installed', version: null, enabled: null } };
+    deepStrictEqual(codexActions(listed, both), [['local-override-manual', false]]);
+    const bare = doctorPluginsFixture();
+    bare.engineer.installed = { codex_resolved: { decision: 'not_installed', version: null, enabled: null } };
+    deepStrictEqual(codexActions(bare, both), [['local-override-manual', false]], 'no marketplace add either');
+    // CONTROL: the canonical row alone keeps the executable install.
+    const alone = fromList([{ ...GIT_ROW, name: 'agentic-plugins' }]);
+    strictEqual(alone.codex.local_override_named, undefined);
+    deepStrictEqual(codexActions(listed, alone), [['install-plugin', true]]);
   });
 
   it('names no entry shape in a register-marketplace-entry detail', () => {
