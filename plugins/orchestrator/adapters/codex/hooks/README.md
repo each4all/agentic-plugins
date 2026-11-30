@@ -24,6 +24,22 @@ packaged hook passing Codex `/hooks` review/trust in the active host session.
   (Plugin-hook absence is non-fatal per ADR-0011 §4 — the workflow file itself is the authoritative state; this manual invocation is the Codex-side fallback accelerator.)
 - `run-node-hook.sh` — hook-entry wrapper used by `hooks.json` so automatic Codex hook execution can find Node from common version-manager locations even when the host hook runner does not inherit a login-shell `PATH`.
 
+## Windows
+
+Windows has no `/bin/sh`, so every handler in `hooks.json` also carries
+`commandWindows`, which Codex runs in place of `command` on Windows. It is
+`node "<hook>.mjs"`, run by the session shell or `%COMSPEC%` (`cmd.exe /C`),
+with no POSIX shell and no wrapper. Codex starts the hook with a cleared
+environment and replays its session environment into it, so Node is found
+through that environment's `PATH`: the Node installer, nvm-windows, Volta,
+Scoop, Chocolatey and winget all put it on the user or system `PATH`, which a
+Windows session inherits. **Limit:** a Node that only a shell profile activates
+(fnm without a persistent `PATH` entry, for example) is not found. Unlike
+`run-node-hook.sh`, which exits 0 when it finds no Node, the command then
+fails ("'node' is not recognized", exit 9009 under `cmd.exe`) and Codex shows
+each hook as failed. The workflow itself is unaffected (ADR-0011 §4, as above);
+put Node on the user `PATH` to fix it.
+
 ## Diagnostics
 
 - Use `$runtime:doctor` to verify whether the installed Codex CLI reports generic `hooks` and the `plugin_hooks` stage (`removed` on current Codex), whether the orchestrator manifest exposes hooks, and whether the installed plugin cache carries the manifest-declared hook file.
