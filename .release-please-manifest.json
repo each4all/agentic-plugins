@@ -7,5 +7,5 @@
   "plugins/founder": "0.19.1",
   "plugins/image": "0.4.4",
   "plugins/orchestrator": "0.44.1",
-  "plugins/runtime": "0.105.0"
+  "plugins/runtime": "0.105.1"
 }
