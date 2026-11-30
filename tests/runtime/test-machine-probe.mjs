@@ -27,6 +27,7 @@ import {
   classifyCodexMarketplaceRow,
   isCanonicalMarketplaceSource,
   CANONICAL_MARKETPLACE,
+  hooksFileSummary,
 } from '../../plugins/runtime/scripts/lib/machine-probe.mjs';
 import { serializeProbe } from '../../plugins/runtime/scripts/bootstrap.mjs';
 import { fileTmpDirs } from '../_tmp.mjs';
@@ -864,5 +865,56 @@ describe('the Claude plugin list is parsed only when its command succeeded', () 
     const serialized = serializeProbe({ raw: probe, now: '2026-11-29T00:00:00Z' });
     deepStrictEqual(serialized.hosts.claude.plugins.engineer, { version: '1.2.3', state: 'installed' });
     strictEqual(serialized.hosts.claude.plugins.runtime.state, 'missing', 'a successful list that omits a plugin is a definite absence');
+  });
+});
+
+// C185: Codex runs a hook handler's `commandWindows` in place of `command` on
+// Windows whenever it is a string (codex-rs 0.172.0 `command_windows.unwrap_or(
+// command)`), and skips the handler when that string is blank. The hooks-file
+// summary lists the commands Codex runs on the given platform, runs its
+// portability checks on those, and counts on every platform the handlers it
+// could not run on Windows; those are warnings on Windows alone.
+describe('hooksFileSummary — Windows hook commands', () => {
+  const engineerHooks = resolve(dirname(MODULE_PATH), '../../../engineer/adapters/codex/hooks/hooks.json');
+
+  it('the shipped persona hooks run through node on Windows and keep /bin/sh elsewhere, with no warning', async () => {
+    const windows = await hooksFileSummary(engineerHooks, { platform: 'win32' });
+    strictEqual(windows.handler_count, 3);
+    strictEqual(windows.command_analysis.command_platform, 'windows');
+    strictEqual(windows.command_analysis.command_count, 3);
+    ok(windows.command_analysis.commands.every((command) => command.startsWith('node "${PLUGIN_ROOT}/adapters/codex/hooks/')));
+    strictEqual(windows.command_analysis.posix_only_handler_count, 0);
+    strictEqual(windows.command_analysis.empty_windows_handler_count, 0);
+    deepStrictEqual(windows.command_analysis.warnings, []);
+    const linux = await hooksFileSummary(engineerHooks, { platform: 'linux' });
+    strictEqual(linux.command_analysis.command_platform, 'posix');
+    ok(linux.command_analysis.commands.every((command) => command.startsWith('/bin/sh ')));
+    deepStrictEqual(linux.command_analysis.warnings, []);
+  });
+
+  it('the checks read the command Codex runs on the platform; POSIX-only and blank Windows commands warn on Windows only', async () => {
+    const dir = tmp('mp-hooks-');
+    const path = join(dir, 'hooks.json');
+    await writeFile(path, JSON.stringify({ hooks: {
+      Stop: [{ hooks: [
+        { type: 'command', command: '/bin/sh "${PLUGIN_ROOT}/run-node-hook.sh" "${PLUGIN_ROOT}/stop.mjs"' },
+        // A POSIX shell named by a quoted program is POSIX-only too.
+        { type: 'command', command: '"bash" "${PLUGIN_ROOT}/x.sh"' },
+        // Blank is still chosen on Windows, then skipped: the handler never runs.
+        { type: 'command', command: '/bin/sh "${PLUGIN_ROOT}/run-node-hook.sh" "${PLUGIN_ROOT}/b.mjs"', commandWindows: ' ' },
+        // Only the Windows command names the Claude adapter tree.
+        { type: 'command', command: '/bin/sh "${PLUGIN_ROOT}/run-node-hook.sh" "${PLUGIN_ROOT}/c.mjs"', commandWindows: 'node "${CLAUDE_PLUGIN_ROOT}/adapters/claude/hooks/c.mjs"' },
+      ] }],
+    } }));
+    const windows = await hooksFileSummary(path, { platform: 'win32' });
+    strictEqual(windows.command_analysis.posix_only_handler_count, 2);
+    strictEqual(windows.command_analysis.empty_windows_handler_count, 1);
+    strictEqual(windows.command_analysis.command_count, 3, 'the blank command is not listed');
+    deepStrictEqual(windows.command_analysis.warnings, ['claude-adapter-hook-command', 'posix-only-hook-command', 'empty-windows-hook-command']);
+    const linux = await hooksFileSummary(path, { platform: 'linux' });
+    strictEqual(linux.command_analysis.posix_only_handler_count, 2);
+    strictEqual(linux.command_analysis.empty_windows_handler_count, 1);
+    strictEqual(linux.command_analysis.command_count, 4);
+    deepStrictEqual(linux.command_analysis.warnings, []);
   });
 });

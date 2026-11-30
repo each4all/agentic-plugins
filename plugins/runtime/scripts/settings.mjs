@@ -2176,6 +2176,9 @@ function buildCodexHookReviewTargets({ codexPluginHooks, plugins }) {
       handler_count: Number.isFinite(hooksFile.handler_count) ? hooksFile.handler_count : 0,
       command_count: Number.isFinite(commandAnalysis.command_count) ? commandAnalysis.command_count : 0,
       commands: Array.isArray(commandAnalysis.commands) ? commandAnalysis.commands.map((command) => sanitizeValue(command)).filter(Boolean).sort() : [],
+      // Which set `commands` is: what Codex runs and /hooks shows on this platform
+      // (`commandWindows` on Windows when a handler has one, else `command`).
+      command_platform: commandAnalysis.command_platform ?? null,
       command_warnings: Array.isArray(commandAnalysis.warnings) ? commandAnalysis.warnings.map((warning) => sanitizeValue(warning)).filter(Boolean).sort() : [],
       expected_review: 'Open /hooks, review this plugin hook set, trust it if the listed commands match expectations, then record runtime:settings --attest-codex-hook-review.',
     });
@@ -2511,7 +2514,7 @@ export function formatText(report) {
       lines.push(`- plugin-versions: ${Object.entries(review.plugin_versions).map(([name, version]) => `${name}@${version ?? 'unknown'}`).join(', ')}`);
     }
     for (const target of review.review_targets ?? []) {
-      lines.push(`- review-target: ${target.plugin}@${target.version ?? 'unknown'}; origin=${target.origin ?? '<unknown>'}; manifest-exposed=${target.manifest_exposed}; path=${target.hooks_path ?? '<unknown>'}; events=${target.events.join(',') || 'none'}; handlers=${target.handler_count}; commands=${target.command_count}; warnings=${target.command_warnings.join(',') || 'none'}`);
+      lines.push(`- review-target: ${target.plugin}@${target.version ?? 'unknown'}; origin=${target.origin ?? '<unknown>'}; manifest-exposed=${target.manifest_exposed}; path=${target.hooks_path ?? '<unknown>'}; events=${target.events.join(',') || 'none'}; handlers=${target.handler_count}; commands=${target.command_count}; command-platform=${target.command_platform ?? 'unknown'}; warnings=${target.command_warnings.join(',') || 'none'}`);
       for (const command of target.commands ?? []) {
         lines.push(`  hook-command: ${command}`);
       }
