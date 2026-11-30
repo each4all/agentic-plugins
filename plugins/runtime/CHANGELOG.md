@@ -20,6 +20,19 @@
 - The `designer` inventory addition affects `runtime:doctor` proof reuse. The reuse gate does not compare plugin-set membership; it compares a per-plugin `{source, claude_cache, codex_installed}` version triple for every name in `PLUGIN_NAMES`. A proof recorded before designer joined has no designer entry, so its triple reads all-null: reuse is invalidated exactly when designer is observable (its source manifest is present in the repo, or it is installed/cached on the host) and remains valid when designer is absent everywhere. In the normal dogfood case — running doctor inside this repo — the source manifest is present, so re-record the proof.
 - `cutover-audit.mjs`'s package map also omits `plugins/designer` (same reason as founder: the omcc cutover predates both personas). Unchanged here.
 
+## [0.105.1](https://github.com/each4all/agentic-plugins/compare/plugin-runtime-v0.105.0...plugin-runtime-v0.105.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **runtime:** diagnose an unpinned Codex catalog from its snapshot's activation marker ([#1107](https://github.com/each4all/agentic-plugins/issues/1107)) ([84c2d4d](https://github.com/each4all/agentic-plugins/commit/84c2d4dd897754f578c95e11410414a2066bc7ff))
+* **runtime:** make the footer and context check advise the session the handoff recommends ([#1103](https://github.com/each4all/agentic-plugins/issues/1103)) ([fe101fc](https://github.com/each4all/agentic-plugins/commit/fe101fcd8abfa225b0c37a2c19ac9e8d34fb74ea))
+* **runtime:** refuse Object.prototype names as bootstrap verbs and plugins ([#1101](https://github.com/each4all/agentic-plugins/issues/1101)) ([bc34722](https://github.com/each4all/agentic-plugins/commit/bc347226c831ff4417a4689709e241ac008686e5))
+* **runtime:** run consensus peers through the calling host's companions cache ([#1105](https://github.com/each4all/agentic-plugins/issues/1105)) ([6081543](https://github.com/each4all/agentic-plugins/commit/6081543289fccfc3849ee64dc35833f31fd9a4e3))
+* **runtime:** show the Codex snapshot's recorded revision and commit date in doctor ([#1108](https://github.com/each4all/agentic-plugins/issues/1108)) ([5480f48](https://github.com/each4all/agentic-plugins/commit/5480f481ee6fa8bbd385d19918c99c485abe4543))
+* **runtime:** take Claude update targets only from the registered catalog, never the checkout ([#1106](https://github.com/each4all/agentic-plugins/issues/1106)) ([5018976](https://github.com/each4all/agentic-plugins/commit/5018976d9ba311144bc211941685d26b5b9d8420))
+* **runtime:** treat a failed claude plugin list as unknown, never as absent ([#1104](https://github.com/each4all/agentic-plugins/issues/1104)) ([530f897](https://github.com/each4all/agentic-plugins/commit/530f8977c0eb1722fb7b17514c460c93d3768527))
+
 ## [0.105.0](https://github.com/each4all/agentic-plugins/compare/plugin-runtime-v0.104.1...plugin-runtime-v0.105.0) (2026-11-26)
 
 
