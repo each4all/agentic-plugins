@@ -297,6 +297,12 @@ function buildPluginPlans(plugins, { codexPerPluginVerbList = [], marketplaceReg
         codexTmpMarketplace,
         codexResolved,
         codexPerPluginVerbList,
+        // C52: a Codex marketplace named agentic-plugins registered from a local source is
+        // a deliberate override, not an absent registration: never schedule an add over it.
+        // A canonical row under another name does not lift it: the commands name
+        // agentic-plugins, which still resolves to the local row (local_override_named).
+        codexLocalOverride: marketplaceRegistration?.codex?.flagged === 'local-source'
+          || marketplaceRegistration?.codex?.local_override_named === true,
       }),
     };
   }
@@ -320,7 +326,25 @@ function summarizeSingleManifest(manifest) {
   };
 }
 
-function pluginRecommendations({ name, catalogClaudeVersion = null, catalogCodexRef = null, catalogListsCodexEntry = false, codexCurrentness = null, codexInstalledFactVersion = null, sourceExists = false, marketplace, claudeInstalled, claudeListUnknown = false, claudeCacheLatest, codexCacheLatest, codexTmpMarketplace, codexResolved = null, codexPerPluginVerbList = [] }) {
+// C52: a Codex marketplace named agentic-plugins registered from a local source is a
+// deliberate override. Runtime neither reads it nor schedules an add over it; the owner
+// installs from it, or replaces it with the canonical registration.
+function codexLocalOverrideFollowup(name, evidence) {
+  return {
+    id: `${name}:codex:local-override-manual`,
+    host: 'codex',
+    action: 'local-override-manual',
+    executed: false,
+    command: null,
+    argv: null,
+    executable: false,
+    detail: `Codex does not report ${name} installed, and the marketplace named agentic-plugins is registered from a local source (a deliberate override), so runtime neither reads it nor adds the canonical marketplace over it.`,
+    next_step: `Install ${name} from the local marketplace through the Codex host plugin surface, or remove the local registration and add the canonical one (\`codex plugin marketplace add each4all/agentic-plugins\`); then verify with runtime:doctor.`,
+    evidence: { ...evidence, marketplace_source: 'local' },
+  };
+}
+
+function pluginRecommendations({ name, catalogClaudeVersion = null, catalogCodexRef = null, catalogListsCodexEntry = false, codexCurrentness = null, codexInstalledFactVersion = null, sourceExists = false, marketplace, claudeInstalled, claudeListUnknown = false, claudeCacheLatest, codexCacheLatest, codexTmpMarketplace, codexResolved = null, codexPerPluginVerbList = [], codexLocalOverride = false }) {
   const recommendations = [];
   // `add` is the per-plugin install verb and the threshold for recognizing the
   // surface; enumerate only the observed verbs so strings never overclaim.
@@ -493,7 +517,12 @@ function pluginRecommendations({ name, catalogClaudeVersion = null, catalogCodex
     // catalog is configured; its manifest VERSION is not compared with anything —
     // Codex installs the catalog pin, not the clone's working tree, which tracks
     // main (ADR-0061 §Decision 4).
-    if (codexAvailable && codexPerPluginSurface) {
+    if (codexLocalOverride) {
+      // C52: decided before either availability branch — a retained canonical clone or
+      // a catalog entry makes codexAvailable true, but `codex plugin add …@agentic-plugins`
+      // would resolve against the local override, which runtime never schedules over.
+      recommendations.push(codexLocalOverrideFollowup(name, { list_decision: codexDecision, list_version: null, install_cache_status: codexInstallCacheStatus }));
+    } else if (codexAvailable && codexPerPluginSurface) {
       // The list says not installed; the marketplace offers it; Codex exposes
       // the per-plugin `add` verb. This is an EXECUTABLE `codex plugin add`
       // (ADR-0035 §5/§6, C) — an H2 install behind --execute-plugin-management.
@@ -558,7 +587,10 @@ function pluginRecommendations({ name, catalogClaudeVersion = null, catalogCodex
   } else if (!codexCacheLatest) {
     // As above: the clone's presence (or the registered catalog's entry) is evidence
     // the catalog is configured, and the clone's version is never a currentness input.
-    if (codexAvailable) {
+    // C52: a local override is decided first, whatever a retained clone offers.
+    if (codexLocalOverride) {
+      recommendations.push(codexLocalOverrideFollowup(name, { install_cache_status: 'missing' }));
+    } else if (codexAvailable) {
       recommendations.push({
         id: `${name}:codex:materialize-plugin-cache`,
         host: 'codex',

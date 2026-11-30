@@ -75,6 +75,26 @@ export async function writeCatalog(clone, entries) {
   await writeFile(join(clone, '.agents', 'plugins', 'marketplace.json'), JSON.stringify({ name: 'agentic-plugins', plugins: entries }));
 }
 
+// C52: what Codex leaves beside a marketplace snapshot (its install record) and the
+// ADR-0061 Decision 2 phase marker the snapshot carries. `activated: undefined` writes no
+// marker; `record: null` writes no install record.
+export async function writeSnapshotPhase(clone, { activated, record = {} } = {}) {
+  if (activated !== undefined) {
+    await mkdir(join(clone, 'scripts', 'data'), { recursive: true });
+    await writeFile(join(clone, 'scripts', 'data', 'codex-pin-floors.json'), JSON.stringify({ schema: 'codex-pin-floors-1.0', activated, floors: {} }));
+  }
+  if (record !== null) {
+    await writeFile(join(clone, '.codex-marketplace-install.json'), JSON.stringify({
+      source_type: 'git',
+      source: 'https://github.com/each4all/agentic-plugins.git',
+      ref_name: null,
+      sparse_paths: [],
+      revision: 'b'.repeat(40),
+      ...record,
+    }));
+  }
+}
+
 // Materialize plugins/runtime at `commit` into the Codex install cache under `version`.
 export async function installFromClone(clone, commit, codexHome, version) {
   const extract = tmp('codex-identity-extract-');

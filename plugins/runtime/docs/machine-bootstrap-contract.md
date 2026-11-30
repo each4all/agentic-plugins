@@ -331,6 +331,46 @@ or `content-mismatch` Codex install into a manual repair follow-up rather than a
 executable marketplace upgrade, because an upgrade that finds no new marketplace
 revision reinstalls nothing (ADR-0061 §Decision 7).
 
+*Amended 2026-11-30 (C52):* an installed runtime reads the ADR-0061 phase from the
+registered snapshot itself, never from the entries alone. For a canonical
+registration only, the probe reads the snapshot's `.codex-marketplace-install.json`,
+its catalog, its `scripts/data/codex-pin-floors.json` marker, then the install record
+again; the catalog and the marker are paired only when the record is valid, attests the
+canonical remote, and both reads agree on source, source type, ref, sparse paths and
+revision (a record present in one read and missing or invalid in the other is a move
+too, judged before either read decides anything). A snapshot that moves during the
+read is read once more; one that moves during both passes is reported `changed`, and its catalog is withheld, so no target of a
+superseded revision is reported. A Codex registration is canonical only when a row
+types a git or github source and every source it declares is the canonical remote
+(compared by parsed URL: host case-insensitive, default ports, exact path); an untyped
+field never vouches alone. A row typed `local` is never canonical, and one named
+`agentic-plugins` is a local override: its root is not read, bootstrap reports it as a
+flagged non-canonical registration (as it does a Claude directory source), and
+`runtime:settings` gives a manual follow-up instead of scheduling a marketplace add over
+it. A canonical row under another name beside it is still the snapshot read, but
+the registration records `local_override_named`, and settings plans no install or add:
+every command runtime builds names `agentic-plugins`, which resolves to the local row. Doctor's `pin_diagnosis` then reads `regression` (every entry a named `local`
+one, the marker `true`: the canonical catalog lost its pins after activation, the one
+case reported, as the `codex_catalog_unpinned_after_activation` warning),
+`before-activation` (the same, marker `false`), `phase-unknown` with a fixed reason
+code (no usable install record, no marker, a marker without a boolean `activated`, or
+a snapshot that moved during the read), `local-override`, `provenance-unknown`,
+`not-registered`, `no-root`, `unreadable` (the catalog could not be read, or its
+`plugins` is not an array), `partial` (not every entry is a named local one with
+a path: an unnamed, blank-named or unrecognized row is never counted toward a
+regression), or the catalog's own `pinned`, `mixed` or `empty`. A report from a runtime
+that read no phase evidence renders "no phase evidence" and never a regression.
+Limits: the read is offline and local; an in-place edit of the snapshot, a
+replacement with identical install metadata, or a replacement and its reversal between
+the two record reads, is not detected; a snapshot without the
+marker (a sparse checkout that omits it included) reads as phase unknown; and a
+historical ref cannot be upgraded past, so the warning's consumer remedy (`codex
+plugin marketplace upgrade agentic-plugins` once a corrected revision exists for the
+configured ref) helps only where that ref moves. The publisher's remedy is the
+marker-without-pins recovery in
+[`docs/runbooks/codex-pin-activation.md`](../../../docs/runbooks/codex-pin-activation.md).
+Rollback is a forward patch with the regenerated pin.
+
 This is also the fix for `runtime:settings`'s silent no-update path: its Claude
 update target is the **registered marketplace catalog's** version for the plugin,
 and only that. When the catalog gives no version (no registered marketplace, no

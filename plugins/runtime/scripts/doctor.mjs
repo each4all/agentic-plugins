@@ -1593,6 +1593,12 @@ function summarizeCodexInstallIdentity({ codexInstallIdentity, plugins }) {
     catalog_read_status: codexInstallIdentity.catalog_read_status,
     pin_phase: codexInstallIdentity.pin_phase,
     snapshot_root_registered: codexInstallIdentity.snapshot_root_registered,
+    // C52: the ADR-0061 phase read from the registered snapshot, and the diagnosis. Absent
+    // from an older runtime's probe, which then has no phase evidence at all.
+    ...(codexInstallIdentity.pin_diagnosis ? {
+      pin_diagnosis: codexInstallIdentity.pin_diagnosis,
+      phase_evidence: codexInstallIdentity.phase_evidence ?? null,
+    } : {}),
     invalid,
     unpinned: unpinned.sort(),
     plugins: perPlugin,
@@ -1600,11 +1606,57 @@ function summarizeCodexInstallIdentity({ codexInstallIdentity, plugins }) {
   };
 }
 
+// C52 — the words the text report puts after the catalog's pin phase. A summary without
+// `pin_diagnosis` comes from a runtime that read no phase evidence: never a regression.
+const CODEX_PIN_DIAGNOSIS_NOTES = {
+  'regression': ' (after activation: the canonical catalog lost its pins)',
+  'before-activation': ' (before activation: currentness unknown, not stale)',
+  'local-override': ' (local override: registered from a local source, not the canonical remote; currentness unknown, not stale)',
+  'provenance-unknown': ' (provenance unknown: no canonical registration resolved; currentness unknown, not stale)',
+  'not-registered': ' (no agentic-plugins marketplace registered)',
+  'no-root': ' (canonical registration without a snapshot root: currentness unknown, not stale)',
+  'unreadable': ' (the registered catalog could not be read: currentness unknown, not stale)',
+  'partial': ' (not every entry is a named local one: currentness unknown, not stale)',
+};
+
+// The registered marketplace name the upgrade command names: the canonical row's own,
+// when it is a plain name, else agentic-plugins.
+function codexMarketplaceNameForCommand(name) {
+  return typeof name === 'string' && /^[A-Za-z0-9._-]{1,100}$/.test(name) ? name : 'agentic-plugins';
+}
+
+function codexPinPhaseNote(summary) {
+  const diagnosis = summary.pin_diagnosis?.diagnosis ?? null;
+  if (diagnosis === null) {
+    return summary.pin_phase && summary.pin_phase !== 'pinned' ? ' (no phase evidence: currentness unknown, not stale)' : '';
+  }
+  if (diagnosis === 'phase-unknown') {
+    return ` (activation phase unknown (${summary.pin_diagnosis.reason_code ?? 'unknown'}): currentness unknown, not stale)`;
+  }
+  return CODEX_PIN_DIAGNOSIS_NOTES[diagnosis] ?? '';
+}
+
 // ADR-0061 §Decision 4 as host-parity entries. An unpinned catalog (before
 // activation) produces none: its currentness is unknown, which is not a failure.
-function inspectCodexInstallIdentityParity(summary) {
+export function inspectCodexInstallIdentityParity(summary) {
   const issues = [];
   if (!summary) return issues;
+  // C52: only a canonical catalog whose every entry is local, read from a snapshot whose
+  // phase marker says activation happened, is a regression. A local override, an
+  // unreadable catalog, a snapshot that moved during the read, and a report with no phase
+  // evidence raise nothing: their currentness is unknown, not stale.
+  if (summary.pin_diagnosis?.diagnosis === 'regression') {
+    const evidence = summary.phase_evidence ?? {};
+    issues.push(parityEntry({
+      id: 'codex_catalog_unpinned_after_activation',
+      severity: 'warning',
+      host: 'codex',
+      area: 'version',
+      summary: 'The registered canonical Codex catalog has no release pins, but its snapshot says ADR-0061 activation happened: the catalog lost its pins after activation.',
+      evidence: `revision=${evidence.revision ? String(evidence.revision).slice(0, 12) : 'unknown'}, ref=${evidence.ref_name ?? 'default'}`,
+      next_step: `Publisher: follow the marker-without-pins recovery in docs/runbooks/codex-pin-activation.md. Consumer: once a corrected revision exists for the configured ref, run \`codex plugin marketplace upgrade ${codexMarketplaceNameForCommand(evidence.marketplace_name)}\`, then re-run runtime:doctor.`,
+    }));
+  }
   if (summary.pin_phase === 'mixed') {
     issues.push(parityEntry({
       id: 'codex_catalog_pin_mixed',
@@ -4878,7 +4930,7 @@ export function formatText(report) {
   if (codexIdentity) {
     // ADR-0061 §Decision 4: three facts per Codex plugin, never collapsed into one.
     lines.push('Codex Install Identity');
-    lines.push(`- catalog: ${codexIdentity.catalog_read_status}; pin-phase=${codexIdentity.pin_phase ?? 'unknown'}${codexIdentity.pin_phase === 'unpinned' ? ' (before activation: currentness unknown, not stale)' : ''}`);
+    lines.push(`- catalog: ${codexIdentity.catalog_read_status}; pin-phase=${codexIdentity.pin_phase ?? 'unknown'}${codexPinPhaseNote(codexIdentity)}`);
     for (const name of PLUGIN_NAMES) {
       const fact = codexIdentity.plugins?.[name];
       if (!fact || (fact.target_status !== 'pinned' && fact.target_status !== 'invalid')) continue;

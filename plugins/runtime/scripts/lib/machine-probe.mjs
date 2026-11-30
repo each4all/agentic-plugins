@@ -35,6 +35,7 @@ import { comparePrereleaseAware } from './runtime-floor.mjs';
 import {
   assessCodexCurrentness,
   compareInstalledToPinnedTree,
+  diagnoseCodexPinPhase,
   hashInstalledTreeStable,
   parseLsTreeZ,
   selectInstalledCacheDir,
@@ -137,12 +138,22 @@ export async function probeMachineHostState({
   const claudeMarketplaceReg = parseMarketplaceRegistration({ host: 'claude', result: claudeRaw.marketplace });
   const codexMarketplaceReg = parseMarketplaceRegistration({ host: 'codex', result: codexRaw.marketplace });
 
-  const [caches, codexHookConfig, claudeCatalog, codexCatalog] = await Promise.all([
+  // The Codex catalog and its ADR-0061 phase come from one read of the registered snapshot
+  // (C52), and only for a canonical registration: a local override's root is not the
+  // registered snapshot, and nothing of it is read.
+  const [caches, codexHookConfig, claudeCatalog, codexSnapshot] = await Promise.all([
     inspectPluginCaches({ homeDir: resolvedHomeDir, codexHome: resolvedCodexHome }),
     readObservedCodexHookConfig({ codexHome: resolvedCodexHome }),
     readRegisteredMarketplaceCatalog({ host: 'claude', installLocation: claudeMarketplaceReg.install_location }),
-    readRegisteredMarketplaceCatalog({ host: 'codex', installLocation: codexMarketplaceReg.install_location }),
+    codexMarketplaceReg.canonical
+      ? readCodexSnapshot({ installLocation: codexMarketplaceReg.install_location })
+      : readRegisteredMarketplaceCatalog({ host: 'codex', installLocation: null }).then((catalog) => ({ catalog, phase_evidence: null })),
   ]);
+  const codexCatalog = codexSnapshot.catalog;
+  // The canonical row's own name, for the remedy that names the marketplace (C52).
+  const codexPhaseEvidence = codexSnapshot.phase_evidence
+    ? { ...codexSnapshot.phase_evidence, marketplace_name: codexMarketplaceReg.marketplace_name ?? null }
+    : null;
   const codexInstallIdentity = await inspectCodexInstallIdentity({
     runner,
     env,
@@ -152,6 +163,8 @@ export async function probeMachineHostState({
     catalog: codexCatalog,
     codexPluginList,
     caches,
+    registration: codexMarketplaceReg,
+    phaseEvidence: codexPhaseEvidence,
   });
 
   return {
@@ -749,12 +762,6 @@ export function resolveCodexInstallState({ name, listStatus, listCommand = null,
 // settings repair sources currentness from the SAME canonical identity.
 export const CANONICAL_MARKETPLACE = { source: 'github', repo: 'each4all/agentic-plugins' };
 
-// The canonical org/repo slug, anchored so `each4all/agentic-plugins-fork` and
-// `noteach4all/agentic-plugins` do NOT match — substring identity is exactly how a fork
-// gets mistaken for the canonical remote. Used for the loose text / Codex-source scan;
-// the Claude json path compares the structured `repo` field with === instead.
-const CANONICAL_REPO_RE = /(?<![\w-])each4all\/agentic-plugins(?![\w-])/;
-
 function marketplaceFact({ status, canonical = false, source_kind = null, source_identity = null, install_location = null, flagged = null, format = null, reason = null }) {
   return { status, canonical, source_kind, source_identity, install_location, flagged, format, reason };
 }
@@ -865,18 +872,41 @@ function parseCodexMarketplaceJson(stdout) {
     return marketplaceFact({ status: 'unknown', format: 'json', reason: 'unrecognized marketplace list --json shape' });
   }
   if (entries.length === 0) return marketplaceFact({ status: 'missing', format: 'json', reason: 'no registered marketplaces' });
+  // A canonical row anywhere wins; the typed source of each row decides (C52). Every
+  // command runtime builds names the marketplace agentic-plugins (`codex plugin add
+  // <name>@agentic-plugins`), so a local row holding that name beside a canonical row
+  // under another name is still recorded: those commands would resolve against it.
+  const localNamedOverride = entries.some((entry) => entry?.name === 'agentic-plugins' && classifyCodexMarketplaceRow(entry) === 'local');
   for (const entry of entries) {
-    for (const src of codexMarketplaceSourceStrings(entry)) {
-      if (CANONICAL_REPO_RE.test(src)) {
-        return marketplaceFact({
+    if (classifyCodexMarketplaceRow(entry) === 'canonical') {
+      return {
+        ...marketplaceFact({
           status: 'registered',
           canonical: true,
           source_kind: 'github',
           source_identity: { source: 'github', repo: CANONICAL_MARKETPLACE.repo },
           install_location: codexMarketplaceRoot(entry),
           format: 'json',
-        });
-      }
+        }),
+        // The row's own name: the marketplace a Codex upgrade command must name (C52).
+        marketplace_name: typeof entry?.name === 'string' ? entry.name : null,
+        ...(localNamedOverride ? { local_override_named: true } : {}),
+      };
+    }
+  }
+  // A local registration named agentic-plugins is a deliberate local override (a
+  // contributor checkout, or a catalog edited by hand): never the canonical remote, and its
+  // root is not read as the registered snapshot, whatever path it lives under.
+  for (const entry of entries) {
+    if (entry?.name === 'agentic-plugins' && classifyCodexMarketplaceRow(entry) === 'local') {
+      return marketplaceFact({
+        status: 'unknown',
+        canonical: false,
+        source_kind: 'local',
+        flagged: 'local-source',
+        format: 'json',
+        reason: 'the marketplace named agentic-plugins is registered from a local source, not the canonical git remote',
+      });
     }
   }
   // Non-empty, but no entry carries a RESOLVABLE canonical github source. Codex identity
@@ -885,10 +915,96 @@ function parseCodexMarketplaceJson(stdout) {
   return marketplaceFact({ status: 'unknown', format: 'json', reason: 'no registered marketplace has a resolvable canonical source identity' });
 }
 
-// Text fallback: only an EXPLICIT canonical source slug satisfies. A marketplace name or a
+// The canonical remote (C52): the `owner/repo` shorthand (optionally `github:`), or a git
+// URL whose parsed host is github.com — https on its default port with no user, ssh as
+// `git` on port 22, or the scp form `git@github.com:` — and whose path is exactly
+// each4all/agentic-plugins with an optional `.git`. The host compares case-insensitively,
+// the path exactly. A local path or a foreign host that ends in each4all/agentic-plugins is
+// not it.
+const CANONICAL_SHORTHAND_RE = /^(?:github:)?each4all\/agentic-plugins$/;
+const CANONICAL_PATH_RE = /^\/?each4all\/agentic-plugins(?:\.git)?\/?$/;
+
+export function isCanonicalMarketplaceSource(value) {
+  if (typeof value !== 'string' || value.length === 0) return false;
+  if (CANONICAL_SHORTHAND_RE.test(value)) return true;
+  const scp = /^git@([^:/@]+):([^:]+)$/.exec(value);
+  if (scp) return scp[1].toLowerCase() === 'github.com' && CANONICAL_PATH_RE.test(scp[2]);
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.hostname.toLowerCase() !== 'github.com' || url.search || url.hash || url.password) return false;
+  if (url.protocol === 'https:') {
+    if (url.username || (url.port && url.port !== '443')) return false;
+  } else if (url.protocol === 'ssh:') {
+    if (url.username !== 'git' || (url.port && url.port !== '22')) return false;
+  } else {
+    return false;
+  }
+  return CANONICAL_PATH_RE.test(url.pathname);
+}
+
+// The kinds a Codex marketplace source can be typed with that this probe interprets.
+const CODEX_REMOTE_KINDS = new Set(['git', 'github']);
+const CODEX_LOCAL_KINDS = new Set(['local', 'directory']);
+const CODEX_SOURCE_KINDS = new Set([...CODEX_REMOTE_KINDS, ...CODEX_LOCAL_KINDS, 'url', 'npm', 'path']);
+
+/**
+ * The typed sources a Codex marketplace row declares, as `{ kind, value }` (kind null when
+ * the row does not type it). Shapes read: `marketplaceSource: {sourceType, source}` (Codex
+ * 0.15x), `source: {sourceType, source|path}`, `source: {source: <kind>, repo|url|path}`,
+ * and the top-level `source: <kind>` with `repo|url|path` beside it.
+ */
+function codexTypedSources(entry) {
+  const out = [];
+  if (!entry || typeof entry !== 'object') return out;
+  const fromObject = (obj) => {
+    if (!obj || typeof obj !== 'object') return;
+    let kind = typeof obj.sourceType === 'string' ? obj.sourceType : null;
+    let value = null;
+    if (kind === null && typeof obj.source === 'string' && CODEX_SOURCE_KINDS.has(obj.source)) {
+      kind = obj.source;
+    } else if (typeof obj.source === 'string') {
+      value = obj.source;
+    }
+    value ??= [obj.repo, obj.url, obj.path].find((v) => typeof v === 'string') ?? null;
+    out.push({ kind, value });
+  };
+  fromObject(entry.marketplaceSource);
+  if (entry.source && typeof entry.source === 'object') {
+    fromObject(entry.source);
+  } else if (typeof entry.source === 'string' && CODEX_SOURCE_KINDS.has(entry.source)) {
+    out.push({ kind: entry.source, value: [entry.repo, entry.url, entry.path].find((v) => typeof v === 'string') ?? null });
+  } else {
+    for (const value of [entry.source, entry.repo, entry.url]) {
+      if (typeof value === 'string') out.push({ kind: null, value });
+    }
+  }
+  return out;
+}
+
+/**
+ * One Codex marketplace row's provenance: `local` (any source typed local or directory,
+ * whatever else the row holds); `canonical` (at least one source typed git or github, and
+ * every source the row declares, typed or not, is the canonical remote: an untyped field
+ * never vouches alone, and never overrides a typed foreign source); or `other`. Exported
+ * for tests.
+ */
+export function classifyCodexMarketplaceRow(entry) {
+  const sources = codexTypedSources(entry);
+  if (sources.some((s) => s.kind !== null && CODEX_LOCAL_KINDS.has(s.kind))) return 'local';
+  const typedRemote = sources.some((s) => s.kind !== null && CODEX_REMOTE_KINDS.has(s.kind));
+  const allCanonical = sources.every((s) => (s.kind === null || CODEX_REMOTE_KINDS.has(s.kind)) && isCanonicalMarketplaceSource(s.value));
+  return typedRemote && allCanonical ? 'canonical' : 'other';
+}
+
+// Text fallback: only an EXPLICIT canonical source token satisfies. A marketplace name or a
 // local root alone is not identity (peer #5) — those degrade to `unknown`, never satisfied.
 function parseMarketplaceText(stdout) {
-  if (CANONICAL_REPO_RE.test(stdout)) {
+  // Whole whitespace-separated tokens only, each checked as a source in full (C52).
+  if (stdout.split(/\s+/).some(isCanonicalMarketplaceSource)) {
     return marketplaceFact({
       status: 'registered',
       canonical: true,
@@ -915,31 +1031,6 @@ function normalizeCodexMarketplaceEntries(parsed) {
     }
   }
   return null;
-}
-
-// Collect every string that could carry a Codex marketplace's REMOTE source identity, from
-// the documented source-backed fields. Nested `{sourceType, source}` shapes are flattened.
-// Name AND local-`path` fields are deliberately NOT scanned — identity must come from a
-// remote source, never from a name OR a local root (peer #5). A local checkout that happens
-// to live under a `.../each4all/agentic-plugins` directory must NOT be read as the canonical
-// github remote; its `path` is still available to codexMarketplaceRoot for the catalog read.
-function codexMarketplaceSourceStrings(entry) {
-  const out = [];
-  const push = (value) => {
-    if (typeof value === 'string') out.push(value);
-    else if (value && typeof value === 'object') {
-      for (const key of ['source', 'repo', 'url']) {
-        if (typeof value[key] === 'string') out.push(value[key]);
-      }
-    }
-  };
-  if (entry && typeof entry === 'object') {
-    push(entry.source);
-    push(entry.marketplaceSource);
-    push(entry.repo);
-    push(entry.url);
-  }
-  return out;
 }
 
 function codexMarketplaceRoot(entry) {
@@ -979,11 +1070,22 @@ export async function readRegisteredMarketplaceCatalog({ host, installLocation, 
   const catalogPath = host === 'claude'
     ? join(installLocation, '.claude-plugin', 'marketplace.json')
     : join(installLocation, '.agents', 'plugins', 'marketplace.json');
-  const read = await readJson(catalogPath);
+  return summarizeCatalogRead({ host, catalogPath, read: await readJson(catalogPath) });
+}
+
+function summarizeCatalogRead({ host, catalogPath, read, snapshot = false }) {
+  const empty = host === 'claude' ? {} : { pin_phase: null, targets: {} };
   if (!read.ok) {
-    return { read_status: 'unreadable', reason: read.reason ?? 'catalog read failed', path: catalogPath, last_updated: null, versions: {}, ...empty };
+    // The snapshot read (C52) records a fixed code, never a raw parse message.
+    const reason = snapshot ? (read.reason === 'ENOENT' ? 'catalog-missing' : 'catalog-unreadable') : read.reason ?? 'catalog read failed';
+    return { read_status: 'unreadable', reason, path: catalogPath, last_updated: null, versions: {}, ...empty };
   }
   const catalog = read.json;
+  // The snapshot read (C52) holds the shape to account: a `plugins` field that is absent
+  // or not an array is not an empty catalog, and must never read as one.
+  if (snapshot && !Array.isArray(catalog?.plugins)) {
+    return { read_status: 'unreadable', reason: 'catalog-shape', path: catalogPath, last_updated: null, versions: {}, ...empty };
+  }
   const plugins = Array.isArray(catalog?.plugins) ? catalog.plugins : [];
   const codexTargets = host === 'claude' ? null : summarizeCodexCatalogTargets(plugins);
   const versions = {};
@@ -1007,6 +1109,129 @@ export async function readRegisteredMarketplaceCatalog({ host, installLocation, 
     versions,
     ...(codexTargets ?? {}),
   };
+}
+
+// The install metadata Codex writes beside a marketplace snapshot, and the ADR-0061
+// Decision 2 phase marker the snapshot carries at the revision it was installed from.
+const CODEX_INSTALL_RECORD = '.codex-marketplace-install.json';
+const CODEX_PHASE_MARKER = join('scripts', 'data', 'codex-pin-floors.json');
+
+// The install record's identity: the fields Codex compares before it replaces the
+// snapshot (ADR-0061 §Context 2), validated, or null when the record is not one Codex
+// writes: a 40- or 64-hex revision, a source, a source type, a ref name that is null or
+// one printable word, and sparse paths that are an array of strings (Codex writes all
+// five fields, `sparse_paths: []` and `ref_name: null` included).
+// Nothing is normalized away, so two records that differ in any of these fields differ.
+const RECORD_REVISION_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const RECORD_WORD_RE = /^[^\s\p{C}]{1,255}$/u;
+
+function codexInstallRecordIdentity(json) {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
+  if (typeof json.revision !== 'string' || !RECORD_REVISION_RE.test(json.revision)) return null;
+  if (typeof json.source !== 'string' || json.source.length === 0) return null;
+  if (typeof json.source_type !== 'string' || json.source_type.length === 0) return null;
+  if (!Object.hasOwn(json, 'ref_name') || (json.ref_name !== null && (typeof json.ref_name !== 'string' || !RECORD_WORD_RE.test(json.ref_name)))) return null;
+  if (!Array.isArray(json.sparse_paths) || json.sparse_paths.some((p) => typeof p !== 'string' || p.length === 0 || p.length > 4096 || /[\x00-\x1f\x7f]/.test(p))) {
+    return null;
+  }
+  return {
+    source_type: json.source_type,
+    source: json.source,
+    ref_name: json.ref_name,
+    sparse_paths: json.sparse_paths,
+    revision: json.revision,
+  };
+}
+
+function phaseEvidence({ status, reason_code = null, activated = null, record = null }) {
+  return {
+    status,
+    reason_code,
+    activated,
+    revision: record?.revision ?? null,
+    ref_name: record?.ref_name ?? null,
+    sparse: record ? record.sparse_paths.length > 0 : null,
+  };
+}
+
+// One pass over the snapshot: record, catalog, marker, record.
+async function readCodexSnapshotOnce({ installLocation, readJson }) {
+  const recordPath = join(installLocation, CODEX_INSTALL_RECORD);
+  const catalogPath = join(installLocation, '.agents', 'plugins', 'marketplace.json');
+  const first = await readJson(recordPath);
+  const catalogRead = await readJson(catalogPath);
+  const marker = await readJson(join(installLocation, CODEX_PHASE_MARKER));
+  const second = await readJson(recordPath);
+  const catalog = summarizeCatalogRead({ host: 'codex', catalogPath, read: catalogRead, snapshot: true });
+
+  // Both record reads are compared before any verdict on either: Codex replaces a
+  // snapshot by moving the old directory aside and renaming the staged one in, so a
+  // record that appears (missing → valid), vanishes, turns valid or invalid, or differs in
+  // any field between the two reads is a move, and the pass is read again.
+  const record = first.ok ? codexInstallRecordIdentity(first.json) : null;
+  const after = second.ok ? codexInstallRecordIdentity(second.json) : null;
+  const state = (read, identity) => (identity ? 'valid' : !read.ok && read.reason === 'ENOENT' ? 'missing' : 'invalid');
+  const firstState = state(first, record);
+  const moved = firstState !== state(second, after)
+    || (record && JSON.stringify(after) !== JSON.stringify(record))
+    || (firstState === 'invalid' && first.ok && second.ok && JSON.stringify(first.json) !== JSON.stringify(second.json));
+  if (moved) {
+    return { catalog, evidence: phaseEvidence({ status: 'changed', reason_code: 'snapshot-changed', record }) };
+  }
+  if (firstState === 'missing') {
+    return { catalog, evidence: phaseEvidence({ status: 'unavailable', reason_code: 'install-record-missing' }) };
+  }
+  if (!record) {
+    return { catalog, evidence: phaseEvidence({ status: 'unavailable', reason_code: 'install-record-invalid' }) };
+  }
+  // The record must attest the canonical remote the registration names: a record of a
+  // local checkout or a foreign remote at that root is not this registration's snapshot.
+  if (!['git', 'github'].includes(record.source_type) || !isCanonicalMarketplaceSource(record.source)) {
+    return { catalog, evidence: phaseEvidence({ status: 'unavailable', reason_code: 'install-record-foreign' }) };
+  }
+  if (!marker.ok && marker.reason === 'ENOENT') {
+    return { catalog, evidence: phaseEvidence({ status: 'absent', reason_code: 'marker-missing', record }) };
+  }
+  if (!marker.ok || typeof marker.json?.activated !== 'boolean') {
+    return { catalog, evidence: phaseEvidence({ status: 'invalid', reason_code: 'marker-invalid', record }) };
+  }
+  return { catalog, evidence: phaseEvidence({ status: 'read', activated: marker.json.activated, record }) };
+}
+
+/**
+ * C52 — the registered Codex snapshot's catalog and its ADR-0061 phase, from ONE read of
+ * one snapshot: the install record, the catalog, the phase marker, then the install record
+ * again. Codex replaces the snapshot whole when its revision moves, so a catalog read from
+ * one revision is never paired with a marker from another: if the two install-record reads
+ * differ in presence, validity or any field (one finds a record the other does not), the
+ * pass is read once more, before either read decides anything; a snapshot
+ * that moves during both passes yields evidence `changed`, and its catalog is withheld
+ * (`unknown`), so no target of a superseded revision is reported either.
+ *
+ * `phase_evidence.status`: `read` (the marker's boolean `activated` at `revision`),
+ * `absent` (no marker in the snapshot), `invalid` (a marker without a boolean
+ * `activated`), `changed` (the snapshot moved), `unavailable` (no root, or no install
+ * record that is valid and attests the canonical remote). Reason codes are fixed strings,
+ * never a raw error message. Read only for a canonical registration; never throws.
+ * `readJson` is injectable. Limit: a replacement and its reversal (A, B, A) between the
+ * two record reads, or a replacement with identical install metadata, is not detected.
+ */
+export async function readCodexSnapshot({ installLocation, readJson = readJsonIfExists }) {
+  if (!installLocation) {
+    return {
+      catalog: await readRegisteredMarketplaceCatalog({ host: 'codex', installLocation: null }),
+      phase_evidence: phaseEvidence({ status: 'unavailable', reason_code: 'no-root' }),
+    };
+  }
+  let pass = await readCodexSnapshotOnce({ installLocation, readJson });
+  if (pass.evidence.status === 'changed') pass = await readCodexSnapshotOnce({ installLocation, readJson });
+  if (pass.evidence.status === 'changed') {
+    return {
+      catalog: { read_status: 'unknown', reason: 'snapshot-changed', path: pass.catalog.path, last_updated: null, versions: {}, pin_phase: null, targets: {} },
+      phase_evidence: pass.evidence,
+    };
+  }
+  return { catalog: pass.catalog, phase_evidence: pass.evidence };
 }
 
 // The git environment variables that would redirect `git -C <dir>` to some other
@@ -1078,7 +1303,7 @@ function codexInstalledFact({ name, codexPluginList, cache }) {
  * released tree, never the clone's working tree, which tracks main — with one read-only
  * `git ls-tree`. Every other case is `unverified` with the reason, never a success.
  */
-async function inspectCodexInstallIdentity({ runner, env, cwd, timeoutMs, snapshotRoot, catalog, codexPluginList, caches }) {
+async function inspectCodexInstallIdentity({ runner, env, cwd, timeoutMs, snapshotRoot, catalog, codexPluginList, caches, registration = null, phaseEvidence = null }) {
   const plugins = {};
   for (const name of PLUGIN_NAMES) {
     const target = catalog?.targets?.[name] ?? null;
@@ -1114,6 +1339,10 @@ async function inspectCodexInstallIdentity({ runner, env, cwd, timeoutMs, snapsh
     catalog_read_status: catalog?.read_status ?? 'unknown',
     pin_phase: catalog?.pin_phase ?? null,
     snapshot_root_registered: Boolean(snapshotRoot),
+    // C52: the ADR-0061 phase read from the same snapshot, and what the catalog's pin
+    // state means once provenance and phase are taken into account.
+    phase_evidence: phaseEvidence,
+    pin_diagnosis: diagnoseCodexPinPhase({ registration, catalog, phaseEvidence }),
     plugins,
   };
 }
