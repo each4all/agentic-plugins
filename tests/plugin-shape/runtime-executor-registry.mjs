@@ -323,6 +323,12 @@ export const ARGV_VERB_ALLOWLIST = {
     // disabled, GIT_* redirect variables scrubbed from the child env. Exact literal:
     // clone root, 40-hex sha and plugin path are the three '*' positions.
     ['--no-optional-locks', '-C', '*', 'ls-tree', '-r', '-z', '*', '--', '*'],
+    // lib/machine-probe.mjs readSnapshotRevisionDate — C54: the committer date of the
+    // revision the registered Codex snapshot's install record names, from that clone's
+    // repository. Read-only (`show -s` prints no diff), index locks disabled, signature
+    // display off (`--no-show-signature`, which outranks a configured log.showSignature), the same scrubbed env as the identity read (no transport allowed).
+    // Exact literal: the snapshot's .git and `<rev>^{commit}` are the two '*' positions.
+    ['--no-optional-locks', '--git-dir', '*', 'show', '-s', '--no-show-signature', '--format=%cI', '*', '--'],
   ],
 };
 

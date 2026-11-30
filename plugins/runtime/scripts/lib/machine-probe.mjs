@@ -68,6 +68,9 @@ export async function probeMachineHostState({
   cwd,
   runner,
   timeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
+  // C54: read the commit date of the snapshot's recorded revision (one git call). Doctor
+  // asks for it; bootstrap, which does not report it, does not pay for it.
+  readSnapshotDate = false,
 } = {}) {
   if (typeof runner !== 'function') {
     throw new Error('probeMachineHostState requires an injected runner');
@@ -146,7 +149,12 @@ export async function probeMachineHostState({
     readObservedCodexHookConfig({ codexHome: resolvedCodexHome }),
     readRegisteredMarketplaceCatalog({ host: 'claude', installLocation: claudeMarketplaceReg.install_location }),
     codexMarketplaceReg.canonical
-      ? readCodexSnapshot({ installLocation: codexMarketplaceReg.install_location })
+      ? readCodexSnapshot({
+        installLocation: codexMarketplaceReg.install_location,
+        readRevisionDate: readSnapshotDate
+          ? (revision) => readSnapshotRevisionDate({ runner, env, cwd: probeCwd, timeoutMs, snapshotRoot: codexMarketplaceReg.install_location, revision })
+          : null,
+      })
       : readRegisteredMarketplaceCatalog({ host: 'codex', installLocation: null }).then((catalog) => ({ catalog, phase_evidence: null })),
   ]);
   const codexCatalog = codexSnapshot.catalog;
@@ -1143,7 +1151,7 @@ function codexInstallRecordIdentity(json) {
   };
 }
 
-function phaseEvidence({ status, reason_code = null, activated = null, record = null }) {
+function phaseEvidence({ status, reason_code = null, activated = null, record = null, committedAt }) {
   return {
     status,
     reason_code,
@@ -1151,16 +1159,28 @@ function phaseEvidence({ status, reason_code = null, activated = null, record = 
     revision: record?.revision ?? null,
     ref_name: record?.ref_name ?? null,
     sparse: record ? record.sparse_paths.length > 0 : null,
+    // C54: present only when the date was asked for, and only for a snapshot read whole.
+    ...(committedAt !== undefined ? { revision_committed_at: committedAt } : {}),
   };
 }
 
 // One pass over the snapshot: record, catalog, marker, record.
-async function readCodexSnapshotOnce({ installLocation, readJson }) {
+async function readCodexSnapshotOnce({ installLocation, readJson, readRevisionDate = null }) {
   const recordPath = join(installLocation, CODEX_INSTALL_RECORD);
   const catalogPath = join(installLocation, '.agents', 'plugins', 'marketplace.json');
   const first = await readJson(recordPath);
   const catalogRead = await readJson(catalogPath);
   const marker = await readJson(join(installLocation, CODEX_PHASE_MARKER));
+  // C54: the recorded revision's commit date is read before the second record read, so a
+  // snapshot replaced while git runs is caught by the same comparison as the marker.
+  const firstIdentity = first.ok ? codexInstallRecordIdentity(first.json) : null;
+  let committedAt;
+  if (readRevisionDate) {
+    committedAt = null;
+    if (firstIdentity) {
+      try { committedAt = await readRevisionDate(firstIdentity.revision); } catch { committedAt = null; }
+    }
+  }
   const second = await readJson(recordPath);
   const catalog = summarizeCatalogRead({ host: 'codex', catalogPath, read: catalogRead, snapshot: true });
 
@@ -1190,12 +1210,12 @@ async function readCodexSnapshotOnce({ installLocation, readJson }) {
     return { catalog, evidence: phaseEvidence({ status: 'unavailable', reason_code: 'install-record-foreign' }) };
   }
   if (!marker.ok && marker.reason === 'ENOENT') {
-    return { catalog, evidence: phaseEvidence({ status: 'absent', reason_code: 'marker-missing', record }) };
+    return { catalog, evidence: phaseEvidence({ status: 'absent', reason_code: 'marker-missing', record, committedAt }) };
   }
   if (!marker.ok || typeof marker.json?.activated !== 'boolean') {
-    return { catalog, evidence: phaseEvidence({ status: 'invalid', reason_code: 'marker-invalid', record }) };
+    return { catalog, evidence: phaseEvidence({ status: 'invalid', reason_code: 'marker-invalid', record, committedAt }) };
   }
-  return { catalog, evidence: phaseEvidence({ status: 'read', activated: marker.json.activated, record }) };
+  return { catalog, evidence: phaseEvidence({ status: 'read', activated: marker.json.activated, record, committedAt }) };
 }
 
 /**
@@ -1216,15 +1236,15 @@ async function readCodexSnapshotOnce({ installLocation, readJson }) {
  * `readJson` is injectable. Limit: a replacement and its reversal (A, B, A) between the
  * two record reads, or a replacement with identical install metadata, is not detected.
  */
-export async function readCodexSnapshot({ installLocation, readJson = readJsonIfExists }) {
+export async function readCodexSnapshot({ installLocation, readJson = readJsonIfExists, readRevisionDate = null }) {
   if (!installLocation) {
     return {
       catalog: await readRegisteredMarketplaceCatalog({ host: 'codex', installLocation: null }),
       phase_evidence: phaseEvidence({ status: 'unavailable', reason_code: 'no-root' }),
     };
   }
-  let pass = await readCodexSnapshotOnce({ installLocation, readJson });
-  if (pass.evidence.status === 'changed') pass = await readCodexSnapshotOnce({ installLocation, readJson });
+  let pass = await readCodexSnapshotOnce({ installLocation, readJson, readRevisionDate });
+  if (pass.evidence.status === 'changed') pass = await readCodexSnapshotOnce({ installLocation, readJson, readRevisionDate });
   if (pass.evidence.status === 'changed') {
     return {
       catalog: { read_status: 'unknown', reason: 'snapshot-changed', path: pass.catalog.path, last_updated: null, versions: {}, pin_phase: null, targets: {} },
@@ -1232,6 +1252,39 @@ export async function readCodexSnapshot({ installLocation, readJson = readJsonIf
     };
   }
   return { catalog: pass.catalog, phase_evidence: pass.evidence };
+}
+
+/**
+ * C54 — the committer date of the revision the registered snapshot's install record
+ * names, read offline from the snapshot's own repository: `--git-dir <snapshot>/.git`, so
+ * a snapshot without one never borrows an enclosing repository, signature display off
+ * (no verifier is launched), and the scrubbed environment of the identity read, which
+ * also allows no transport. It tells the operator how old the snapshot is; it says
+ * nothing about whether a newer revision exists, which only a network read could tell.
+ * readCodexSnapshot calls it inside its pass, so a snapshot that moves meanwhile is
+ * reported `changed`. Null when the revision is not a 40/64-hex id, git cannot run, or
+ * the answer is not one ISO-8601 date. A zero offset is written `Z`: git releases differ
+ * in how `%cI` spells UTC (`+00:00` before, `Z` after), and the date shown must not
+ * depend on which git the machine has. Never throws.
+ */
+const ISO_COMMIT_DATE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/;
+
+export async function readSnapshotRevisionDate({ runner, env, cwd, timeoutMs, snapshotRoot, revision }) {
+  if (!snapshotRoot) return null;
+  if (typeof revision !== 'string' || !RECORD_REVISION_RE.test(revision)) return null;
+  let shown;
+  try {
+    shown = await runner('git', ['--no-optional-locks', '--git-dir', join(snapshotRoot, '.git'), 'show', '-s', '--no-show-signature', '--format=%cI', `${revision}^{commit}`, '--'], {
+      cwd,
+      env: scrubbedGitEnv(env),
+      timeoutMs,
+    });
+  } catch {
+    return null;
+  }
+  if (!shown?.ok) return null;
+  const date = String(shown.stdout ?? '').trim();
+  return ISO_COMMIT_DATE_RE.test(date) ? date.replace(/[+-]00:00$/, 'Z') : null;
 }
 
 // The git environment variables that would redirect `git -C <dir>` to some other
@@ -1254,7 +1307,9 @@ function scrubbedGitEnv(env) {
   for (const key of Object.keys(out)) {
     if (GIT_REDIRECT_ENV.includes(key) || /^GIT_CONFIG_(KEY|VALUE)_\d+$/.test(key)) delete out[key];
   }
-  return { ...out, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' };
+  // An empty GIT_ALLOW_PROTOCOL allows no transport at all, so a partial clone cannot fetch
+  // a missing object even on a git that ignores GIT_NO_LAZY_FETCH (C54 review).
+  return { ...out, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: '' };
 }
 
 // The installed Codex fact (Decision 4 fact 2), list-authoritative (ADR-0034): the list's

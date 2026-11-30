@@ -521,9 +521,9 @@ export const MUTATIONS = [
   },
   {
     id: 'Y5', file: PROBE, tests: [T_IDENTITY],
-    from: "  return { ...out, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' };",
+    from: "  return { ...out, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: '' };",
     to: '  return out;',
-    why: 'the identity read may follow replace refs or fetch over the network',
+    why: 'the identity read may follow replace refs or fetch over the network (any transport allowed)',
   },
   {
     id: 'Y6', file: IDENTITY, tests: [T_IDENTITY],

@@ -195,6 +195,7 @@ export async function runDoctor({
     cwd: tmpdir(),
     runner,
     timeoutMs: DEFAULT_TIMEOUT_MS,
+    readSnapshotDate: true,
   });
   const { claude, codex, caches, claudePluginList, claudePluginListEvidence, codexPluginList, marketplaceRegistration, codexInstallIdentity } = machine;
 
@@ -1634,6 +1635,21 @@ function codexPinPhaseNote(summary) {
     return ` (activation phase unknown (${summary.pin_diagnosis.reason_code ?? 'unknown'}): currentness unknown, not stale)`;
   }
   return CODEX_PIN_DIAGNOSIS_NOTES[diagnosis] ?? '';
+}
+
+// C54 — the revision the registered snapshot's install record names, with that commit's
+// date and the record's ref, at info level only: no parity entry, never a warning. A
+// refresh Codex starts at `codex exec` can fail silently (a slow link); doctor reads
+// offline, so it can show how old the recorded commit is but never whether a newer
+// revision exists. Nothing is printed for a snapshot that moved during the read, or one
+// with no valid install record.
+export function codexSnapshotRevisionLine(evidence) {
+  if (!evidence || !['read', 'absent', 'invalid'].includes(evidence.status)) return null;
+  if (typeof evidence.revision !== 'string' || evidence.revision.length === 0) return null;
+  const committed = typeof evidence.revision_committed_at === 'string' ? `committed ${evidence.revision_committed_at}` : 'commit date unknown';
+  return `- snapshot: recorded revision=${evidence.revision.slice(0, 12)} (${committed}); recorded ref=${evidence.ref_name ?? 'default'}`
+    + ` (info: doctor reads offline and cannot tell whether a newer revision exists; a refresh at codex exec start can fail silently;`
+    + ` to refresh, run \`codex plugin marketplace upgrade ${codexMarketplaceNameForCommand(evidence.marketplace_name)}\`, which reports a failure)`;
 }
 
 // ADR-0061 §Decision 4 as host-parity entries. An unpinned catalog (before
@@ -4931,6 +4947,8 @@ export function formatText(report) {
     // ADR-0061 §Decision 4: three facts per Codex plugin, never collapsed into one.
     lines.push('Codex Install Identity');
     lines.push(`- catalog: ${codexIdentity.catalog_read_status}; pin-phase=${codexIdentity.pin_phase ?? 'unknown'}${codexPinPhaseNote(codexIdentity)}`);
+    const snapshotLine = codexSnapshotRevisionLine(codexIdentity.phase_evidence);
+    if (snapshotLine) lines.push(snapshotLine);
     for (const name of PLUGIN_NAMES) {
       const fact = codexIdentity.plugins?.[name];
       if (!fact || (fact.target_status !== 'pinned' && fact.target_status !== 'invalid')) continue;

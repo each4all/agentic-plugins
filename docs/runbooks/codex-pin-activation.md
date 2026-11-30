@@ -167,7 +167,14 @@ field, so a missing one fails CI before the first release, not after it.
 ## What activation does not do
 
 - It does not change any machine. Each Codex install picks up the pins at its
-  next marketplace refresh.
+  next marketplace refresh. A refresh Codex starts at `codex exec` can fail
+  silently on a slow link, and `runtime:doctor` cannot see that offline: it
+  shows the snapshot's recorded revision, that commit's date and the recorded
+  ref at info level. When a release you expect on that ref is missing, run
+  `codex plugin marketplace upgrade agentic-plugins`, which reports a failure
+  (a configured historical ref does not move; see the
+  [machine-bootstrap contract](../../plugins/runtime/docs/machine-bootstrap-contract.md),
+  amendment C54).
 - Isolation from `main` holds on a given machine only once that machine
   passes §Decision 5 (b).
 - `AGENTS.md`'s dated Codex limitation is reworded in the activation's own
