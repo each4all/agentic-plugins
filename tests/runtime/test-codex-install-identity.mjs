@@ -16,6 +16,7 @@
 
 import { describe, it } from 'node:test';
 import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmod, cp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -30,10 +31,10 @@ import {
   parseCodexCatalogTarget,
   summarizeCodexCatalogTargets,
 } from '../../plugins/runtime/scripts/lib/codex-install-identity.mjs';
-import { probeMachineHostState, readCodexSnapshot, readRegisteredMarketplaceCatalog } from '../../plugins/runtime/scripts/lib/machine-probe.mjs';
+import { probeMachineHostState, readCodexSnapshot, readRegisteredMarketplaceCatalog, readSnapshotRevisionDate } from '../../plugins/runtime/scripts/lib/machine-probe.mjs';
 import { judgeSteps, serializeProbe } from '../../plugins/runtime/scripts/bootstrap.mjs';
 import { recomputeHookAttestation } from '../../plugins/runtime/scripts/lib/completion-reducer.mjs';
-import { formatText, inspectCodexInstallIdentityParity, runDoctor } from '../../plugins/runtime/scripts/doctor.mjs';
+import { codexSnapshotRevisionLine, formatText, inspectCodexInstallIdentityParity, runDoctor } from '../../plugins/runtime/scripts/doctor.mjs';
 import {
   SHA,
   buildClone,
@@ -868,6 +869,115 @@ describe('C52 — doctor reports a canonical catalog that lost its pins after ac
     doesNotMatch(text, /after activation/);
     doesNotMatch(text, /codex_catalog_unpinned_after_activation/);
     match(formatText({ ...report, codex_install_identity: { ...legacy, pin_phase: 'mixed' } }), /pin-phase=mixed \(no phase evidence/);
+  });
+});
+
+describe('C54 — doctor shows the snapshot revision at info level, never as a warning', () => {
+  async function doctorFor({ clone, codexHome }) {
+    return runDoctor({ repoRoot: tmp('codex-identity-repo-'), homeDir: tmp('codex-identity-doctor-home-'), env: { CODEX_HOME: codexHome }, runner: mixedRunner(probeMap(clone, { listVersion: '0.1.0' })) });
+  }
+
+  function commitAt(clone, message, date) {
+    const env = { ...process.env, GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date };
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', message], { cwd: clone, env });
+    return execFileSync('git', ['-C', clone, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  }
+
+  async function pinnedSnapshot(record) {
+    const built = await buildClone();
+    // The recorded commit is not HEAD, and its date differs from HEAD's.
+    built.recorded = commitAt(built.clone, 'recorded', '2020-01-02T03:04:05+00:00');
+    built.head = commitAt(built.clone, 'later', '2021-06-07T08:09:10+00:00');
+    await writeCatalog(built.clone, [pinned('runtime', '0.1.0', built.c1)]);
+    await writeSnapshotPhase(built.clone, { activated: true, record: record(built) });
+    const codexHome = tmp('codex-identity-codex-');
+    await install(built.clone, built.c1, codexHome, '0.1.0');
+    return { ...built, codexHome };
+  }
+
+  it('reads the recorded revision\'s commit date (not HEAD\'s) and prints it with the refresh command, raising nothing', async () => {
+    const built = await pinnedSnapshot(({ recorded }) => ({ revision: recorded }));
+    const report = await doctorFor(built);
+    const evidence = report.codex_install_identity.phase_evidence;
+    strictEqual(evidence.revision, built.recorded);
+    strictEqual(evidence.revision_committed_at, '2020-01-02T03:04:05+00:00');
+    const line = formatText(report).split('\n').find((entry) => entry.startsWith('- snapshot: '));
+    ok(line, 'the snapshot line is printed');
+    match(line, new RegExp(`^- snapshot: recorded revision=${built.recorded.slice(0, 12)} \\(committed 2020-01-02T03:04:05\\+00:00\\); recorded ref=default \\(info: `));
+    match(line, /cannot tell whether a newer revision exists/);
+    match(line, /can fail silently/);
+    match(line, /`codex plugin marketplace upgrade agentic-plugins`/);
+    ok(!report.host_parity.issues.some((issue) => /snapshot|refresh|refill/.test(issue.id)), 'no parity entry for the snapshot');
+  });
+
+  it('a revision absent from the snapshot\'s objects prints "commit date unknown"', async () => {
+    const report = await doctorFor(await pinnedSnapshot(() => ({ revision: 'b'.repeat(40) })));
+    strictEqual(report.codex_install_identity.phase_evidence.revision_committed_at, null);
+    match(formatText(report), /- snapshot: recorded revision=bbbbbbbbbbbb \(commit date unknown\); recorded ref=default/);
+  });
+
+  it('CONTROL: no line without a valid install record, or for a snapshot that moved during the read', async () => {
+    const report = await doctorFor(await pinnedSnapshot(() => ({ revision: 'not-a-revision' })));
+    strictEqual(report.codex_install_identity.phase_evidence.revision, null);
+    doesNotMatch(formatText(report), /- snapshot: /);
+    strictEqual(codexSnapshotRevisionLine({ status: 'changed', revision: 'c'.repeat(40), ref_name: null }), null);
+    strictEqual(codexSnapshotRevisionLine(null), null);
+  });
+
+  it('the date is read inside the pass: a snapshot replaced while git runs is changed, and carries no date', async () => {
+    const rec = (revision) => ({ ok: true, json: { source_type: 'git', source: 'https://github.com/each4all/agentic-plugins.git', ref_name: null, sparse_paths: [], revision } });
+    const order = [];
+    let generation = 0;
+    const readJson = async (path) => {
+      order.push(path.split('/').pop());
+      if (path.endsWith('.codex-marketplace-install.json')) return rec((generation % 2 ? 'f' : 'e').repeat(40));
+      if (path.endsWith('codex-pin-floors.json')) return { ok: true, json: { activated: true } };
+      return { ok: true, json: { plugins: [] } };
+    };
+    // The replacement lands while the date is being read, in both passes.
+    const readRevisionDate = async (revision) => { order.push(`date:${revision.slice(0, 1)}`); generation += 1; return '2020-01-02T03:04:05Z'; };
+    const moved = await readCodexSnapshot({ installLocation: '/snap', readJson, readRevisionDate });
+    strictEqual(moved.phase_evidence.status, 'changed');
+    strictEqual(Object.hasOwn(moved.phase_evidence, 'revision_committed_at'), false);
+    deepStrictEqual(order.slice(0, 5), ['.codex-marketplace-install.json', 'marketplace.json', 'codex-pin-floors.json', 'date:e', '.codex-marketplace-install.json']);
+    // CONTROL: the same snapshot held still carries the date.
+    const still = await readCodexSnapshot({ installLocation: '/snap', readJson: async (path) => (path.endsWith('.codex-marketplace-install.json') ? rec('e'.repeat(40)) : readJson(path)), readRevisionDate: async () => '2020-01-02T03:04:05Z' });
+    strictEqual(still.phase_evidence.status, 'read');
+    strictEqual(still.phase_evidence.revision_committed_at, '2020-01-02T03:04:05Z');
+  });
+
+  it('only doctor asks for the date: the shared probe without the option runs no git show and records no date', async () => {
+    const built = await pinnedSnapshot(({ recorded }) => ({ revision: recorded }));
+    const gitCalls = [];
+    const result = await probeMachineHostState({ homeDir: tmp('codex-identity-home-'), codexHome: built.codexHome, env: {}, runner: mixedRunner(probeMap(built.clone, { listVersion: '0.1.0' }), gitCalls) });
+    strictEqual(Object.hasOwn(result.codexInstallIdentity.phase_evidence, 'revision_committed_at'), false);
+    ok(!gitCalls.some((call) => call.args.includes('show')), 'no git show without the option');
+  });
+
+  it('a snapshot without its own .git never borrows the enclosing repository\'s answer', async () => {
+    const { clone, c1 } = await buildClone();
+    const nested = join(clone, 'nested-snapshot');
+    await mkdir(nested);
+    const read = (snapshotRoot) => readSnapshotRevisionDate({ runner: mixedRunner({}), env: process.env, cwd: tmpdir(), timeoutMs: 10000, snapshotRoot, revision: c1 });
+    strictEqual(await read(nested), null);
+    match(await read(clone), /^\d{4}-\d{2}-\d{2}T/, 'CONTROL: the repository itself answers');
+  });
+
+  it('the date read is offline, scrubbed, signature-free and fails closed to null', async () => {
+    const calls = [];
+    const runner = async (command, args, options) => { calls.push({ command, args, env: options.env }); return okResult('2026-11-29T05:00:00+09:00\n'); };
+    const revision = 'd'.repeat(40);
+    strictEqual(await readSnapshotRevisionDate({ runner, env: { GIT_DIR: '/elsewhere', GIT_ALLOW_PROTOCOL: 'https' }, cwd: '/', timeoutMs: 1000, snapshotRoot: '/snap', revision }), '2026-11-29T05:00:00+09:00');
+    deepStrictEqual(calls[0].args, ['--no-optional-locks', '--git-dir', join('/snap', '.git'), 'show', '-s', '--no-show-signature', '--format=%cI', `${revision}^{commit}`, '--']);
+    strictEqual(calls[0].env.GIT_DIR, undefined);
+    strictEqual(calls[0].env.GIT_NO_LAZY_FETCH, '1');
+    strictEqual(calls[0].env.GIT_ALLOW_PROTOCOL, '', 'no transport is allowed');
+    for (const answer of [okResult('not a date\n'), okResult('2026-11-29T05:00:00Z\n2026-11-29T05:00:00Z\n'), { ok: false, exit_code: 128, stdout: '', stderr: '' }]) {
+      strictEqual(await readSnapshotRevisionDate({ runner: async () => answer, env: {}, cwd: '/', timeoutMs: 1000, snapshotRoot: '/snap', revision }), null);
+    }
+    strictEqual(await readSnapshotRevisionDate({ runner: async () => { throw new Error('boom'); }, env: {}, cwd: '/', timeoutMs: 1000, snapshotRoot: '/snap', revision }), null);
+    strictEqual(await readSnapshotRevisionDate({ runner, env: {}, cwd: '/', timeoutMs: 1000, snapshotRoot: '/snap', revision: 'HEAD' }), null);
+    strictEqual(calls.length, 1, 'a revision that is not a hex id runs no git');
   });
 });
 

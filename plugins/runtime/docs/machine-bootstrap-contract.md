@@ -371,6 +371,31 @@ marker-without-pins recovery in
 [`docs/runbooks/codex-pin-activation.md`](../../../docs/runbooks/codex-pin-activation.md).
 Rollback is a forward patch with the regenerated pin.
 
+*Amended 2026-11-30 (C54):* a Codex marketplace refresh that stalls is a documented
+limit, not a diagnosis. Measured on codex-cli 0.172.0: the refresh Codex starts at
+`codex exec` runs in the background, ignores `GIT_CONFIG_*` from the environment (a
+global gitconfig still applies), and when it fails on a slow link it prints nothing;
+the snapshot keeps its old revision and the install cache, which follows the snapshot,
+stays at the matching old release, so currentness reads `current`. Only a network read
+could tell that a newer revision exists, and doctor reads offline. What a stalled
+refresh leaves is no evidence either: a staging directory, a lock file, or one holding
+only `.git` is removed by the next successful refresh and does not tell the outcomes
+apart; the `last_revision` and `last_updated` keys under `[marketplaces.<name>]` in
+`config.toml` are not written by that CLI, and runtime reads neither; a snapshot revision that
+differs from a catalog pin is the normal case, since pins are ancestors of the
+snapshot. So doctor shows, at info level and never as a warning or a parity entry, the
+revision the snapshot's install record names, that commit's date read from the
+snapshot's own repository (or "commit date unknown"), and the ref the record names,
+with the refresh to run: `codex plugin marketplace upgrade agentic-plugins` (the registered
+row's name), which runs in the foreground and reports a timeout as an error. The date
+is when the commit was made, not when Codex fetched it, and it orders nothing across
+refs; a configured historical ref does not move, so an upgrade cannot advance it.
+The date is read within the same pass as the catalog and marker (between the two
+install-record reads), offline (`--git-dir` of the snapshot itself, no transport
+allowed, signature display off), and only by doctor. Nothing is shown for a snapshot
+that moved during the read or has no valid install record. A snapshot ahead of its
+install stays the `behind` currentness.
+
 This is also the fix for `runtime:settings`'s silent no-update path: its Claude
 update target is the **registered marketplace catalog's** version for the plugin,
 and only that. When the catalog gives no version (no registered marketplace, no
