@@ -18,6 +18,13 @@
 - `VALID_HOOK_EVENTS` extended with `archived` for the macro auto-archive host_history event and `checkpointed` for macro checkpoints.
 - `tests/orchestrator/test-stop-archive.mjs`, `test-finalize.mjs`, `test-abort.mjs` new test files; `test-state.mjs`, `test-discover-engineer.mjs`, `test-hooks.mjs`, `tests/plugin-shape/test-orchestrator-plugin.mjs` extended.
 
+## [0.44.3](https://github.com/each4all/agentic-plugins/compare/plugin-orchestrator-v0.44.2...plugin-orchestrator-v0.44.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* **orchestrator:** keep Windows Codex hooks from running node out of the checkout ([51ce446](https://github.com/each4all/agentic-plugins/commit/51ce446469bb8b78fb089a219c9125b3ab384e40))
+
 ## [0.44.2](https://github.com/each4all/agentic-plugins/compare/plugin-orchestrator-v0.44.1...plugin-orchestrator-v0.44.2) (2026-12-02)
 
 
