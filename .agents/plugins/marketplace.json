@@ -41,8 +41,8 @@
         "source": "git-subdir",
         "url": "./",
         "path": "plugins/designer",
-        "ref": "plugin-designer-v0.18.3",
-        "sha": "03443b41eea9d5d5a7ca48eee909f13eb2ff192b"
+        "ref": "plugin-designer-v0.19.0",
+        "sha": "a85a5ab1b763f4d79808ce1789f396ecff4c5ded"
       },
       "policy": {
         "installation": "AVAILABLE",
@@ -56,8 +56,8 @@
         "source": "git-subdir",
         "url": "./",
         "path": "plugins/engineer",
-        "ref": "plugin-engineer-v0.39.4",
-        "sha": "03443b41eea9d5d5a7ca48eee909f13eb2ff192b"
+        "ref": "plugin-engineer-v0.40.0",
+        "sha": "a85a5ab1b763f4d79808ce1789f396ecff4c5ded"
       },
       "policy": {
         "installation": "AVAILABLE",
@@ -71,8 +71,8 @@
         "source": "git-subdir",
         "url": "./",
         "path": "plugins/founder",
-        "ref": "plugin-founder-v0.19.3",
-        "sha": "03443b41eea9d5d5a7ca48eee909f13eb2ff192b"
+        "ref": "plugin-founder-v0.20.0",
+        "sha": "a85a5ab1b763f4d79808ce1789f396ecff4c5ded"
       },
       "policy": {
         "installation": "AVAILABLE",
