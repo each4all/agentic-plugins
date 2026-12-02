@@ -877,12 +877,12 @@ describe('the Claude plugin list is parsed only when its command succeeded', () 
 describe('hooksFileSummary — Windows hook commands', () => {
   const engineerHooks = resolve(dirname(MODULE_PATH), '../../../engineer/adapters/codex/hooks/hooks.json');
 
-  it('the shipped persona hooks run through node on Windows and keep /bin/sh elsewhere, with no warning', async () => {
+  it('the shipped persona hooks run through PowerShell\'s call operator and node on Windows and keep /bin/sh elsewhere, with no warning', async () => {
     const windows = await hooksFileSummary(engineerHooks, { platform: 'win32' });
     strictEqual(windows.handler_count, 3);
     strictEqual(windows.command_analysis.command_platform, 'windows');
     strictEqual(windows.command_analysis.command_count, 3);
-    ok(windows.command_analysis.commands.every((command) => command.startsWith('node "${PLUGIN_ROOT}/adapters/codex/hooks/')));
+    ok(windows.command_analysis.commands.every((command) => command.startsWith('& node "${PLUGIN_ROOT}/adapters/codex/hooks/')));
     strictEqual(windows.command_analysis.posix_only_handler_count, 0);
     strictEqual(windows.command_analysis.empty_windows_handler_count, 0);
     deepStrictEqual(windows.command_analysis.warnings, []);
@@ -916,5 +916,22 @@ describe('hooksFileSummary — Windows hook commands', () => {
     strictEqual(linux.command_analysis.empty_windows_handler_count, 1);
     strictEqual(linux.command_analysis.command_count, 4);
     deepStrictEqual(linux.command_analysis.warnings, []);
+  });
+
+  // C186 P3: Codex takes `command_windows` as an alias of `commandWindows`.
+  it('reads the snake_case `command_windows` alias as the Windows command, blank included', async () => {
+    const dir = tmp('mp-hooks-alias-');
+    const path = join(dir, 'hooks.json');
+    await writeFile(path, JSON.stringify({ hooks: {
+      Stop: [{ hooks: [
+        { type: 'command', command: '/bin/sh "${PLUGIN_ROOT}/run-node-hook.sh" "${PLUGIN_ROOT}/a.mjs"', command_windows: '& node "${PLUGIN_ROOT}/a.mjs"' },
+        { type: 'command', command: '/bin/sh "${PLUGIN_ROOT}/run-node-hook.sh" "${PLUGIN_ROOT}/b.mjs"', command_windows: '' },
+      ] }],
+    } }));
+    const windows = await hooksFileSummary(path, { platform: 'win32' });
+    deepStrictEqual(windows.command_analysis.commands, ['& node "${PLUGIN_ROOT}/a.mjs"']);
+    strictEqual(windows.command_analysis.posix_only_handler_count, 0);
+    strictEqual(windows.command_analysis.empty_windows_handler_count, 1);
+    deepStrictEqual(windows.command_analysis.warnings, ['empty-windows-hook-command']);
   });
 });

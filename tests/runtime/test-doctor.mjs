@@ -30,7 +30,7 @@ for (const k of ['AGENTIC_COMPANIONS_ROOT', 'AGENTIC_ENGINEER_ROOT', 'CODEX_HOME
 
 const PORTABLE_HOOK_COMMAND = '/bin/sh "${PLUGIN_ROOT}/adapters/codex/hooks/run-node-hook.sh" "${PLUGIN_ROOT}/adapters/codex/hooks/hook.mjs"';
 // What Codex runs on Windows in place of the command above (C185).
-const WINDOWS_HOOK_COMMAND = 'node "${PLUGIN_ROOT}/adapters/codex/hooks/hook.mjs"';
+const WINDOWS_HOOK_COMMAND = '& node "${PLUGIN_ROOT}/adapters/codex/hooks/hook.mjs"';
 
 describe('runtime doctor', () => {
   // ADR-0064 Decision 9: the probes run in the environment doctor was given. Until
