@@ -41,8 +41,8 @@
         "source": "git-subdir",
         "url": "./",
         "path": "plugins/designer",
-        "ref": "plugin-designer-v0.18.1",
-        "sha": "e8d1b4c1f13a7329fbbed9ad22d639ea5d64d087"
+        "ref": "plugin-designer-v0.18.2",
+        "sha": "5ab62cf6d73fcb7df3c64642e5da10702ea46749"
       },
       "policy": {
         "installation": "AVAILABLE",
@@ -56,8 +56,8 @@
         "source": "git-subdir",
         "url": "./",
         "path": "plugins/engineer",
-        "ref": "plugin-engineer-v0.39.2",
-        "sha": "79dd418150aa3372292e990b4726c12ee9f7aa3a"
+        "ref": "plugin-engineer-v0.39.3",
+        "sha": "5ab62cf6d73fcb7df3c64642e5da10702ea46749"
       },
       "policy": {
         "installation": "AVAILABLE",
@@ -71,8 +71,8 @@
         "source": "git-subdir",
         "url": "./",
         "path": "plugins/founder",
-        "ref": "plugin-founder-v0.19.1",
-        "sha": "e8d1b4c1f13a7329fbbed9ad22d639ea5d64d087"
+        "ref": "plugin-founder-v0.19.2",
+        "sha": "5ab62cf6d73fcb7df3c64642e5da10702ea46749"
       },
       "policy": {
         "installation": "AVAILABLE",
@@ -101,8 +101,8 @@
         "source": "git-subdir",
         "url": "./",
         "path": "plugins/orchestrator",
-        "ref": "plugin-orchestrator-v0.44.1",
-        "sha": "e8d1b4c1f13a7329fbbed9ad22d639ea5d64d087"
+        "ref": "plugin-orchestrator-v0.44.2",
+        "sha": "5ab62cf6d73fcb7df3c64642e5da10702ea46749"
       },
       "policy": {
         "installation": "AVAILABLE",
@@ -116,8 +116,8 @@
         "source": "git-subdir",
         "url": "./",
         "path": "plugins/runtime",
-        "ref": "plugin-runtime-v0.105.1",
-        "sha": "f21d07e7deeb4cd8ff6673d028933de38bb34eba"
+        "ref": "plugin-runtime-v0.105.2",
+        "sha": "5ab62cf6d73fcb7df3c64642e5da10702ea46749"
       },
       "policy": {
         "installation": "AVAILABLE",
