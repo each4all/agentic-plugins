@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.18.3...plugin-designer-v0.19.0) (2026-12-02)
+
+
+### Features
+
+* **designer:** record a critique's structured outcome under autopilot ([21b1e29](https://github.com/each4all/agentic-plugins/commit/21b1e2914ea47acf9269b15637a9906a6a9d5182))
+
 ## [0.18.3](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.18.2...plugin-designer-v0.18.3) (2026-12-02)
 
 

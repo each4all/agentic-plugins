@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.19.3...plugin-founder-v0.20.0) (2026-12-02)
+
+
+### Features
+
+* **founder:** record a critique's structured outcome under autopilot ([03f6414](https://github.com/each4all/agentic-plugins/commit/03f6414de219f5a1bbe94210be29d73f0465837d))
+
 ## [0.19.3](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.19.2...plugin-founder-v0.19.3) (2026-12-02)
 
 

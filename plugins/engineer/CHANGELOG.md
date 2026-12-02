@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.40.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.39.4...plugin-engineer-v0.40.0) (2026-12-02)
+
+
+### Features
+
+* **engineer:** record a critique's structured outcome under autopilot ([f28815a](https://github.com/each4all/agentic-plugins/commit/f28815a433ecb64882d49c973228913918919621))
+
 ## [0.39.4](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.39.3...plugin-engineer-v0.39.4) (2026-12-02)
 
 
