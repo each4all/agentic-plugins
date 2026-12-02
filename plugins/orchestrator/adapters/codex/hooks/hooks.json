@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "/bin/sh \"${PLUGIN_ROOT}/adapters/codex/hooks/run-node-hook.sh\" \"${PLUGIN_ROOT}/adapters/codex/hooks/session-start.mjs\"",
-            "commandWindows": "node \"${PLUGIN_ROOT}/adapters/codex/hooks/session-start.mjs\""
+            "commandWindows": "& node \"${PLUGIN_ROOT}/adapters/codex/hooks/session-start.mjs\""
           }
         ]
       }
@@ -18,7 +18,7 @@
           {
             "type": "command",
             "command": "/bin/sh \"${PLUGIN_ROOT}/adapters/codex/hooks/run-node-hook.sh\" \"${PLUGIN_ROOT}/adapters/codex/hooks/pre-compact.mjs\"",
-            "commandWindows": "node \"${PLUGIN_ROOT}/adapters/codex/hooks/pre-compact.mjs\""
+            "commandWindows": "& node \"${PLUGIN_ROOT}/adapters/codex/hooks/pre-compact.mjs\""
           }
         ]
       }
@@ -29,7 +29,7 @@
           {
             "type": "command",
             "command": "/bin/sh \"${PLUGIN_ROOT}/adapters/codex/hooks/run-node-hook.sh\" \"${PLUGIN_ROOT}/adapters/codex/hooks/stop.mjs\"",
-            "commandWindows": "node \"${PLUGIN_ROOT}/adapters/codex/hooks/stop.mjs\""
+            "commandWindows": "& node \"${PLUGIN_ROOT}/adapters/codex/hooks/stop.mjs\""
           }
         ]
       }
