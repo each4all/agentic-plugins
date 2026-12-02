@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.39.3](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.39.2...plugin-engineer-v0.39.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* **engineer:** carry a reviewed change across a base move merged into the branch ([f2716ac](https://github.com/each4all/agentic-plugins/commit/f2716ac706df5b73710d7010a6d6cd0a09e0378e))
+* **plugin/engineer:** run the Codex hooks on Windows through commandWindows ([dc9276c](https://github.com/each4all/agentic-plugins/commit/dc9276c2c49ea9018ec1cc037ef7937a03d2ad08))
+
 ## [0.39.2](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.39.1...plugin-engineer-v0.39.2) (2026-11-29)
 
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.18.2](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.18.1...plugin-designer-v0.18.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* **designer:** carry a reviewed change across a base move merged into the branch ([a13b5f1](https://github.com/each4all/agentic-plugins/commit/a13b5f1d04328f5ce793a40cd35d54ed8cfab726))
+* **plugin/designer:** run the Codex hooks on Windows through commandWindows ([f010174](https://github.com/each4all/agentic-plugins/commit/f0101748c02921cc056cacd04ed6f0d691a54686))
+
 ## [0.18.1](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.18.0...plugin-designer-v0.18.1) (2026-11-29)
 
 
