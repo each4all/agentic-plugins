@@ -278,6 +278,163 @@ The critique → refine loop of a subtask converges by rule, not by patience:
   no round). Any other clear of `critique-cap` is refused. Another round
   at or over the cap without a grant is refused, after `peer-conflict` too.
 
+### The critique's outcome (ADR-0072 groundwork)
+
+Under an autopilot run a critique's `finish-verb` also records what the
+critique left, in the workflow file's `critique_outcome`, in the same locked
+write as the round count and the next step (the verify form, the owner gates
+and the conflict gate included). It is read from a source the scripts check,
+never from the note: the review ledger for a document (its last generation,
+when this critique run opened it and closed it), or the findings file the
+finalize block passes for any other deliverable (`critique-findings.json`,
+`{"findings": [{id, severity, state, limit?, conflict?, veto?, recurring?}]}`,
+checked before settle by `critique-outcome-check`, pinned by its sha256 and
+staged in the command's operation directory, where `finish-verb` reads it).
+It records the critique run, the autopilot run and step that wrote it, the
+round and limit, the review attempt the finalize settled and its run id, the
+CRITICAL and MAJOR findings left open (a left-open ledger finding counts),
+each deferred finding (`{id, severity, limit, deferred_at_cap,
+deferred_round, ledger?}`: a deferral is stamped with the round it was made
+in and whether that round was at the cap, and carried forward, through a
+retry of the same critique too, while later critiques do not list it; one the
+ledger made also names the ledger, so a reset ledger's reused id is a new
+finding), the ledger's id and generation for a document, and the tree the
+critique reviewed (`null` when nothing records it). A findings file that
+defers a finding anew before the subtask's second critique is refused, as the
+ledger refuses it.
+
+The write that begins a critique run (its Phase 0, or the creation of a
+workflow as a critique) records the run's outcome as `unrecorded`, with
+`since`, the review attempt listed last at that moment, the count of
+attempts compaction had dropped then, the critique review results with no
+attempt then (their run ids) and the coverage gaps a reader of the attempts
+document saw then (those its next writer would note included, the attempts
+document absent too). The attempts a finish of this run can
+bind are the critique attempts listed after it, by their place in the list,
+never by a time: an attempt of the earlier run settled after this Phase 0
+binds nothing, and once compaction drops an attempt during the run (an open
+attempt of the earlier run among them could come back after `since`), no
+attempt binds. The round count judges the same attempt: with `since` known,
+the run counts unless its last closed attempt is a failed peer attempt. The finish binds the attempt only when it
+is the run's critique attempt listed last, closed, registered at dispatch
+when it launched, and the one the finalize settled (its run id, or, for a run that never launched, the attempt id its
+settle derives from the finalize's text directory and type, which the
+finalize passes to the check); otherwise it records `unrecorded`, and a finish
+that names no settled attempt binds none. A finish that names its attempt
+when a later one is listed last is stale: its locked write refuses it,
+writing nothing, its next step included (with this run's attempts unknown
+after a compaction, the critique attempt listed last anywhere decides), and
+so is the preflight of a finalize whose attempt is already listed with a
+later one after it, which stops a replay before settle, its note and its
+next action. The
+check stages one input per settle target in the operation directory, created
+once and never replaced: another finalize staging other input for the same
+target is refused. `finish-verb` takes the input staged for the target its
+finalize names (`--staged-run-id`, or for a run that never launched
+`--staged-attempt-key` and `--staged-attempt-type`), never another
+finalize's; a finish naming none where input is staged, or naming a target
+with none staged, or input whose content names another attempt than its
+target, is refused, writing nothing, so a replayed finalize never records
+its findings under a later attempt. A launched attempt with no
+registration recorded binds nothing. A run that never launched is registered
+by its finalize's check, before anything else the check does, every refusal
+included (a findings file it cannot read, a digest that changed): the record of this critique run gives up the attempt it named
+(status `unrecorded`, its source, counts, attempt and tree cleared, its
+deferrals kept) and names the new attempt as `pending`, with the review
+attempt listed last at that moment, so an earlier clean
+outcome stops vouching while the retry is in flight, interrupted or refused,
+as a launched retry's pending row makes it stop at dispatch. A finish binds a
+no-run attempt only when it is the one pending, or the one the record already
+names (a rerun of its finish), and, while one is pending, a launched attempt
+only when it was registered after that registration; one settled with no
+registration (an abandoned finalize of an earlier run, settled late) binds
+nothing, and neither a replayed finish of the attempt given up, nor a rerun
+of its finalize (whose check takes the registration over no more), nor a
+delayed finish of a launched attempt settled before it records anything; a
+replayed check of an attempt with a later one listed after it is refused as
+stale and gives up no later record. Known limits, each needing a finalize
+run out of turn: a no-run finalize stopped before its settle, rerun after a
+newer retry registered and stopped too, takes the registration back and
+records its own review (no record of the newer retry existed); a finalize
+whose check first runs after the next critique run's Phase 0 (a step's
+finalize continuing past the step, which the autopilot host prevents by
+ending it) is taken as the new run's, since nothing on a no-run attempt
+names the run its review began in; and a findings file the shell cannot
+read at all stops the block in its digest step, before the check registers
+anything, leaving an earlier record of the run current until a finalize
+reaches the check. A run that began with no such record (interactively, or under
+an older release) binds no attempt, and so records `unrecorded`. For a
+document, the ledger's last generation is the attempt's own only when it
+was opened after every earlier attempt of the run was registered and closed
+and no later than this attempt was registered, and closed after this attempt
+was registered and no later than it was settled (each strictly, so a
+generation opened in the second the attempt was registered, which may be
+another critique-scope's, binds nothing): a retry without a critique-scope of
+its own records `unrecorded`, whoever closed the generation. The check also
+stages the ledger as it read it (its id, its last generation with that
+generation's state and close time, and the sha256 of its findings), and a
+finish records from the ledger only when it takes that staged input and the
+ledger still reads the same under the finish's lock: a generation another
+critique-scope opened and closed between the two, or one still open at the
+check, records `unrecorded`, and so does a finish given the direct flags
+with no staged input.
+
+Its status says how much it vouches for: `recorded` (from its source),
+`peer-failed` (the critique's launched peer attempt failed), `unreviewed`
+(its attempt launched no run for a reason other than `local-only`: an
+unavailable peer, a privacy gate, a skip or no reason given), `unrecorded`
+(no findings file and no ledger of this run, the ledger open, replaced or
+unreadable, or no review attempt settled during this critique run) or
+`oversize` (a ledger whose findings would pass the 16 KiB cap; nothing is
+truncated, and a findings file that would is refused before settle). A
+reader takes it as **current** only when it decodes at version 1, its run is
+the workflow's critique run now, the verb is still critique, its status is
+`recorded`, its review attempt is still the critique attempt listed last,
+closed, and a review that vouches: one rule, the writer's and the reader's,
+takes a launched attempt only with a synthesis of the peer's answer and a
+no-run attempt only when it ran without a peer by design (`local-only`) (a retry registered since, open,
+failed or superseded, or only dispatched and pending, or a critique review
+result with no attempt behind it that was not there when the run began,
+wherever retention sorted it, makes it stale at once; one from before the run
+does not),
+no attempt has been dropped by compaction and no coverage gap noted since the
+run began (a result whose row was pruned leaves its gap, and rows an older
+writer pruned unseen read `pruned-unseen`; the gaps are a set,
+so a second such result of a kind the run began with leaves no trace once
+pruned, a known limit: such a result comes from an older writer or a hand
+edit, beside a run already under way),
+and, for a document, the ledger's last generation is still the closed one it
+names (a critique-scope rerun that opened another makes it stale)
+(`state.mjs critique-outcome` prints the judgment). Anything
+else is unknown, and a reader fails closed on unknown: a later critique run
+(even one interrupted before its finish-verb) makes an earlier record stale,
+so a failed or abandoned critique never leaves an earlier clean outcome
+current. A current record whose `tree` is `null` names no tree; a reader that
+needs the reviewed tree fails closed on it too. Within one critique run a
+recorded outcome stands for the review attempt it was recorded with: a rerun
+of the finalize that settled the same attempt leaves it as it is, and another
+findings file is refused; a later attempt the same run settles (a retry
+without a new Phase 0) is a new review, and its outcome, a failed one
+included, replaces the record; the finalize of an earlier attempt replayed
+after it is refused. The preflight of a rerun takes an attempt
+already settled as it is, so another findings file for it is refused before
+settle. Input staged for another critique run, or bytes other than the ones
+the finalize checked, are refused.
+
+**Downgrade and recovery.** The key is one double-quoted JSON scalar, last
+in the frontmatter, so an older release (or a persona with dispatch_target
+off) carries it through its forward-compat carrier byte for byte and never
+updates it; the next critique run makes it stale by run identity, so it reads
+unknown until a release that writes it runs a critique again. A value this
+release cannot decode reads unknown, and the next autopilot critique replaces
+it; so does a value that is not the encoder's own text (a duplicate member,
+or any hand edit), never read for another value. A value of a later version
+is another release's: it is preserved, never
+overwritten, and reads unknown here. A line that is not a valid quoted scalar
+at all fails the frontmatter parser before the outcome is ever read: the
+owner removes the `critique_outcome:` line, and the next critique records
+again.
+
 ## Peer ensembles
 
 Launch the peer runner **as a host background task** — on Claude, the Bash
