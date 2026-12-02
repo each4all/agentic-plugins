@@ -1667,7 +1667,7 @@ export async function hooksFileSummary(path, { platform = process.platform } = {
         if (hook?.type !== 'command' || typeof hook.command !== 'string') continue;
         handlers.push({
           command: hook.command,
-          command_windows: typeof hook.commandWindows === 'string' ? hook.commandWindows : null,
+          command_windows: windowsOverride(hook),
         });
       }
     }
@@ -1680,6 +1680,18 @@ export async function hooksFileSummary(path, { platform = process.platform } = {
     command_handlers: handlers,
     command_analysis: analyzeHookCommands(handlers, { platform }),
   };
+}
+
+// A handler's Windows override as Codex reads it: `commandWindows`, or its alias
+// `command_windows` (codex-rs 0.173.0 protocol/src/hooks.rs: `rename =
+// "commandWindows", alias = "command_windows"`). Known limit: a handler holding
+// both keys is a duplicate field, and Codex rejects the whole file; the probe
+// does not detect that and reads `commandWindows` (the alias when
+// `commandWindows` is not a string).
+function windowsOverride(hook) {
+  if (typeof hook.commandWindows === 'string') return hook.commandWindows;
+  if (typeof hook.command_windows === 'string') return hook.command_windows;
+  return null;
 }
 
 // The command Codex runs for a handler on Windows: `commandWindows` whenever it is
@@ -1711,7 +1723,7 @@ function analyzeHookCommands(handlers, { platform = process.platform } = {}) {
   const claudePluginRootReferences = uniqueCommands.filter((command) => command.includes('${CLAUDE_PLUGIN_ROOT}') || command.includes('$CLAUDE_PLUGIN_ROOT')).length;
   const claudeAdapterReferences = uniqueCommands.filter((command) => /\/adapters\/claude\/hooks\//.test(command)).length;
   const bareNodeCommandReferences = windows
-    ? 0 // On Windows `node` on the session PATH is the expected form, not a gap.
+    ? 0 // On Windows `node` (or `& node`) on the session PATH is the expected form, not a gap.
     : uniqueCommands.filter((command) => /^node(?:\s|$)/.test(command.trim())).length;
   const warnings = [];
   if (claudeAdapterReferences > 0) warnings.push('claude-adapter-hook-command');
