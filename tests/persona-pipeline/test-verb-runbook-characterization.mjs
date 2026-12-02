@@ -50,7 +50,8 @@ describe('verb runbook characterization (PC2a2 T0)', () => {
       // C109: the start resume refuses a terminal start workflow (--require-open).
       // C133: the profiled resume's profile from a checked word, not text in double quotes.
       // C73: decide resolves its arguments before any workflow write.
-      ok(/^(?:PC2(?:a[234]|b)|PC3b?|ADR-0067-WP|CP|C130|C120|R4|HP|VR|C73|C109|C133|C163|C175|C176) /.test(d.why), `${d.where}: a change with its reason`);
+      // ADR-0072: a critique's outcome, checked and staged before settle.
+      ok(/^(?:PC2(?:a[234]|b)|PC3b?|ADR-0067-WP|CP|C130|C120|R4|HP|VR|C73|C109|C133|C163|C175|C176|ADR-0072) /.test(d.why), `${d.where}: a change with its reason`);
       if (structural) ok(STRUCTURAL_OPS.includes(d.op), `${d.where}: a known op`);
       else ok(typeof d.from === 'string' && typeof d.to === 'string' && d.from !== d.to && d.from.length > 0, `${d.where}: a string change`);
     }

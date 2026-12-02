@@ -167,6 +167,34 @@ another round (`NEXT_STEP_KIND` `verb`), or whose request's `on_pass` is a
 verb, stops it with nothing written. Such a critique ends on the owner gate
 `critique-cap`, or with `commit` when no CRITICAL or MAJOR finding is open.
 
+In a critique under an autopilot run, finish-verb also records the critique's
+outcome (ADR-0072 groundwork), in the same write as the round count and the
+next step, whatever form that write takes: the counts of CRITICAL and MAJOR
+findings left open and each deferred finding with its known limit, from a
+source the scripts read, never from the note. For a document (critique-scope
+recorded the review ledger) the ledger is that source, and you write nothing.
+For any other deliverable, write `critique-findings.json` in the text
+directory with your file-writing tool:
+`{"findings": [{"id", "severity", "state", "limit"?, "conflict"?, "veto"?, "recurring"?}]}`,
+one entry per CRITICAL or MAJOR finding this critique judged (`state` `open`,
+`deferred` with its one-line known `limit`, or `resolved`); MINOR and
+SUGGESTION ones may be left out, and an empty list says none is open. Keep a
+finding's id across rounds: `state.mjs critique-outcome --workflow-path
+"$ACTIVE"` lists the ids an earlier critique deferred (`prior_deferred`), and a
+new finding takes `C<round>-F<n>`. A deferred finding the file leaves out stays
+deferred; only a MAJOR is deferred, and only from the subtask's second
+critique, never one a peer contested, a veto gate raised or a refine already
+addressed. The block checks the file before settle (`critique-outcome-check`),
+refusing one finish-verb would refuse (fix it and run the block again), stages
+it with the settled run and the review ledger as it read it in the operation
+directory (`OP_DIR`), where finish-verb reads it, and then keeps its sha256 in
+the text directory (`finalize-outcome.json`) so a rerun takes the same file.
+For a run that never launched, the check first registers its attempt, so an
+earlier attempt's outcome stops vouching even when the check refuses. With no
+file and no ledger the outcome is recorded `unrecorded`, and with a run that
+never launched for a reason other than `local-only` (`NO_RUN_REASON`) it is
+recorded `unreviewed`: a reader takes both as unknown.
+
 {{/capability}}
 An owner gate named in `OWNER_GATE`, where the block has one, beside `VERDICT`
 `conflict` stops the block before any write: the conflict ends on its own
@@ -476,6 +504,45 @@ if [ {{verb}} = critique ] && [ -z "$OWNER_GATE" ] && [ "$VERDICT" != conflict ]
 fi
 {{/capability}}
 {{#capability dispatch_target}}
+# ADR-0072 groundwork — a critique's outcome, checked before settle, the first
+# write, by a state.mjs that names the check. The findings file the agent
+# wrote (critique-findings.json; none for a document, whose review ledger
+# records it) is read once for its sha256, which the check takes, so the bytes
+# it checks and stages are those; it refuses a file finish-verb would refuse,
+# and stages it with this critique run and the run this block settles in
+# OP_DIR, where finish-verb, the last write, whatever form it takes, reads the
+# input staged for the run this block names (--staged-*), no other.
+# Only once the check passed is the digest kept in TEXT_DIR
+# (finalize-outcome.json, null for no file), so a file it refused can be fixed
+# in the same TEXT_DIR, and a rerun after a write takes the same file: one
+# added, removed or changed since (exit 3) stops it.
+if [ {{verb}} = critique ] && grep -q -e "'critique-outcome-check'" "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" 2>/dev/null; then
+  FINDINGS_FILE=''
+  if [ -e "$TEXT_DIR/critique-findings.json" ] || [ -L "$TEXT_DIR/critique-findings.json" ]; then
+    FINDINGS_FILE="$TEXT_DIR/critique-findings.json"
+  fi
+  FINDINGS_SHA="$(node -e 'const [rec,f]=process.argv.slice(1);const fs=require("fs");let now=null;try{now=require("crypto").createHash("sha256").update(fs.readFileSync(f)).digest("hex")}catch(e){if(!(e&&e.code==="ENOENT"))process.exit(1)}let m;try{m=JSON.parse(fs.readFileSync(rec,"utf8"))}catch(e){if(!(e&&e.code==="ENOENT"))process.exit(7);process.stdout.write(now??"");process.exit(0)}if(m===null||typeof m!=="object"||!(m.findings_sha256===null||typeof m.findings_sha256==="string"&&/^[0-9a-f]{64}$/.test(m.findings_sha256)))process.exit(7);if(m.findings_sha256!==now)process.exit(3);process.stdout.write(now??"")' "$TEXT_DIR/finalize-outcome.json" "$TEXT_DIR/critique-findings.json")" && PIN_RC=0 || PIN_RC=$?
+  case "$PIN_RC" in
+    0) ;;
+    3) echo "✗ finalize-outcome.json in TEXT_DIR ($TEXT_DIR), left by an earlier run of this block, keeps another findings file than critique-findings.json there gives now (it was added, removed or changed since); nothing was written. Put the file back as it was, or finalize from a fresh TEXT_DIR." >&2; exit 1 ;;
+    7) echo "✗ finalize-outcome.json in TEXT_DIR ($TEXT_DIR) is malformed; nothing was written. Use a fresh TEXT_DIR for each finalize." >&2; exit 1 ;;
+    *) echo "✗ Could not read critique-findings.json, or keep its digest as finalize-outcome.json, in TEXT_DIR ($TEXT_DIR); nothing was written." >&2; exit 1 ;;
+  esac
+  # A run that never launched is named by the key and type its settle derives
+  # its attempt id from (TEXT_DIR, ATTEMPT_TYPE), so the outcome binds that
+  # attempt and no other.
+  set --
+  [ -n "$RUN_ID" ] || set -- --settled-attempt-key "$TEXT_DIR" --settled-attempt-type "$ATTEMPT_TYPE"
+  node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" critique-outcome-check \
+    --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
+    --findings-file "$FINDINGS_FILE" --findings-sha256 "$FINDINGS_SHA" \
+    --settled-run-id "$RUN_ID" --stage-dir "$OP_DIR" "$@" > /dev/null \
+    || { echo "✗ The last write would refuse critique-findings.json in TEXT_DIR ($TEXT_DIR), for the reason above; nothing was written. Fix the file (or remove it for a document, whose outcome the review ledger records), and run this block again." >&2; exit 1; }
+  node -e 'const [rec,sha]=process.argv.slice(1);const fs=require("fs");const want=sha===""?null:sha;try{fs.writeFileSync(rec,JSON.stringify({findings_sha256:want})+"\n",{flag:"wx"});process.exit(0)}catch(e){if(!(e&&e.code==="EEXIST"))process.exit(1)}let m;try{m=JSON.parse(fs.readFileSync(rec,"utf8"))}catch{process.exit(1)}process.exit(m!==null&&typeof m==="object"&&m.findings_sha256===want?0:1)' "$TEXT_DIR/finalize-outcome.json" "$FINDINGS_SHA" \
+    || { echo "✗ Could not keep the digest of critique-findings.json as finalize-outcome.json in TEXT_DIR ($TEXT_DIR), or another run of this block kept another one there meanwhile; nothing was written. Finalize from a fresh TEXT_DIR." >&2; exit 1; }
+fi
+{{/capability}}
+{{#capability dispatch_target}}
 # The verify form, kept in TEXT_DIR (finalize-verify.json: the request's
 # sha256, or null for the verb form) after every check above: a rerun takes
 # the same form, and a request added, removed or changed since (exit 3) stops
@@ -564,6 +631,7 @@ if [ "$RECORDED" != conflict ]; then
     node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" finish-verb \
       --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
       --operation-dir "$OP_DIR" \
+      --staged-run-id "$RUN_ID" --staged-attempt-key "$TEXT_DIR" --staged-attempt-type "$ATTEMPT_TYPE" \
       --next-action-file "$TEXT_DIR/next-action.txt" \
       --next-step-kind owner-decision --next-step-confidence "$CONFIDENCE" \
       --owner-gate "$OWNER_GATE" --owner-gate-anchor "$OWNER_GATE_ANCHOR" || exit $?
@@ -579,6 +647,7 @@ if [ "$RECORDED" != conflict ]; then
     node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" finish-verb \
       --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
       --operation-dir "$OP_DIR" \
+      --staged-run-id "$RUN_ID" --staged-attempt-key "$TEXT_DIR" --staged-attempt-type "$ATTEMPT_TYPE" \
       --next-action-file "$TEXT_DIR/next-action.txt" \
       --next-step-kind "$NEXT_STEP_KIND" --next-step-confidence "$CONFIDENCE" || exit $?
   elif [ -z "$VERIFY_FORM" ]; then
@@ -613,6 +682,7 @@ if [ "$RECORDED" != conflict ]; then
     --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
   {{#capability dispatch_target}}
     --operation-dir "$OP_DIR" \
+    --staged-run-id "$RUN_ID" --staged-attempt-key "$TEXT_DIR" --staged-attempt-type "$ATTEMPT_TYPE" \
   {{/capability}}
     --next-action-file "$TEXT_DIR/next-action.txt" \
     --next-step-kind verb --next-step-verb {{next_verb}} \
@@ -629,6 +699,7 @@ if [ "$RECORDED" != conflict ]; then
     node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" finish-verb \
       --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
       --operation-dir "$OP_DIR" \
+      --staged-run-id "$RUN_ID" --staged-attempt-key "$TEXT_DIR" --staged-attempt-type "$ATTEMPT_TYPE" \
       --next-action-file "$TEXT_DIR/next-action.txt" \
       --next-step-kind verify --next-step-confidence "$CONFIDENCE" \
       --verify-request-file "$VERIFY_FILE" || exit $?
@@ -646,6 +717,7 @@ else
     --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
   {{#capability dispatch_target}}
     --operation-dir "$OP_DIR" \
+    --staged-run-id "$RUN_ID" --staged-attempt-key "$TEXT_DIR" --staged-attempt-type "$ATTEMPT_TYPE" \
   {{/capability}}
     --next-action "Owner decision, after a bounded consensus round: $PROPOSED" \
     --next-step-kind owner-decision --next-step-confidence "$CONFIDENCE" \

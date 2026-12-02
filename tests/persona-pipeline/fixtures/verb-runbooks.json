@@ -9262,6 +9262,501 @@
         ]
       },
       "why": "C73 the resolve call now runs right after Phase 0's read (find-active, autopilot-preflight) and before the bootstrap create and the resume append."
+    },
+    {
+      "op": "insert-call",
+      "where": "call:state.mjs critique-cap-check",
+      "from": "peer-runner.mjs settle",
+      "to": {
+        "script": "state.mjs",
+        "sub": "critique-outcome-check",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--findings-file",
+            ""
+          ],
+          [
+            "--findings-sha256",
+            "$FINDINGS_SHA"
+          ],
+          [
+            "--settled-run-id",
+            "$RUN_ID"
+          ],
+          [
+            "--stage-dir",
+            "<the operation directory the Phase 0 block printed as OP_DIR; empty when it printed none>"
+          ],
+          [
+            null,
+            "$@"
+          ]
+        ]
+      },
+      "runbooks": [
+        "engineer/critique",
+        "engineer/decide",
+        "engineer/investigate"
+      ],
+      "why": "ADR-0072 groundwork: with dispatch_target on, the consensus finalize checks a critique's findings file before settle and stages it with the settled run in the operation directory, where finish-verb records the outcome; the check runs in critique only (its guard names the verb), and names a run that never launched by its attempt key and type (\"$@\")."
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#1:--staged-run-id",
+      "from": "--operation-dir",
+      "to": "$RUN_ID",
+      "why": "ADR-0072 groundwork: finish-verb takes the critique outcome input staged for the attempt its finalize settled, named by the run id, or by the no-run attempt key and type, never another finalize's"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#1:--staged-attempt-key",
+      "from": "--staged-run-id",
+      "to": "<directory from step 1>",
+      "why": "ADR-0072 groundwork: the no-run attempt key the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#1:--staged-attempt-type",
+      "from": "--staged-attempt-key",
+      "to": "review",
+      "why": "ADR-0072 groundwork: the no-run attempt type the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#2:--staged-run-id",
+      "from": "--operation-dir",
+      "to": "$RUN_ID",
+      "why": "ADR-0072 groundwork: finish-verb takes the critique outcome input staged for the attempt its finalize settled, named by the run id, or by the no-run attempt key and type, never another finalize's"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#2:--staged-attempt-key",
+      "from": "--staged-run-id",
+      "to": "<directory from step 1>",
+      "why": "ADR-0072 groundwork: the no-run attempt key the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#2:--staged-attempt-type",
+      "from": "--staged-attempt-key",
+      "to": "review",
+      "why": "ADR-0072 groundwork: the no-run attempt type the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#3:--staged-run-id",
+      "from": "--operation-dir",
+      "to": "$RUN_ID",
+      "why": "ADR-0072 groundwork: finish-verb takes the critique outcome input staged for the attempt its finalize settled, named by the run id, or by the no-run attempt key and type, never another finalize's"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#3:--staged-attempt-key",
+      "from": "--staged-run-id",
+      "to": "<directory from step 1>",
+      "why": "ADR-0072 groundwork: the no-run attempt key the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#3:--staged-attempt-type",
+      "from": "--staged-attempt-key",
+      "to": "review",
+      "why": "ADR-0072 groundwork: the no-run attempt type the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#4:--staged-run-id",
+      "from": "--operation-dir",
+      "to": "$RUN_ID",
+      "why": "ADR-0072 groundwork: finish-verb takes the critique outcome input staged for the attempt its finalize settled, named by the run id, or by the no-run attempt key and type, never another finalize's"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#4:--staged-attempt-key",
+      "from": "--staged-run-id",
+      "to": "<directory from step 1>",
+      "why": "ADR-0072 groundwork: the no-run attempt key the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#4:--staged-attempt-type",
+      "from": "--staged-attempt-key",
+      "to": "review",
+      "why": "ADR-0072 groundwork: the no-run attempt type the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#5:--staged-run-id",
+      "from": "--operation-dir",
+      "to": "$RUN_ID",
+      "why": "ADR-0072 groundwork: finish-verb takes the critique outcome input staged for the attempt its finalize settled, named by the run id, or by the no-run attempt key and type, never another finalize's"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#5:--staged-attempt-key",
+      "from": "--staged-run-id",
+      "to": "<directory from step 1>",
+      "why": "ADR-0072 groundwork: the no-run attempt key the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#5:--staged-attempt-type",
+      "from": "--staged-attempt-key",
+      "to": "review",
+      "why": "ADR-0072 groundwork: the no-run attempt type the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#1:--staged-run-id",
+      "from": "--operation-dir",
+      "to": "$RUN_ID",
+      "why": "ADR-0072 groundwork: finish-verb takes the critique outcome input staged for the attempt its finalize settled, named by the run id, or by the no-run attempt key and type, never another finalize's"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#1:--staged-attempt-key",
+      "from": "--staged-run-id",
+      "to": "<directory from step 1>",
+      "why": "ADR-0072 groundwork: the no-run attempt key the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#1:--staged-attempt-type",
+      "from": "--staged-attempt-key",
+      "to": "brainstorm",
+      "why": "ADR-0072 groundwork: the no-run attempt type the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#2:--staged-run-id",
+      "from": "--operation-dir",
+      "to": "$RUN_ID",
+      "why": "ADR-0072 groundwork: finish-verb takes the critique outcome input staged for the attempt its finalize settled, named by the run id, or by the no-run attempt key and type, never another finalize's"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#2:--staged-attempt-key",
+      "from": "--staged-run-id",
+      "to": "<directory from step 1>",
+      "why": "ADR-0072 groundwork: the no-run attempt key the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#2:--staged-attempt-type",
+      "from": "--staged-attempt-key",
+      "to": "brainstorm",
+      "why": "ADR-0072 groundwork: the no-run attempt type the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#3:--staged-run-id",
+      "from": "--operation-dir",
+      "to": "$RUN_ID",
+      "why": "ADR-0072 groundwork: finish-verb takes the critique outcome input staged for the attempt its finalize settled, named by the run id, or by the no-run attempt key and type, never another finalize's"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#3:--staged-attempt-key",
+      "from": "--staged-run-id",
+      "to": "<directory from step 1>",
+      "why": "ADR-0072 groundwork: the no-run attempt key the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#3:--staged-attempt-type",
+      "from": "--staged-attempt-key",
+      "to": "brainstorm",
+      "why": "ADR-0072 groundwork: the no-run attempt type the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#4:--staged-run-id",
+      "from": "--operation-dir",
+      "to": "$RUN_ID",
+      "why": "ADR-0072 groundwork: finish-verb takes the critique outcome input staged for the attempt its finalize settled, named by the run id, or by the no-run attempt key and type, never another finalize's"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#4:--staged-attempt-key",
+      "from": "--staged-run-id",
+      "to": "<directory from step 1>",
+      "why": "ADR-0072 groundwork: the no-run attempt key the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#4:--staged-attempt-type",
+      "from": "--staged-attempt-key",
+      "to": "brainstorm",
+      "why": "ADR-0072 groundwork: the no-run attempt type the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#5:--staged-run-id",
+      "from": "--operation-dir",
+      "to": "$RUN_ID",
+      "why": "ADR-0072 groundwork: finish-verb takes the critique outcome input staged for the attempt its finalize settled, named by the run id, or by the no-run attempt key and type, never another finalize's"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#5:--staged-attempt-key",
+      "from": "--staged-run-id",
+      "to": "<directory from step 1>",
+      "why": "ADR-0072 groundwork: the no-run attempt key the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#5:--staged-attempt-type",
+      "from": "--staged-attempt-key",
+      "to": "brainstorm",
+      "why": "ADR-0072 groundwork: the no-run attempt type the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#1:--staged-run-id",
+      "from": "--operation-dir",
+      "to": "$RUN_ID",
+      "why": "ADR-0072 groundwork: finish-verb takes the critique outcome input staged for the attempt its finalize settled, named by the run id, or by the no-run attempt key and type, never another finalize's"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#1:--staged-attempt-key",
+      "from": "--staged-run-id",
+      "to": "<directory from step 1>",
+      "why": "ADR-0072 groundwork: the no-run attempt key the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#1:--staged-attempt-type",
+      "from": "--staged-attempt-key",
+      "to": "investigate",
+      "why": "ADR-0072 groundwork: the no-run attempt type the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#2:--staged-run-id",
+      "from": "--operation-dir",
+      "to": "$RUN_ID",
+      "why": "ADR-0072 groundwork: finish-verb takes the critique outcome input staged for the attempt its finalize settled, named by the run id, or by the no-run attempt key and type, never another finalize's"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#2:--staged-attempt-key",
+      "from": "--staged-run-id",
+      "to": "<directory from step 1>",
+      "why": "ADR-0072 groundwork: the no-run attempt key the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#2:--staged-attempt-type",
+      "from": "--staged-attempt-key",
+      "to": "investigate",
+      "why": "ADR-0072 groundwork: the no-run attempt type the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#3:--staged-run-id",
+      "from": "--operation-dir",
+      "to": "$RUN_ID",
+      "why": "ADR-0072 groundwork: finish-verb takes the critique outcome input staged for the attempt its finalize settled, named by the run id, or by the no-run attempt key and type, never another finalize's"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#3:--staged-attempt-key",
+      "from": "--staged-run-id",
+      "to": "<directory from step 1>",
+      "why": "ADR-0072 groundwork: the no-run attempt key the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#3:--staged-attempt-type",
+      "from": "--staged-attempt-key",
+      "to": "investigate",
+      "why": "ADR-0072 groundwork: the no-run attempt type the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#4:--staged-run-id",
+      "from": "--operation-dir",
+      "to": "$RUN_ID",
+      "why": "ADR-0072 groundwork: finish-verb takes the critique outcome input staged for the attempt its finalize settled, named by the run id, or by the no-run attempt key and type, never another finalize's"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#4:--staged-attempt-key",
+      "from": "--staged-run-id",
+      "to": "<directory from step 1>",
+      "why": "ADR-0072 groundwork: the no-run attempt key the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#4:--staged-attempt-type",
+      "from": "--staged-attempt-key",
+      "to": "investigate",
+      "why": "ADR-0072 groundwork: the no-run attempt type the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#5:--staged-run-id",
+      "from": "--operation-dir",
+      "to": "$RUN_ID",
+      "why": "ADR-0072 groundwork: finish-verb takes the critique outcome input staged for the attempt its finalize settled, named by the run id, or by the no-run attempt key and type, never another finalize's"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#5:--staged-attempt-key",
+      "from": "--staged-run-id",
+      "to": "<directory from step 1>",
+      "why": "ADR-0072 groundwork: the no-run attempt key the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "add-flag",
+      "where": "call:state.mjs finish-verb#5:--staged-attempt-type",
+      "from": "--staged-attempt-key",
+      "to": "investigate",
+      "why": "ADR-0072 groundwork: the no-run attempt type the staged input is named by"
     }
   ],
   "runbooks": {

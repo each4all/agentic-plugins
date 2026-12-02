@@ -551,8 +551,8 @@ export const MUTATIONS = [
   },
   {
     id: 'N23', file: STATE, tests: [T_LIFE],
-    from: ' bound: false, mark: undefined });\n  operation.inLock(frontmatter);\n',
-    to: ' bound: false, mark: undefined });\n',
+    from: "  if (verb === 'critique') beginCritiqueOutcome(frontmatter, body, { env, host, now });\n  operation.inLock(frontmatter);\n",
+    to: "  if (verb === 'critique') beginCritiqueOutcome(frontmatter, body, { env, host, now });\n",
     why: "a bootstrap's operation is published but never on the child",
     killed_by: /the bootstrap opens it on the child and finish-verb closes it, publishing nothing/,
   },
@@ -628,8 +628,8 @@ export const MUTATIONS = [
   },
   {
     id: 'N34', file: 'plugins/engineer/commands/decide.md', tests: [T_LIFE],
-    from: '    --operation-dir "$OP_DIR" \\\n    --next-action "Owner decision, after a bounded consensus round: $PROPOSED" \\\n',
-    to: '    --next-action "Owner decision, after a bounded consensus round: $PROPOSED" \\\n',
+    from: '    --operation-dir "$OP_DIR" \\\n    --staged-run-id "$RUN_ID" --staged-attempt-key "$TEXT_DIR" --staged-attempt-type "$ATTEMPT_TYPE" \\\n    --next-action "Owner decision, after a bounded consensus round: $PROPOSED" \\\n',
+    to: '    --staged-run-id "$RUN_ID" --staged-attempt-key "$TEXT_DIR" --staged-attempt-type "$ATTEMPT_TYPE" \\\n    --next-action "Owner decision, after a bounded consensus round: $PROPOSED" \\\n',
     why: "a verb that ends on its conflict gate leaves its operation open",
     killed_by: /the verb runbooks carry the operation directory \(N4\) > engineer\/decide/,
   },

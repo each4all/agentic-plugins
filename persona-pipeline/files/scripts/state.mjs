@@ -57,6 +57,7 @@ import {
   mkdir,
   open,
   lstat,
+  link,
 } from 'node:fs/promises';
 import { closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -76,6 +77,21 @@ import { assertSafePath } from './validate-commit.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
 import { capabilityOn, commandPrefix, loadPersona, personaName, personaOrRefuse, stateDirRel } from './lib/persona.mjs';
 import { captureWorkingTree } from './lib/peer-snapshot.mjs';
+import {
+  CRITIQUE_OUTCOME_KEY,
+  CRITIQUE_FINDINGS_MAX_BYTES,
+  CRITIQUE_OUTCOME_MAX_BYTES,
+  CritiqueOutcomeError,
+  critiqueAttemptVouches,
+  critiqueOutcomeProblem,
+  currentCritiqueOutcome,
+  latestCritiqueAttempt,
+  decodeCritiqueOutcome,
+  encodeCritiqueOutcome,
+  parseCritiqueFindings,
+  projectFindings,
+  projectLedger,
+} from './lib/critique-outcome.mjs';
 import {
   REVIEW_ACCEPTANCE_KEY,
   REVIEW_ATTEMPTS_KEY,
@@ -498,7 +514,19 @@ const SYNTHESIZED_REVIEW_OUTCOMES = new Set(['passed', 'concerns', 'conflict']);
  * unavailable with no run), is a local synthesis and counts; so is a workflow
  * with no closed attempt recorded, or a record this reader cannot use.
  */
-function critiqueAttemptFailed(frontmatter) {
+function critiqueAttemptFailed(frontmatter, identity) {
+  // ADR-0072 groundwork — when this critique run recorded where its attempts
+  // begin (beginCritiqueOutcome), its attempt is the one its outcome binds:
+  // the last closed critique attempt listed after that point, by place, so
+  // the count and the outcome judge the same attempt.
+  const outcome = decodeCritiqueOutcome(frontmatter[CRITIQUE_OUTCOME_KEY]);
+  if (outcome.state === 'ok' && outcome.doc.run === identity && outcome.doc.since !== null) {
+    const run = critiqueRunAttempts(frontmatter, outcome.doc.since);
+    if (run !== null) {
+      const last = run.filter((a) => a.state === 'closed').at(-1);
+      return last !== undefined && typeof last.run_id === 'string' && !SYNTHESIZED_REVIEW_OUTCOMES.has(last.outcome);
+    }
+  }
   const { doc } = decodeReviewAttempts(frontmatter[REVIEW_ATTEMPTS_KEY]);
   let latest;
   for (const a of doc?.attempts ?? []) {
@@ -526,7 +554,7 @@ export function critiqueRounds(frontmatter, body, { assumeCounted = false } = {}
   const limit = frontmatter.critique_round_limit ?? CRITIQUE_CAP_DEFAULT;
   const critique = frontmatter.verb === 'critique';
   const identity = critique ? critiqueRunIdentity(frontmatter, body) : 0;
-  const pending = critique && identity > entry && (assumeCounted || !critiqueAttemptFailed(frontmatter));
+  const pending = critique && identity > entry && (assumeCounted || !critiqueAttemptFailed(frontmatter, identity));
   const after = rounds + (pending ? 1 : 0);
   return { critique, rounds, entry, limit, identity, pending, rounds_after: after, at_cap: critique && after >= limit };
 }
@@ -588,6 +616,708 @@ export async function critiqueCapCheck({ workflowPath, host = 'claude', nextStep
   return {
     rounds: r.rounds, rounds_after: r.rounds_after, limit: r.limit, at_cap: r.at_cap,
     enforced: autopilot && capabilityOn('dispatch_target'), refusal,
+  };
+}
+
+// -----------------------------------------------------------------------------
+// ADR-0072 groundwork — the critique's structured outcome (lib/critique-outcome.mjs).
+// A critique's finish-verb under an autopilot run records it in the same locked
+// write as the round count and the next step, from the findings file the
+// runbook wrote (a code deliverable) or the review ledger (a document), never
+// from the note's prose. Only under an autopilot run, only for a workflow
+// whose verb is critique, only with dispatch_target on: interactively, on
+// Codex and in a persona with dispatch_target off nothing is written.
+
+// Where the critique run beginning in this write starts among the review
+// attempts (the record's `since`): after the attempt listed last now, or
+// after none. Null when the document cannot be read: no attempt is bound.
+// `truncated` is the count of attempts compaction had dropped then: one
+// dropped since (an open attempt of the earlier run among them, which a late
+// settle would add back after this point) leaves this run's attempts unknown.
+// `orphans` are the run ids of the critique review results with no attempt
+// then, which a reader passes over (a set, never a place in the list:
+// retention sorts the rows by completion); `gaps`, the coverage reasons a
+// reader of the attempts document saw then, the ones a writer would note at
+// its next write included, so a historical gap noted during the run is not
+// news.
+function critiqueRunSince(frontmatter) {
+  const decoded = decodeReviewAttempts(frontmatter[REVIEW_ATTEMPTS_KEY]);
+  if (decoded.state !== 'ok' && decoded.state !== 'absent') return null;
+  const rows = Array.isArray(frontmatter.ensemble_results) ? frontmatter.ensemble_results : [];
+  const ids = new Set((decoded.doc?.attempts ?? []).flatMap((a) => [a.id, a.run_id]));
+  const orphans = [...new Set(rows.filter((r) => r?.phase === 'critique' && isReviewType(r.ensemble_type) && !ids.has(r.run_id)).map((r) => r.run_id))].sort();
+  if (orphans.length > 64 || orphans.some((id) => !isReviewAttemptId(id))) return null;
+  return {
+    after: decoded.doc?.attempts.at(-1)?.id ?? null,
+    truncated: decoded.doc?.coverage.truncated ?? 0,
+    orphans,
+    gaps: [...new Set([
+      ...projectReviewOutcomes(frontmatter, { cap: ENSEMBLE_RESULTS_RETENTION_CAP }).coverage.reasons,
+      // A review result with no attempt, which the first writer of this
+      // release notes as missing-outcome, the attempts document absent too.
+      ...(rows.some((r) => r !== null && typeof r === 'object' && isReviewType(r.ensemble_type) && !ids.has(r.run_id)) ? ['missing-outcome'] : []),
+    ])].sort(),
+  };
+}
+
+/**
+ * In the write that begins a critique run (a create or append that names the
+ * critique verb), under an autopilot run only: record that run's outcome as
+ * not yet recorded, with where its review attempts begin (`since`), the
+ * deferred findings of the record it replaces carried in. The attempts a
+ * finish of this run binds are the critique attempts listed after `since`,
+ * by their place in the list, never by a time. A later-version record is
+ * preserved.
+ */
+function beginCritiqueOutcome(frontmatter, body, { env, host, now }) {
+  if (!autopilotMode({ env, host }).active || !capabilityOn('dispatch_target')) return;
+  if (frontmatter.verb !== 'critique') return;
+  const existing = decodeCritiqueOutcome(frontmatter[CRITIQUE_OUTCOME_KEY]);
+  if (existing.state === 'later-version') return;
+  const r = critiqueRounds(frontmatter, body);
+  const step = env?.AGENTIC_AUTOPILOT_STEP;
+  frontmatter[CRITIQUE_OUTCOME_KEY] = encodeCritiqueOutcome({
+    v: 1,
+    run: r.identity,
+    attempt: isAutopilotRun(env) ? { run_id: env.AGENTIC_AUTOPILOT, ...(/^[1-9][0-9]{0,8}$/.test(step ?? '') ? { step: Number(step) } : {}) } : null,
+    round: r.rounds,
+    limit: r.limit,
+    status: 'unrecorded',
+    source: null,
+    review_attempt: null,
+    settled_run_id: null,
+    findings_digest: null,
+    open_critical: null,
+    open_major: null,
+    deferred: existing.state === 'ok' ? existing.doc.deferred : [],
+    tree: null,
+    since: critiqueRunSince(frontmatter),
+    recorded_at: isoUtc(now),
+  });
+}
+
+// The critique attempts of the run in progress: those listed after the
+// record's `since`, in their order; null when they cannot be told (no
+// `since`, an attempt document this reader cannot read, an attempt dropped
+// by compaction since the run began, or the attempt `since` names no longer
+// listed).
+function critiqueRunAttempts(frontmatter, since) {
+  if (since === null || since === undefined) return null;
+  const decoded = decodeReviewAttempts(frontmatter[REVIEW_ATTEMPTS_KEY]);
+  if (decoded.state !== 'ok' && decoded.state !== 'absent') return null;
+  if ((decoded.doc?.coverage.truncated ?? 0) !== since.truncated) return null;
+  const all = decoded.doc?.attempts ?? [];
+  let from = 0;
+  if (since.after !== null) {
+    const i = all.findIndex((a) => a.id === since.after);
+    if (i === -1) return null;
+    from = i + 1;
+  }
+  return all.slice(from).filter((a) => a?.phase === 'critique');
+}
+
+/**
+ * The attempt a critique's finalize settled, or null: always the critique
+ * attempt of this run listed last, closed, and the one the finalize names
+ * (`settledRunId`: its run id; '' with `attemptId`, the no-run attempt its
+ * settle derived from the finalize's key; anything else binds none). An earlier attempt (a finish replayed after a retry was
+ * registered) binds nothing. `preflight`, the check before settle: the
+ * attempt the run id names may still be open, and stands for its settlement;
+ * a no-run attempt is not registered yet, and a placeholder stands for it.
+ */
+function settledCritiqueAttempt(runAttempts, settledRunId, { preflight = false, attemptId } = {}) {
+  if (runAttempts === null) return null;
+  const latest = runAttempts.at(-1) ?? null;
+  const launched = typeof settledRunId === 'string' && settledRunId !== '';
+  if (preflight) {
+    if (!launched) {
+      // A no-run attempt whose id the finalize derived (its attempt key):
+      // already settled, a rerun, it is taken as it is.
+      if (attemptId !== undefined && latest?.id === attemptId && latest.state === 'closed') return latest;
+      return { id: attemptId ?? 'pending-settle', outcome: 'passed', tree: null, placeholder: true };
+    }
+    if (latest === null || latest.run_id !== settledRunId) return null;
+    return latest.state === 'closed' ? latest : { ...latest, state: 'closed', outcome: 'passed', tree: null, placeholder: true };
+  }
+  if (latest === null || latest.state !== 'closed') return null;
+  // A launched attempt is registered at dispatch, before `since` for an
+  // earlier run's: one with no registration recorded (its pending write
+  // failed, or an earlier run's settled late) cannot be placed in this run.
+  if (launched) return latest.run_id === settledRunId && typeof latest.registered_at === 'string' ? latest : null;
+  // A run that never launched binds only the attempt the finalize named by
+  // its key (attemptId); a finish that names no settled attempt binds none.
+  if (settledRunId === '' && attemptId !== undefined) return latest.id === attemptId && typeof latest.run_id !== 'string' ? latest : null;
+  return null;
+}
+
+// The id peer-runner.mjs settle gives the attempt of a review that launched
+// no run (its no-run attempt), derived from the same parts: the workflow, the
+// phase, the type and the attempt key (the finalize's TEXT_DIR), each path by
+// its physical identity.
+function noRunAttemptId(workflowPath, phase, ensembleType, attemptKey) {
+  const physical = (p) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return resolvePath(p);
+    }
+  };
+  const digest = createHash('sha256').update([physical(workflowPath), phase, ensembleType, physical(attemptKey)].join('\0')).digest('hex').slice(0, 16);
+  return `${ensembleType}-norun-${digest}`;
+}
+
+// Whether the review ledger's generation `gen` holds the findings of
+// `attempt`: opened after every earlier attempt of this run was registered
+// and closed, strictly (times are to the second, so a tie binds nothing), and
+// so for this attempt alone; opened before the attempt was registered,
+// strictly too (critique-scope runs before the dispatch, and a generation
+// opened in the dispatch's second may be another critique-scope's, opened
+// after it); closed after it was registered,
+// strictly, and no later than it was settled. A retry that reuses the
+// generation of an earlier attempt (no critique-scope of its own) is not bound
+// to it, whoever closed it.
+function ledgerGenerationOf(gen, attempt, runAttempts) {
+  if (gen?.state !== 'closed' || typeof gen.closed_at !== 'string' || typeof gen.opened_at !== 'string') return false;
+  // A launched attempt is registered at dispatch: one with no registration
+  // recorded (its pending write failed) cannot be placed against the
+  // generation, and binds none.
+  if (typeof attempt.run_id === 'string' && typeof attempt.registered_at !== 'string') return false;
+  if (typeof attempt.registered_at === 'string') {
+    if (!(gen.opened_at < attempt.registered_at) || !(gen.closed_at > attempt.registered_at)) return false;
+  }
+  if (!attempt.placeholder && typeof attempt.recorded_at === 'string' && !(gen.closed_at <= attempt.recorded_at)) return false;
+  for (const a of runAttempts) {
+    if (a.id === attempt.id) continue;
+    for (const t of [a.registered_at, a.recorded_at]) if (typeof t === 'string' && !(gen.opened_at > t)) return false;
+  }
+  return true;
+}
+
+// The review ledger as a critique's outcome reads it, holding the lock:
+// `{ state: 'none' | 'ok' | 'unreadable', ledger }`.
+async function critiqueOutcomeLedger(workflowPath, frontmatter) {
+  const paths = reviewLedgerPaths(workflowPath, frontmatter.workflow_id);
+  if (paths === null) return { state: 'none', ledger: null };
+  try {
+    const ledger = await readReviewLedger(paths, frontmatter.workflow_id);
+    return ledger === null ? { state: 'none', ledger: null } : { state: 'ok', ledger };
+  } catch (err) {
+    if (err instanceof ReviewScopeError || err?.code === 'EISDIR') return { state: 'unreadable', ledger: null };
+    throw err;
+  }
+}
+
+// The review ledger as a critique's preflight checked it, which its stage
+// keeps and the finish compares under its lock (C2-F3): the ledger id, its
+// last generation and the sha256 of its findings, or null with no ledger read.
+function critiqueLedgerPin(ledger) {
+  if (ledger?.state !== 'ok') return null;
+  const gen = ledger.ledger.generations.at(-1);
+  if (!gen) return null;
+  return {
+    id: ledger.ledger.ledger_id,
+    generation: gen.id,
+    // A generation still open at the check is not the one it checked, even
+    // when it closes later with the same findings.
+    state: gen.state,
+    closed_at: typeof gen.closed_at === 'string' ? gen.closed_at : null,
+    // The tree the record would publish, as the check read it.
+    tree: typeof gen.tree === 'string' ? gen.tree : null,
+    head: typeof gen.head === 'string' ? gen.head : null,
+    digest: createHash('sha256').update(canonicalJson(ledger.ledger.findings ?? [])).digest('hex'),
+  };
+}
+const samePin = (a, b) => a !== null && b !== null && a.id === b.id && a.generation === b.generation
+  && a.state === b.state && a.closed_at === b.closed_at && a.tree === b.tree && a.head === b.head && a.digest === b.digest;
+
+/**
+ * The outcome a critique's finish-verb would record, from the workflow as
+ * this read holds it (pure): `{ write, raw, doc, reason }`, `write` false
+ * when nothing is to be written (no autopilot critique, a later-version
+ * record preserved, the same record already stored). `input`:
+ * `{ findings: {findings, digest} | null, settledRunId?: string }`; `ledger`,
+ * critiqueOutcomeLedger's read; `assumeSettled`, the preflight's view before
+ * settle, which binds a placeholder attempt and takes the run as counted.
+ * Throws CritiqueOutcomeError for what the finalize must not write: a
+ * findings file beside this critique's ledger, another findings file for a
+ * critique run already recorded, a record over the size cap.
+ */
+// Whether review attempt `id` is listed after attempt `after` (any attempt,
+// null: before the first) in the frontmatter's attempts; false when either
+// cannot be found or the document cannot be read.
+function listedAfter(frontmatter, id, after) {
+  const decoded = decodeReviewAttempts(frontmatter[REVIEW_ATTEMPTS_KEY]);
+  if (decoded.state !== 'ok') return false;
+  const all = decoded.doc.attempts;
+  const at = all.findIndex((a) => a?.id === id);
+  const from = after === null ? -1 : all.findIndex((a) => a?.id === after);
+  return at !== -1 && (after === null || from !== -1) && at > from;
+}
+
+// Room the preflight keeps for the attempt id and tree it cannot know yet.
+const PREFLIGHT_MARGIN = 512;
+
+export function projectCritiqueOutcome(frontmatter, body, { input = {}, ledger = { state: 'none', ledger: null }, env = process.env, now = new Date(), assumeSettled = false }) {
+  const none = (reason) => ({ write: false, raw: undefined, doc: null, reason });
+  if (frontmatter.verb !== 'critique') return none('not-critique');
+  const existing = decodeCritiqueOutcome(frontmatter[CRITIQUE_OUTCOME_KEY]);
+  // A record of a later version is another release's: preserved, never
+  // overwritten, and unknown to this one.
+  if (existing.state === 'later-version') return none('later-version');
+  const r = critiqueRounds(frontmatter, body, { assumeCounted: assumeSettled });
+  const identity = r.identity;
+  const round = assumeSettled ? r.rounds_after : r.rounds;
+  const atCap = round >= r.limit;
+  const old = existing.state === 'ok' ? existing.doc : null;
+  const sameRun = old !== null && old.run === identity;
+  // The record deferred findings carry forward from: the stored one, whether
+  // an earlier run's, this run's beginning, or an earlier attempt's of this
+  // run (a retry keeps every deferral its file does not settle).
+  const prior = old;
+  // Where this run's attempts begin, known only from a record of this run
+  // (beginCritiqueOutcome); without one no attempt is bound.
+  const since = sameRun ? old.since : null;
+  const runAttempts = critiqueRunAttempts(frontmatter, since);
+  // Input staged for another critique run (an operation directory reused
+  // across runs) is never taken for this one.
+  if (input.stagedRun !== undefined && input.stagedRun !== identity) {
+    throw new CritiqueOutcomeError(
+      `the critique outcome input staged in the operation directory is critique run ${input.stagedRun}'s, not this run's (${identity}); ` +
+        'run the finalize block again from a fresh operation directory',
+    );
+  }
+  const findings = input.findings ?? null;
+  const entries = critiqueEntries(body);
+  const ledgerThisRun = ledger.state === 'ok' && ledger.ledger.generations.at(-1)?.critique_entries === entries;
+  if (ledgerThisRun && findings !== null) {
+    throw new CritiqueOutcomeError(
+      `a findings file was given, but this critique recorded its findings in the review ledger (ledger ${ledger.ledger.ledger_id}, ` +
+        `generation ${ledger.ledger.generations.at(-1).id}): a document's outcome is read from the ledger; remove ${'critique-findings.json'}`,
+    );
+  }
+  // The attempt this finalize settled, before anything kept: a later attempt
+  // of the same run (a retry settled without a new Phase 0) is a new review,
+  // whose outcome replaces the recorded one, a failed retry included. The
+  // preflight takes an attempt already settled as it is (a rerun of the
+  // finalize), so another findings file for it is refused before settle.
+  // A finish that names its target (a run id, or a no-run attempt) when a
+  // later critique attempt is listed after it is a stale finish: refused,
+  // writing nothing, so it never publishes its next step over that attempt.
+  // With this run's attempts unknown (compaction since it began), the
+  // critique attempt listed last anywhere decides. The preflight of a
+  // finalize whose target is already listed with a later attempt after it (a
+  // replay of an earlier finalize) is stale too, so it stops before settle,
+  // its note and its next action.
+  const named = typeof input.settledRunId === 'string' && (input.settledRunId !== '' || input.settledAttemptId !== undefined);
+  const last = runAttempts === null ? latestCritiqueAttempt(frontmatter) ?? undefined : runAttempts.at(-1);
+  const isTarget = (a) => (input.settledRunId !== '' ? a?.run_id === input.settledRunId : a?.id === input.settledAttemptId);
+  const listed = () => (runAttempts ?? (decodeReviewAttempts(frontmatter[REVIEW_ATTEMPTS_KEY]).doc?.attempts ?? []).filter((a) => a?.phase === 'critique')).some(isTarget);
+  if (named && last !== undefined && last !== null && !isTarget(last) && (!assumeSettled || listed())) {
+    throw new CritiqueOutcomeError(
+      `the critique attempt this finalize settled (${input.settledRunId || input.settledAttemptId}) is not the critique's latest (${last.id}): ` +
+        'a later attempt was registered since, and this finish is stale; nothing was written',
+    );
+  }
+  let attempt = settledCritiqueAttempt(runAttempts, input.settledRunId, { preflight: assumeSettled, attemptId: input.settledAttemptId });
+  // A no-run attempt binds only once its finalize's preflight registered it
+  // (critique-outcome-check: the record's `pending`), or as the attempt the
+  // record already names (a rerun of its finish): one settled with no
+  // registration (an abandoned finalize of an earlier run, settled late) is
+  // never this run's to vouch for (C2-F2).
+  // While a no-run attempt is registered, a launched one binds only when it
+  // was registered after that registration (listed after its `after`): a
+  // delayed finish of an attempt settled before it never vouches over it.
+  const pend = sameRun ? old.pending : undefined;
+  if (!assumeSettled && attempt !== null) {
+    if (typeof attempt.run_id !== 'string') {
+      if (!(pend?.id === attempt.id || (sameRun && old.review_attempt === attempt.id))) attempt = null;
+    } else if (pend !== undefined && !listedAfter(frontmatter, attempt.id, pend.after)) {
+      attempt = null;
+    }
+  }
+  const sameAttempt = attempt !== null && sameRun && attempt.id === old.review_attempt;
+  if (sameAttempt && old.status === 'recorded' && (attempt.placeholder || critiqueAttemptVouches(attempt))) {
+    // A rerun of the finalize that recorded it: the same source leaves the
+    // stored record as it is, recorded_at included; another findings file is
+    // refused; anything else keeps it (a recorded outcome is never replaced
+    // by a lesser one within its run).
+    if (old.source === 'findings' && findings !== null && findings.digest !== old.findings_digest) {
+      throw new CritiqueOutcomeError(
+        `this critique run's outcome is already recorded from another findings file (sha256 ${old.findings_digest}); ` +
+          'a recorded outcome is not replaced within its run: finalize with the file it was recorded from',
+      );
+    }
+    const sameLedger = ledgerThisRun && old.source === 'ledger' && old.ledger.id === ledger.ledger.ledger_id
+      && old.ledger.generation === ledger.ledger.generations.at(-1).id;
+    return none(sameLedger || (old.source === 'findings' && findings !== null) ? 'unchanged' : 'kept-recorded');
+  }
+  const step = env?.AGENTIC_AUTOPILOT_STEP;
+  const base = {
+    v: 1,
+    run: identity,
+    attempt: isAutopilotRun(env) ? { run_id: env.AGENTIC_AUTOPILOT, ...(/^[1-9][0-9]{0,8}$/.test(step ?? '') ? { step: Number(step) } : {}) } : null,
+    round,
+    limit: r.limit,
+    review_attempt: attempt?.id ?? null,
+    settled_run_id: typeof attempt?.run_id === 'string' ? attempt.run_id : null,
+    findings_digest: null,
+    open_critical: null,
+    open_major: null,
+    deferred: prior?.deferred ?? [],
+    tree: attempt?.tree && typeof attempt.tree.worktree_tree === 'string'
+      ? { head: attempt.tree.head ?? null, worktree_tree: attempt.tree.worktree_tree } : null,
+    since,
+    recorded_at: isoUtc(now),
+  };
+  let doc;
+  if (attempt === null) {
+    doc = { ...base, status: 'unrecorded', source: null };
+  } else if (!attempt.placeholder && !critiqueAttemptVouches(attempt)) {
+    // The rule the reader applies too (critiqueAttemptVouches): a launched
+    // attempt with no synthesis failed; a no-run one other than local-only
+    // (an unavailable peer, a privacy gate, a skip) reviewed nothing (C2-F1).
+    doc = { ...base, status: typeof attempt.run_id === 'string' ? 'peer-failed' : 'unreviewed', source: null };
+  } else if (ledger.state === 'unreadable') {
+    // A review ledger that is there but cannot be read may be this
+    // critique's: its outcome is unknown, and no findings file stands in.
+    doc = { ...base, status: 'unrecorded', source: null };
+  } else if (ledgerThisRun) {
+    const gen = ledger.ledger.generations.at(-1);
+    // The generation must be this attempt's own (ledgerGenerationOf); the
+    // preflight's placeholder for a no-run attempt has no registration time,
+    // so there only the earlier attempts' times are checked. A finish must
+    // find the ledger as its finalize's preflight checked and staged it (the
+    // same id, generation, state, close and findings, C2-F3): a generation
+    // another critique-scope opened and closed between the two, or one still
+    // open at the check, is never published, and a finish with no staged
+    // input (the direct flags) publishes no ledger.
+    const pinned = assumeSettled || samePin(input.stagedLedger ?? null, critiqueLedgerPin(ledger));
+    const projected = pinned && ledgerGenerationOf(gen, attempt, runAttempts)
+      ? projectLedger(ledger.ledger, { entries, prior, round, atCap }) : null;
+    if (projected === null) {
+      doc = { ...base, status: 'unrecorded', source: null };
+    } else {
+      const { ledger: ref, tree, ...counts } = projected;
+      doc = { ...base, ...counts, status: 'recorded', source: 'ledger', ledger: ref, tree };
+      if (Buffer.byteLength(JSON.stringify(doc), 'utf8') > CRITIQUE_OUTCOME_MAX_BYTES - (assumeSettled ? PREFLIGHT_MARGIN : 0)) {
+        doc = { ...base, status: 'oversize', source: null };
+      }
+    }
+  } else if (findings !== null) {
+    doc = { ...base, ...projectFindings(findings, { prior, round, atCap }), status: 'recorded', source: 'findings', findings_digest: findings.digest };
+    // The preflight binds a placeholder attempt and no tree; the margin keeps
+    // room for the real attempt id and tree the last write adds, so a file
+    // the check passes is never refused after settle.
+    const cap = CRITIQUE_OUTCOME_MAX_BYTES - (assumeSettled ? PREFLIGHT_MARGIN : 0);
+    if (Buffer.byteLength(JSON.stringify(doc), 'utf8') > cap) {
+      throw new CritiqueOutcomeError(`the outcome these findings record is over ${CRITIQUE_OUTCOME_MAX_BYTES} bytes, and is never truncated: record fewer findings (MINOR and SUGGESTION ones are not needed)`);
+    }
+  } else {
+    doc = { ...base, status: 'unrecorded', source: null };
+  }
+  // A registered no-run attempt this finish does not bind stays registered
+  // while nothing is recorded, so its own finish still binds it.
+  if (doc.status !== 'recorded' && sameRun && old.pending !== undefined && attempt?.id !== old.pending.id) doc.pending = old.pending;
+  // A rerun that would record the same outcome (not recorded from a source)
+  // leaves the stored one as it is, recorded_at included.
+  if (sameRun) {
+    const { recorded_at: _a, ...a } = old;
+    const { recorded_at: _b, ...b } = doc;
+    if (canonicalJson(a) === canonicalJson(b)) return none('unchanged');
+  }
+  const problem = critiqueOutcomeProblem(doc);
+  if (problem !== null) throw new CritiqueOutcomeError(`${CRITIQUE_OUTCOME_KEY}: refusing to write an invalid outcome (${problem})`);
+  return { write: true, raw: assumeSettled ? undefined : encodeCritiqueOutcome(doc), doc, reason: doc.status };
+}
+
+// In the caller's locked write, after countCritiqueRound: record the outcome
+// of the critique run in progress, under an autopilot run only.
+async function recordCritiqueOutcome(workflowPath, frontmatter, body, { env, host, input, now }) {
+  if (!autopilotMode({ env, host }).active || !capabilityOn('dispatch_target')) return null;
+  if (frontmatter.verb !== 'critique') return null;
+  const ledger = await critiqueOutcomeLedger(workflowPath, frontmatter);
+  const out = projectCritiqueOutcome(frontmatter, body, { input: input ?? {}, ledger, env, now });
+  if (out.write) frontmatter[CRITIQUE_OUTCOME_KEY] = out.raw;
+  return out;
+}
+
+// finish-verb's input, read before any write: the findings file's bytes
+// parsed (null when none is named, or the path is empty), the settled run id
+// as given. A finding file or run id for a workflow whose verb is not
+// critique is refused.
+async function critiqueOutcomeInput(workflowPath, { findingsBytes, settledRunId, stagedRun, settledAttemptId, stagedLedger }) {
+  if (findingsBytes === undefined && settledRunId === undefined) return undefined;
+  const { frontmatter } = await readWorkflow(workflowPath);
+  if (frontmatter.verb !== 'critique') {
+    throw new Error(`a critique's findings file and settled run id go with the critique verb (this workflow's verb is ${JSON.stringify(frontmatter.verb)})`);
+  }
+  if (settledRunId !== undefined && settledRunId !== '' && !isReviewAttemptId(settledRunId)) {
+    throw new Error(`--settled-run-id ${JSON.stringify(settledRunId)} is not a run id`);
+  }
+  return {
+    findings: findingsBytes == null ? null : parseCritiqueFindings(findingsBytes),
+    settledRunId,
+    ...(stagedRun === undefined ? {} : { stagedRun }),
+    ...(settledAttemptId === undefined ? {} : { settledAttemptId }),
+    ...(stagedLedger === undefined ? {} : { stagedLedger }),
+  };
+}
+
+// The file a critique's finalize stages its outcome input in, in the
+// command's operation directory: the check below writes it once the input
+// passed, and finish-verb, given that directory, reads it.
+export const CRITIQUE_OUTCOME_STAGE = 'critique-outcome-input';
+// The stage file of one settle target: its run id, or the no-run attempt.
+const stageFileName = (settledRunId, settledAttemptId) => {
+  const key = typeof settledRunId === 'string' && settledRunId !== '' ? `run:${settledRunId}`
+    : settledAttemptId !== undefined ? `attempt:${settledAttemptId}` : 'none';
+  return `${CRITIQUE_OUTCOME_STAGE}-${createHash('sha256').update(key).digest('hex').slice(0, 16)}.json`;
+};
+
+async function stageCritiqueOutcome(stageDir, workflowPath, { findingsBytes, settledRunId, run, settledAttemptId, ledgerPin }) {
+  if (typeof stageDir !== 'string' || !isAbsolute(stageDir)) {
+    throw new Error(`--stage-dir ${JSON.stringify(stageDir)} is not an absolute path (the operation directory Phase 0 printed)`);
+  }
+  if (!statSync(stageDir).isDirectory()) throw new Error(`--stage-dir ${JSON.stringify(stageDir)} is not a directory`);
+  const doc = {
+    v: 1,
+    workflow_path: realpathSync(workflowPath),
+    run,
+    settled_run_id: settledRunId ?? null,
+    ...(settledAttemptId === undefined ? {} : { settled_attempt_id: settledAttemptId }),
+    findings: findingsBytes == null ? null : findingsBytes.toString('base64'),
+    // The review ledger as the check read it (C2-F3), null with none read.
+    ledger: ledgerPin ?? null,
+  };
+  // One input per settle target, created once and never replaced (a link
+  // either makes the name or finds it taken, atomically): a rerun stages the
+  // same input again; another input for the same target (a second finalize)
+  // is refused, so a finish never reads bytes other than the ones its own
+  // finalize checked. A finalize settling another target (a recovery with the
+  // run's real id) stages a file of its own beside it.
+  const file = join(stageDir, stageFileName(settledRunId, settledAttemptId));
+  const text = `${JSON.stringify(doc)}\n`;
+  const tmp = `${file}.${pid}.${randomBytes(4).toString('hex')}`;
+  await writeFile(tmp, text, { mode: 0o600, flag: 'wx' });
+  try {
+    await link(tmp, file);
+  } catch (err) {
+    if (err.code !== 'EEXIST') throw err;
+    if (await readFile(file, 'utf8') !== text) {
+      throw new Error(
+        `another critique outcome input for this settle is already staged in ${stageDir} (another finalize of this operation); nothing was staged. ` +
+          'Finalize with the same critique-findings.json, or resume the verb for a fresh operation directory',
+      );
+    }
+  } finally {
+    await unlink(tmp).catch(() => {});
+  }
+  return file;
+}
+
+// The input a critique's finalize staged in its operation directory for the
+// settle target that finalize names (its run id, or the key and type its
+// no-run attempt id derives from: `target`, from finish-verb's
+// --staged-run-id, --staged-attempt-key and --staged-attempt-type), or
+// undefined when none is staged there at all. A finish naming no target where
+// input is staged, or a target with none staged, is refused, so a finish
+// never takes the input another finalize of the operation staged (a replay
+// whose stale finish the locked write then refuses). One staged for another
+// workflow is refused.
+async function stagedCritiqueOutcome(operationDir, workflowPath, target) {
+  if (typeof operationDir !== 'string' || operationDir === '') return undefined;
+  let names;
+  try {
+    names = (await readdir(operationDir)).filter((n) => /^critique-outcome-input-[0-9a-f]{16}\.json$/.test(n));
+  } catch (err) {
+    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return undefined;
+    throw err;
+  }
+  if (names.length === 0) return undefined;
+  const again = 'nothing was written. Run the finalize block again, which names it, or resume the verb for a fresh operation directory';
+  if (target === undefined || typeof target.runId !== 'string') {
+    throw new Error(`critique outcome input is staged in ${operationDir}, but this finish names no settle target (--staged-run-id); ${again}`);
+  }
+  let attemptId;
+  if (target.runId === '') {
+    if (typeof target.attemptKey !== 'string' || target.attemptKey === '' || !isReviewType(target.attemptType)) {
+      throw new Error(`this finish names no run and no no-run attempt (--staged-attempt-key and a review type as --staged-attempt-type); ${again}`);
+    }
+    attemptId = noRunAttemptId(workflowPath, 'critique', target.attemptType, target.attemptKey);
+  } else if (!isReviewAttemptId(target.runId)) {
+    throw new Error(`--staged-run-id ${JSON.stringify(target.runId)} is not a run id`);
+  }
+  const name = stageFileName(target.runId, attemptId);
+  if (!names.includes(name)) {
+    throw new Error(`no critique outcome input is staged in ${operationDir} for the attempt this finalize settled (${target.runId || attemptId}); ${again}`);
+  }
+  const staged = parseStagedOutcome(await readFile(join(operationDir, name), 'utf8'), operationDir, workflowPath);
+  if ((staged.settledRunId ?? '') !== target.runId || staged.settledAttemptId !== attemptId) {
+    throw new Error(`the critique outcome input staged in ${operationDir} for ${target.runId || attemptId} names another attempt (${staged.settledRunId || staged.settledAttemptId || 'none'}); ${again}`);
+  }
+  return staged;
+}
+
+function parseStagedOutcome(text, operationDir, workflowPath) {
+  let doc;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    throw new Error(`the staged critique outcome input in ${operationDir} is not JSON; run the finalize block again`);
+  }
+  if (doc === null || typeof doc !== 'object' || doc.v !== 1
+    || !(doc.settled_run_id === null || typeof doc.settled_run_id === 'string')
+    || !(doc.findings === null || typeof doc.findings === 'string')
+    || !(doc.settled_attempt_id === undefined || isReviewAttemptId(doc.settled_attempt_id))
+    || !(doc.ledger === null || (doc.ledger !== undefined && typeof doc.ledger === 'object' && typeof doc.ledger.id === 'string'
+      && Number.isInteger(doc.ledger.generation) && typeof doc.ledger.state === 'string' && (doc.ledger.closed_at === null || typeof doc.ledger.closed_at === 'string')
+      && (doc.ledger.tree === null || typeof doc.ledger.tree === 'string') && (doc.ledger.head === null || typeof doc.ledger.head === 'string')
+      && typeof doc.ledger.digest === 'string' && /^[0-9a-f]{64}$/.test(doc.ledger.digest)))
+    || !Number.isInteger(doc.run)) {
+    throw new Error(`the staged critique outcome input in ${operationDir} is malformed; run the finalize block again`);
+  }
+  if (typeof doc.workflow_path !== 'string' || doc.workflow_path !== realpathSync(workflowPath)) {
+    throw new Error(`the staged critique outcome input in ${operationDir} is another workflow's (${JSON.stringify(doc.workflow_path)}); nothing was written`);
+  }
+  return {
+    findingsBytes: doc.findings === null ? null : Buffer.from(doc.findings, 'base64'),
+    settledRunId: doc.settled_run_id ?? undefined,
+    stagedRun: doc.run,
+    stagedLedger: doc.ledger === null ? null : { id: doc.ledger.id, generation: doc.ledger.generation, state: doc.ledger.state, closed_at: doc.ledger.closed_at, tree: doc.ledger.tree, head: doc.ledger.head, digest: doc.ledger.digest },
+    ...(doc.settled_attempt_id === undefined ? {} : { settledAttemptId: doc.settled_attempt_id }),
+  };
+}
+
+// C2-F2 — the preflight's registration of a no-run critique attempt, in a
+// locked write of its own: the record of this critique run, unless it already
+// names that attempt or registered it, stops vouching (status unrecorded, its
+// source and counts cleared, its deferrals kept) and names the attempt as
+// `pending`, the only no-run attempt a finish of this run then binds. A record
+// of another run, unreadable, absent or of a later version is left as it is:
+// none of them vouches now, and a finish binds nothing from it.
+async function registerNoRunCritiqueAttempt(workflowPath, { attemptId, host, env, now = new Date() }) {
+  return withFileLock(workflowPath, async (ownership) => {
+    const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+    if (frontmatter.verb !== 'critique') return false;
+    const existing = decodeCritiqueOutcome(frontmatter[CRITIQUE_OUTCOME_KEY]);
+    if (existing.state !== 'ok' || existing.doc.run !== critiqueRunIdentity(frontmatter, body)) return false;
+    const old = existing.doc;
+    if (attemptId !== undefined && (old.review_attempt === attemptId || old.pending?.id === attemptId)) return false;
+    // With no attempt named, only a record that vouches, or names a pending
+    // attempt, has anything to give up.
+    if (attemptId === undefined && old.status !== 'recorded' && old.pending === undefined) return false;
+    const decodedAttempts = decodeReviewAttempts(frontmatter[REVIEW_ATTEMPTS_KEY]);
+    const all = decodedAttempts.state === 'ok' ? decodedAttempts.doc.attempts : [];
+    // An attempt already settled when another was registered (a rerun of an
+    // earlier finalize from its kept text directory) takes that registration
+    // over no more: the attempt in flight keeps it, and the earlier one never
+    // vouches again in this run.
+    if (old.pending !== undefined && attemptId !== undefined && all.some((a) => a?.id === attemptId)
+      && !listedAfter(frontmatter, attemptId, old.pending.after)) return false;
+    // An attempt with a later critique attempt listed after it is a replay,
+    // which the check refuses as stale: it gives up no later attempt's record.
+    const at = all.findIndex((a) => a?.id === attemptId);
+    if (attemptId !== undefined && at !== -1 && all.slice(at + 1).some((a) => a?.phase === 'critique')) return false;
+    const { pending: _p, ledger: _l, ...rest } = old;
+    const nowIso = isoUtc(now);
+    // The attempt it named is let go too, so a replayed finish of that attempt
+    // binds it no more (it binds only as the pending one, or once registered
+    // again by a preflight of its own).
+    frontmatter[CRITIQUE_OUTCOME_KEY] = encodeCritiqueOutcome({
+      ...rest,
+      status: 'unrecorded',
+      source: null,
+      review_attempt: null,
+      settled_run_id: null,
+      tree: null,
+      findings_digest: null,
+      open_critical: null,
+      open_major: null,
+      ...(attemptId === undefined ? {} : { pending: { id: attemptId, after: all.at(-1)?.id ?? null } }),
+      recorded_at: nowIso,
+    });
+    frontmatter.updated_at = nowIso;
+    await writeWorkflow(workflowPath, frontmatter, body, ownership);
+    return true;
+  }, { env, host, writer: LANE_WRITERS.plain });
+}
+
+/**
+ * critique-outcome-check, the finalize's preflight before its first write
+ * (settle): whether finish-verb would take this findings file and what it
+ * would record, with the run taken as settled and counted. Throws the message
+ * finish-verb would give. With `stageDir` (the command's operation
+ * directory), the input that passed is staged there for finish-verb, with the
+ * review ledger as it read it. Its one workflow write is a no-run attempt's
+ * registration (registerNoRunCritiqueAttempt), under an autopilot run.
+ */
+export async function critiqueOutcomeCheck({ workflowPath, host = 'claude', findingsBytes, findingsError, settledRunId, stageDir = '', findingsSha256, attemptKey, attemptType, env = process.env }) {
+  validateHost(host);
+  const enforced = autopilotMode({ env, host }).active && capabilityOn('dispatch_target');
+  // A finalize settling a run that never launched registers its attempt
+  // before anything else, every refusal below included (a findings file the
+  // CLI could not read, a digest that changed, a type it does not know), as a
+  // launched retry's pending row stops an earlier outcome at dispatch (C2-F2):
+  // the record of an earlier attempt of this run stops vouching from here on.
+  if (enforced && settledRunId === '') {
+    const id = typeof attemptKey === 'string' && attemptKey !== '' && isReviewType(attemptType)
+      ? noRunAttemptId(workflowPath, 'critique', attemptType, attemptKey) : undefined;
+    await registerNoRunCritiqueAttempt(workflowPath, { attemptId: id, host, env });
+  }
+  if (findingsError !== undefined) throw findingsError;
+  // The digest the finalize pinned (empty for no file): the bytes checked
+  // and staged are the ones pinned, never a second read of a file changed
+  // between the two.
+  if (findingsSha256 !== undefined) {
+    const got = findingsBytes == null ? '' : createHash('sha256').update(findingsBytes).digest('hex');
+    if (got !== findingsSha256) {
+      throw new Error(`the findings file read (${got || 'none'}) is not the one the finalize pinned (${findingsSha256 || 'none'}); it changed since: nothing was staged`);
+    }
+  }
+  // A no-run attempt is named exactly by the key its settle derives its id
+  // from (the finalize's TEXT_DIR) and its type.
+  let settledAttemptId;
+  if (settledRunId === '' && typeof attemptKey === 'string' && attemptKey !== '') {
+    if (!isReviewType(attemptType)) throw new Error(`--settled-attempt-type ${JSON.stringify(attemptType)} is not a review type`);
+    settledAttemptId = noRunAttemptId(workflowPath, 'critique', attemptType, attemptKey);
+  }
+  const input = await critiqueOutcomeInput(workflowPath, { findingsBytes, settledRunId, settledAttemptId }) ?? {};
+  const { frontmatter, body } = await readWorkflow(workflowPath);
+  if (!enforced) return { enforced: false, status: null, findings: input.findings?.findings.length ?? null };
+  const ledger = await critiqueOutcomeLedger(workflowPath, frontmatter);
+  const out = projectCritiqueOutcome(frontmatter, body, { input, ledger, env, assumeSettled: true });
+  const run = critiqueRunIdentity(frontmatter, body);
+  const staged = stageDir === '' ? null : await stageCritiqueOutcome(stageDir, workflowPath, { findingsBytes, settledRunId, run, settledAttemptId, ledgerPin: critiqueLedgerPin(ledger) });
+  return {
+    staged,
+    enforced: true,
+    status: out.doc?.status ?? null,
+    source: out.doc?.source ?? null,
+    open_critical: out.doc?.open_critical ?? null,
+    open_major: out.doc?.open_major ?? null,
+    deferred: (out.doc?.deferred ?? []).map((d) => d.id),
+    reason: out.reason,
+  };
+}
+
+/**
+ * Read-only: the outcome a workflow holds and whether it is current
+ * (lib/critique-outcome.mjs currentCritiqueOutcome), with the deferred ids a
+ * next critique carries forward (any v1 record's, current or not).
+ */
+export async function readCritiqueOutcome({ workflowPath }) {
+  const { frontmatter, body } = await readWorkflow(workflowPath);
+  const identity = frontmatter.verb === 'critique' ? critiqueRunIdentity(frontmatter, body) : null;
+  const ledger = await critiqueOutcomeLedger(workflowPath, frontmatter);
+  const read = currentCritiqueOutcome(frontmatter, identity, { ledger });
+  return {
+    state: read.state,
+    current: read.current,
+    reason: read.reason,
+    diagnostic: read.diagnostic,
+    identity,
+    outcome: read.doc,
+    prior_deferred: (read.doc?.deferred ?? []).map((d) => d.id),
   };
 }
 
@@ -1862,6 +2592,12 @@ function frontmatterKeyOrder() {
   // C176 (ADR-0063, amendment of 2026-11-09) — the critique cap's count and
   // limit: flat integers, last of all, for the same carrier reason.
   if (capabilityOn('dispatch_target')) order.push(...CRITIQUE_ROUND_KEYS);
+  // ADR-0072 groundwork — the latest critique's structured outcome under an
+  // autopilot run: the JSON text of one document in a double-quoted scalar,
+  // last of all, for the same carrier reason (lib/critique-outcome.mjs). Text
+  // here, decoded on demand: one this reader cannot use reads unknown, and the
+  // workflow stays readable.
+  if (capabilityOn('dispatch_target')) order.push(CRITIQUE_OUTCOME_KEY);
   keyOrderCache = Object.freeze(order);
   return keyOrderCache;
 }
@@ -3163,6 +3899,9 @@ export async function createWorkflowUnderLock({
   const attempt = verifyAttemptOf({ env, host });
   if (attempt !== null) await admitCreation(searched, gitBaseline.branch, attempt);
   if (attempt !== null) markAttempt(frontmatter, { attempt, before: handoffState(frontmatter), bound: false, mark: undefined });
+  // ADR-0072 groundwork — a workflow created as a critique begins its first
+  // critique run here.
+  if (verb === 'critique') beginCritiqueOutcome(frontmatter, body, { env, host, now });
   operation.inLock(frontmatter);
   // ADR-0068 Decision 2, item 5 — read again once the workflow is published,
   // holding its lock: a hold set after createWorkflow's first read and before
@@ -3410,6 +4149,9 @@ export async function appendPhase({
   dropVerifyRequest = false,
   // finish-verb's (C176): count the critique run in progress in this write.
   countCritique = false,
+  // finish-verb's (ADR-0072 groundwork): the critique outcome's input
+  // (critiqueOutcomeInput), recorded in this write after the count.
+  critiqueOutcome,
   // C109 — /<persona>:start passes it when it resumes a start workflow:
   // under this write's own lock, a lifecycle that ended (lifecycleEnded, and
   // waits for the Stop hook's archive) is refused, writing nothing, and a
@@ -3485,7 +4227,10 @@ export async function appendPhase({
     // C109 — a requireOpen write that got here found the lifecycle open: a
     // marker a verb left mid-lifecycle is turned off with it.
     if ((clearTerminalMarker || requireOpen) && frontmatter.terminal_marker === true) frontmatter.terminal_marker = false;
-    if (countCritique) countCritiqueRound(frontmatter, body, { env, host, nextStep });
+    if (countCritique) {
+      countCritiqueRound(frontmatter, body, { env, host, nextStep });
+      await recordCritiqueOutcome(workflowPath, frontmatter, body, { env, host, input: critiqueOutcome, now });
+    }
     frontmatter.updated_at = nowIso;
     frontmatter.host_history = [
       ...(frontmatter.host_history ?? []),
@@ -3499,6 +4244,9 @@ export async function appendPhase({
     // critiqueEntries), whether or not the run reached critique-scope.
     const run = verb === 'critique' ? `${CRITIQUE_RUN_MARKER}\n${heading === '' && note === '' ? '\n' : ''}` : '';
     const newBody = appendToBody(body, `${run}${heading}${note}`);
+    // ADR-0072 groundwork — the critique run this write begins: its outcome
+    // starts unrecorded, with where its review attempts begin.
+    if (verb === 'critique') beginCritiqueOutcome(frontmatter, newBody, { env, host, now });
 
     await writeWorkflow(workflowPath, frontmatter, newBody, ownership, { nextStep: nextStepWrite !== null });
     // ADR-0067 Decision 8 — a gate set again over itself that names another
@@ -4457,6 +5205,8 @@ export async function setTerminal({
   dropVerifyRequest = false,
   // finish-verb's, as appendPhase's (C176).
   countCritique = false,
+  // finish-verb's, as appendPhase's (ADR-0072 groundwork).
+  critiqueOutcome,
   event = 'updated',
   // As appendPhase's: the attempt mark (withFileLock, ADR-0068 Decision 5).
   env = process.env,
@@ -4519,7 +5269,10 @@ export async function setTerminal({
     }
     if (nextAction !== undefined) frontmatter.next_action = nextAction;
     applyNextStepWrite(frontmatter, nextStepWrite, { dropVerify: dropVerifyRequest });
-    if (countCritique) countCritiqueRound(frontmatter, body, { env, host, nextStep });
+    if (countCritique) {
+      countCritiqueRound(frontmatter, body, { env, host, nextStep });
+      await recordCritiqueOutcome(workflowPath, frontmatter, body, { env, host, input: critiqueOutcome, now });
+    }
     frontmatter.updated_at = nowIso;
     frontmatter.host_history = [
       ...(frontmatter.host_history ?? []),
@@ -6286,6 +7039,18 @@ export async function finishVerb({
   // ADR-0068 Decision 2 (N4) — the verb's operation directory: finish-verb is
   // its last write, and closes the operation its first write opened.
   operationDir,
+  // ADR-0072 groundwork — a critique's outcome input: the findings file's
+  // bytes (null or omitted when none), and the run id its finalize settled
+  // ('' when no run launched; omitted by an older runbook).
+  critiqueFindingsBytes,
+  settledRunId,
+  // The no-run attempt a finalize that launched no run settled (the JS API;
+  // the runbook passes it staged).
+  settledAttemptId,
+  // The settle target of the input staged in operationDir that this finish
+  // takes: `{ runId, attemptKey?, attemptType? }` (the finalize's RUN_ID, or
+  // '' with its TEXT_DIR and ATTEMPT_TYPE).
+  stagedTarget,
 }) {
   if (nextStep === undefined || nextStep === null) {
     throw new Error('finish-verb records the next step: the kind and the confidence are required (ADR-0063 D6)');
@@ -6299,13 +7064,17 @@ export async function finishVerb({
     if (verifyRequest === undefined) {
       throw new Error('finish-verb --next-step-kind verify takes the request as --verify-request-file (ADR-0068 Decision 5, item 2)');
     }
+    const critiqueOutcome = await critiqueOutcomeInput(workflowPath, await outcomeArguments(workflowPath, operationDir, { critiqueFindingsBytes, settledRunId, settledAttemptId, stagedTarget }));
     await assertCritiqueCap({ workflowPath, host, nextStep, verifyRequest, env });
-    const result = await recordVerifyRequest({ workflowPath, host, nextAction, nextStep, input: verifyRequest, env, cwd, now, operationDir, countCritique: true });
+    const result = await recordVerifyRequest({ workflowPath, host, nextAction, nextStep, input: verifyRequest, env, cwd, now, operationDir, countCritique: true, critiqueOutcome });
     return { ...result, mode: 'autopilot', terminal: false };
   }
   if (verifyRequest !== undefined) {
     throw new Error(`a request file goes with the next step verify (got ${JSON.stringify(nextStep.kind)}) (ADR-0068 Decision 5)`);
   }
+  // Read and checked before any write: a findings file finish-verb would
+  // refuse stops it with the workflow as it was.
+  const critiqueOutcome = await critiqueOutcomeInput(workflowPath, await outcomeArguments(workflowPath, operationDir, { critiqueFindingsBytes, settledRunId, settledAttemptId, stagedTarget }));
   // Under autopilot (dispatch_target on, ADR-0063 D3) a verb records its next
   // step and leaves the terminal marker for the commit surface; a pending peer
   // is refused, so a next step is published only once the step is settled (D5).
@@ -6324,7 +7093,7 @@ export async function finishVerb({
   if (autopilot || ownerGate !== undefined) {
     const result = await appendPhase({
       workflowPath, host, nextAction, nextStep, ownerGate,
-      clearTerminalMarker: true, dropVerifyRequest: true, countCritique: true, event: 'updated', env, now,
+      clearTerminalMarker: true, dropVerifyRequest: true, countCritique: true, critiqueOutcome, event: 'updated', env, now,
       operationDir, closeOperation: Boolean(operationDir),
     });
     return { ...result, mode: autopilot ? 'autopilot' : 'interactive', terminal: false };
@@ -6343,6 +7112,7 @@ export async function finishVerb({
     nextStep,
     dropVerifyRequest: true,
     countCritique: true,
+    critiqueOutcome,
     event: 'updated',
     env,
     now,
@@ -6353,6 +7123,14 @@ export async function finishVerb({
   if (result.held !== null) return { ...result, mode: 'interactive', terminal: false };
   const { held: _none, ...closed } = result;
   return { ...closed, mode: 'interactive', terminal: true };
+}
+
+// ADR-0072 groundwork — finish-verb's outcome input: the one given (the JS
+// API, the CLI flags), else the one the finalize staged in the operation
+// directory (critique-outcome-check --stage-dir).
+async function outcomeArguments(workflowPath, operationDir, { critiqueFindingsBytes, settledRunId, settledAttemptId, stagedTarget }) {
+  if (critiqueFindingsBytes !== undefined || settledRunId !== undefined) return { findingsBytes: critiqueFindingsBytes, settledRunId, settledAttemptId };
+  return (await stagedCritiqueOutcome(operationDir, workflowPath, stagedTarget)) ?? {};
 }
 
 // C176 — finish-verb's cap check, before any write.
@@ -6908,6 +7686,8 @@ export async function recordVerifyRequest({
   operationDir,
   // finish-verb's (C176): count the critique run in progress in this write.
   countCritique = false,
+  // finish-verb's (ADR-0072 groundwork), as appendPhase's.
+  critiqueOutcome,
 }) {
   validateHost(host);
   const { fields, parsed } = verifyRequestInput(nextStep, input);
@@ -6936,7 +7716,10 @@ export async function recordVerifyRequest({
     Object.assign(frontmatter, fields);
     if (nextAction !== undefined) frontmatter.next_action = nextAction;
     if (frontmatter.terminal_marker === true) frontmatter.terminal_marker = false;
-    if (countCritique) countCritiqueRound(frontmatter, body, { env, host, nextStep, verifyRequest: parsed });
+    if (countCritique) {
+      countCritiqueRound(frontmatter, body, { env, host, nextStep, verifyRequest: parsed });
+      await recordCritiqueOutcome(workflowPath, frontmatter, body, { env, host, input: critiqueOutcome, now });
+    }
     historyUpdated(frontmatter, host, isoUtc(now));
     // The record is checked whole, the mark it moves on included.
     const text = workflowText(frontmatter, body, ownership, { request: true, since });
@@ -8322,6 +9105,25 @@ export function readTextArgumentFile(path, flag) {
 
 // A JSON file a command reads its machine data from (ADR-0068 Decision 5):
 // the same reader as a text file, then JSON.
+// A critique's findings file as bytes (ADR-0072 groundwork): null for an
+// empty path (no file named), the file's bytes, read with a ceiling, otherwise.
+function readCritiqueFindingsFile(path, flag) {
+  if (path === '') return null;
+  let bytes;
+  try {
+    // A regular file within the size cap, judged before it is read.
+    const st = statSync(path);
+    if (!st.isFile()) throw Object.assign(new Error('not a regular file'), { code: 'not a regular file' });
+    if (st.size > CRITIQUE_FINDINGS_MAX_BYTES) {
+      throw Object.assign(new Error('too large'), { code: `over ${CRITIQUE_FINDINGS_MAX_BYTES} bytes` });
+    }
+    bytes = readFileSync(path);
+  } catch (err) {
+    throw new Error(`${flag}: cannot read ${JSON.stringify(path)} (${err.code ?? err.message})`);
+  }
+  return bytes;
+}
+
 function readJsonArgumentFile(path, flag) {
   const text = readTextArgumentFile(path, flag);
   try {
@@ -8647,6 +9449,26 @@ function cliPrintHelp() {
           '    for the critique run in progress; exit 1 under an autopilot run when',
           '    the next step (or the request\'s on_pass) would start another round at',
           '    the critique cap, with the message finish-verb would give.',
+          '',
+          '  finish-verb ... [--critique-findings-file <path or empty>] [--settled-run-id <id or empty>]',
+          '                [--staged-run-id <id or empty> [--staged-attempt-key <dir> --staged-attempt-type <type>]]',
+          "    ADR-0072 groundwork — a critique's outcome input: the findings file the",
+          '    runbook wrote ({"findings": [{id, severity, state, limit?, conflict?,',
+          "    veto?, recurring?}]}, empty for none) and the run its finalize settled",
+          '    (empty when none launched). Under an autopilot run finish-verb records',
+          `    ${CRITIQUE_OUTCOME_KEY} in its write; refused for a verb other than critique.`,
+          '  critique-outcome-check --workflow-path <p> --host <h> --findings-file <path or empty>',
+          '                         [--findings-sha256 <the pinned digest, empty for no file>]',
+          '                         --settled-run-id <id or empty>',
+          '                         [--stage-dir <operation dir or empty>]',
+          '                         [--settled-attempt-key <dir> --settled-attempt-type <type>]',
+          '    (a no-run attempt: the key and type its settle derives its id from)',
+          '    The same checks before settle, writing no workflow; prints what it would',
+          '    record, and stages the input in the operation directory, where finish-verb',
+          `    given --operation-dir reads it (${'critique-outcome-input.json'}).`,
+          '  critique-outcome --workflow-path <p>',
+          '    The outcome the workflow holds, whether it is current, and the ids an',
+          '    earlier critique deferred (prior_deferred).',
           '',
         ]
         : []),
@@ -9579,6 +10401,11 @@ async function cliRun(subcommand, flags) {
         const verifyRequest = 'verify-request-file' in flags
           ? readJsonArgumentFile(flags['verify-request-file'], '--verify-request-file')
           : undefined;
+        // ADR-0072 groundwork — a critique's findings file (an empty path: none)
+        // and the run id its finalize settled ('' when no run launched).
+        const critiqueFindingsBytes = 'critique-findings-file' in flags
+          ? readCritiqueFindingsFile(flags['critique-findings-file'], '--critique-findings-file')
+          : undefined;
         const result = await finishVerb({
           workflowPath: flags['workflow-path'],
           host: flags.host,
@@ -9593,6 +10420,11 @@ async function cliRun(subcommand, flags) {
           emitHandoff: true,
           // ADR-0068 Decision 2 (N4) — the verb's last write closes its operation.
           operationDir: flags['operation-dir'],
+          critiqueFindingsBytes,
+          settledRunId: flags['settled-run-id'],
+          stagedTarget: 'staged-run-id' in flags
+            ? { runId: flags['staged-run-id'], attemptKey: flags['staged-attempt-key'], attemptType: flags['staged-attempt-type'] }
+            : undefined,
         });
         if (result.mode === 'autopilot') {
           process.stderr.write(
@@ -9654,6 +10486,44 @@ async function cliRun(subcommand, flags) {
         const checked = await critiqueCapCheck({ workflowPath: flags['workflow-path'], host: flags.host, nextStep, verifyRequest });
         process.stdout.write(`${JSON.stringify(checked)}\n`);
         if (checked.refusal !== null) throw new Error(checked.refusal);
+        return 0;
+      }
+
+      // ADR-0072 groundwork — the finalize's preflight of a critique's outcome,
+      // before its first write: writes nothing, refuses with finish-verb's own
+      // message (a findings file it would refuse), and prints what it would
+      // record.
+      case 'critique-outcome-check': {
+        cliRequire(flags, ['workflow-path', 'host', 'findings-file', 'settled-run-id']);
+        // A file it cannot read is refused after the check registered a run
+        // that never launched (C2-F2), not before.
+        let findingsBytes;
+        let findingsError;
+        try {
+          findingsBytes = readCritiqueFindingsFile(flags['findings-file'], '--findings-file');
+        } catch (err) {
+          findingsError = err;
+        }
+        const checked = await critiqueOutcomeCheck({
+          workflowPath: flags['workflow-path'],
+          host: flags.host,
+          findingsBytes,
+          findingsError,
+          settledRunId: flags['settled-run-id'],
+          stageDir: flags['stage-dir'] ?? '',
+          findingsSha256: flags['findings-sha256'],
+          attemptKey: flags['settled-attempt-key'],
+          attemptType: flags['settled-attempt-type'],
+        });
+        process.stdout.write(`${JSON.stringify(checked)}\n`);
+        return 0;
+      }
+
+      // Read-only: the critique outcome a workflow holds and whether it is
+      // current (JSON).
+      case 'critique-outcome': {
+        cliRequire(flags, ['workflow-path']);
+        process.stdout.write(`${JSON.stringify(await readCritiqueOutcome({ workflowPath: flags['workflow-path'] }), null, 2)}\n`);
         return 0;
       }
 

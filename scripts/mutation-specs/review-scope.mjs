@@ -539,12 +539,12 @@ export const MUTATIONS = [
   },
   {
     id: 'K5', tests: CC,
-    prepare: every(STATE, '  const pending = critique && identity > entry && (assumeCounted || !critiqueAttemptFailed(frontmatter));', '  const pending = critique && (assumeCounted || !critiqueAttemptFailed(frontmatter));'),
+    prepare: every(STATE, '  const pending = critique && identity > entry && (assumeCounted || !critiqueAttemptFailed(frontmatter, identity));', '  const pending = critique && (assumeCounted || !critiqueAttemptFailed(frontmatter, identity));'),
     why: 'a finalize run again counts its critique twice, so the cap fires early',
   },
   {
     id: 'K7', tests: CC,
-    prepare: every(STATE, '  const pending = critique && identity > entry && (assumeCounted || !critiqueAttemptFailed(frontmatter));', '  const pending = critique && identity > entry;'),
+    prepare: every(STATE, '  const pending = critique && identity > entry && (assumeCounted || !critiqueAttemptFailed(frontmatter, identity));', '  const pending = critique && identity > entry;'),
     why: 'a critique whose peer attempt failed counts a round, so a failing peer spends the cap',
   },
   {

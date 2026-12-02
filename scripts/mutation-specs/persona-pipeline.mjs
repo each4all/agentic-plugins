@@ -998,7 +998,7 @@ export const MUTATIONS = [
   {
     id: 'G46', tests: ['tests/persona-pipeline/test-footer-activation.mjs'],
     prepare: (copy, tools) => {
-      tools.applyEdit(copy, { file: 'persona-pipeline/files/scripts/state.mjs', from: "          // session-handoff sidecar.\n          emitHandoff: true,\n          // ADR-0068 Decision 2 (N4) — the verb's last write closes its operation.\n          operationDir: flags['operation-dir'],\n        });\n        if (result.mode === 'autopilot') {", to: "          // session-handoff sidecar.\n          emitHandoff: false,\n        });\n        if (result.mode === 'autopilot') {" });
+      tools.applyEdit(copy, { file: 'persona-pipeline/files/scripts/state.mjs', from: "          // session-handoff sidecar.\n          emitHandoff: true,\n          // ADR-0068 Decision 2 (N4) — the verb's last write closes its operation.\n          operationDir: flags['operation-dir'],\n          critiqueFindingsBytes,\n          settledRunId: flags['settled-run-id'],\n          stagedTarget: 'staged-run-id' in flags\n            ? { runId: flags['staged-run-id'], attemptKey: flags['staged-attempt-key'], attemptType: flags['staged-attempt-type'] }\n            : undefined,\n        });\n        if (result.mode === 'autopilot') {", to: "          // session-handoff sidecar.\n          emitHandoff: false,\n        });\n        if (result.mode === 'autopilot') {" });
       regenerate(copy);
     },
     killed_by: [/CLI finish-verb renders the footer on STDERR like set-terminal/],
