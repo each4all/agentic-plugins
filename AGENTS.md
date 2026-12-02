@@ -269,10 +269,19 @@ never through ad-hoc shell wrapping.
 ### 4. Dogfooding
 
 agentic-plugins is developed with its own plugins, as it has been since
-`plugins/engineer` drove its own development at the Stage 2 exit: one
-deliverable through `/engineer:start` (or a single verb), several through
-`/orchestrator:plan`, then `/orchestrator:next` per subtask. Real-use findings
-feed the next change. History: `docs/DEVELOPMENT.md`.
+`plugins/engineer` drove its own development at the Stage 2 exit. A change
+takes the **engineer path** (one deliverable through `/engineer:start` or a
+single verb, several through `/orchestrator:plan`, then `/orchestrator:next`
+per subtask) when it adds or changes a fail-closed gate, a trust or security
+boundary (what a hook, a companion or a runbook executes, and from where) or
+a permission; changes a MAJOR-versioned contract or a persisted state or
+ledger format; or is expected to exceed about 400 changed lines or to span
+more than one release package. Any other change takes the **native path**:
+an ordinary session, one `/code-review high` pass over the diff, a fix pass,
+the tests and the usual PR. When in doubt, the engineer path; the PR body
+names the path in one line ([ADR-0072](docs/adr/0072-engineer-gate-rescoping.md)
+Decision 3). Real-use findings feed the next change. History:
+`docs/DEVELOPMENT.md`.
 
 ### 5. Honest scope
 
