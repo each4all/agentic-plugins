@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.19.2](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.19.1...plugin-founder-v0.19.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* **founder:** carry a reviewed change across a base move merged into the branch ([f71260a](https://github.com/each4all/agentic-plugins/commit/f71260aa123cfc3bc19643f4c64d9e7a41120107))
+* **plugin/founder:** run the Codex hooks on Windows through commandWindows ([cb10ca8](https://github.com/each4all/agentic-plugins/commit/cb10ca8a4a30eaecc07a18af26ac885405449e56))
+
 ## [0.19.1](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.19.0...plugin-founder-v0.19.1) (2026-11-29)
 
 
