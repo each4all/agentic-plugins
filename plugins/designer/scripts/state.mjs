@@ -87,7 +87,6 @@ import {
   applyCommittedComparison,
   applyReviewAttempt,
   applyReviewBinding,
-  attemptsOfOtherChange,
   bindingAccepted,
   comparisonText,
   decodeReviewAttempts,
@@ -102,7 +101,7 @@ import {
   reviewGate,
   reviewRecordRepairText,
 } from './lib/review-attempts.mjs';
-import { compareCommitted, compareLanded, projectedTree } from './lib/change-identity.mjs';
+import { carryBudget, compareCommitted, compareLanded, otherChangeAttempts, projectedTree } from './lib/change-identity.mjs';
 import {
   HOLD_PERSONA_CAPABILITY,
   HOLDS_PROTOCOL,
@@ -3907,9 +3906,12 @@ export async function commitPathsOf({ repoRoot, frontmatter, extras = [] }) {
 export async function reviewBindingCheck({ workflowPath, repoRoot, frontmatter = null, paths = [], argument = null, refresh = true }) {
   const fm = frontmatter ?? parseWorkflowFile(await readFile(workflowPath, 'utf8')).frontmatter;
   const { tree, reason: projectionWhy } = projectedTree(repoRoot, paths);
+  // One carry budget for the whole check (ADR-0069 Decision 2 § A base move
+  // merged in): the comparison and the outcome gate's narrowing share it.
+  const budget = carryBudget();
   const { change, ...comparison } = tree === null
     ? { kind: 'committed', state: 'not-comparable', reason: projectionWhy, failures: [], manifest_sha256: null }
-    : compareCommitted({ repoRoot, frontmatter: fm, tree, argument, cap: ENSEMBLE_RESULTS_RETENTION_CAP, refresh });
+    : compareCommitted({ repoRoot, frontmatter: fm, tree, argument, cap: ENSEMBLE_RESULTS_RETENTION_CAP, refresh, budget });
   const acceptanceKey = comparison.manifest_sha256 ?? (tree === null ? null : manifestDigest([`tree\t${tree}`]));
   const withKey = { ...comparison, acceptance_key: acceptanceKey };
   const judged = comparison.state === 'different' || comparison.state === 'not-comparable';
@@ -3918,8 +3920,11 @@ export async function reviewBindingCheck({ workflowPath, repoRoot, frontmatter =
   // narrowing, only when the comparison read reviews that count and compared
   // them. `no-reviews` read none: a failure of an earlier edit is then all
   // there is, and it keeps holding (critique of 2026-11-07, CRITICAL 1).
+  // A review whose every differing entry carries across a move of the branch
+  // to land on is of this change (ADR-0069 Decision 2 § A base move merged
+  // in), and stays read.
   const otherChange = (comparison.state === 'same' || comparison.state === 'different') && Array.isArray(change)
-    ? [...attemptsOfOtherChange(fm, change, { branch: comparison.branch, objectFormat: comparison.object_format })]
+    ? [...otherChangeAttempts({ repoRoot, frontmatter: fm, change, comparison, budget })]
     : null;
   return { ...withKey, other_change_attempts: otherChange, accepted, held: judged && !accepted };
 }
@@ -9243,8 +9248,9 @@ async function cliRun(subcommand, flags) {
       case 'review-compare-landed': {
         // The landed comparison, for the orchestrator's completion path
         // (ADR-0069 Decision 2): JSON on stdout, read-only.
-        // --integration-branch is taken and not read: the landed comparison
-        // uses no ref.
+        // --integration-branch reads no ref: it is the branch a recorded
+        // ancestor's record must name, when the head has no record of its own
+        // (ADR-0069 Decision 2 § A landing carried forward).
         cliRequire(flags, ['repo-root', 'commit']);
         const out = compareLanded({
           repoRoot: flags['repo-root'],
@@ -9252,6 +9258,7 @@ async function cliRun(subcommand, flags) {
           commit: flags.commit,
           head: flags.head ?? null,
           childWorkflowId: flags['child-workflow'] ?? null,
+          branch: flags['integration-branch'] ?? null,
           parse: parseWorkflowFile,
         });
         process.stdout.write(`${JSON.stringify(out)}\n`);
