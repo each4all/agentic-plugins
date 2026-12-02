@@ -2,9 +2,9 @@
   "companions": "0.4.0",
   "plugins/attention": "0.10.2",
   "plugins/companions": "0.5.0",
-  "plugins/designer": "0.18.3",
-  "plugins/engineer": "0.39.4",
-  "plugins/founder": "0.19.3",
+  "plugins/designer": "0.19.0",
+  "plugins/engineer": "0.40.0",
+  "plugins/founder": "0.20.0",
   "plugins/image": "0.4.4",
   "plugins/orchestrator": "0.44.3",
   "plugins/runtime": "0.105.3"
