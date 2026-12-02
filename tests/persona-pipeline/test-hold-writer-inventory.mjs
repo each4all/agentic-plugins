@@ -417,6 +417,9 @@ const LOCK_SITES = {
   // C163 A1a — a review attempt with no result row (never launched, superseded).
   recordReviewAttempt: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   supersedeReviewAttempt: { calls: 1, writers: ['LANE_WRITERS.plain'] },
+  // ADR-0072 groundwork (C2-F2) — a critique preflight's registration of its
+  // no-run attempt: plain, inside the verb's open operation.
+  registerNoRunCritiqueAttempt: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   // C163 A1b — the owner's acceptance of a review outcome: plain, so a lane
   // the owner holds refuses it until released (no operation is open).
   acceptReviewAttempt: { calls: 1, writers: ['LANE_WRITERS.plain'] },
@@ -464,7 +467,7 @@ const WRITER_SUBCOMMANDS = [
 ];
 const READER_SUBCOMMANDS = [
   'find-active', 'resolve-workflow', 'list-workflows', 'dispatch-selection', 'read', 'review-status', 'ensemble-verdict',
-  'consensus-proposal', 'autopilot-preflight', 'critique-cap-check', 'verify-request-check', 'verify-results', 'verify-capability', 'hold-capability', 'content-digest',
+  'consensus-proposal', 'autopilot-preflight', 'critique-cap-check', 'critique-outcome-check', 'critique-outcome', 'verify-request-check', 'verify-results', 'verify-capability', 'hold-capability', 'content-digest',
   'diagnose-redundancy', 'check-clean-baseline', 'state-root', 'shared-creation', 'review-attempts', 'review-gate', 'review-compare-landed',
   // ADR-0059 Decisions 9 and 10 — the runbook directories: each makes,
   // releases or lists a directory under TMPDIR and writes no workflow.
@@ -489,7 +492,7 @@ const IMPORTS = {
 
 // Every mention of withFileLock in state.mjs: its definition, the calls above
 // and the comments and messages that name it.
-const WITH_FILE_LOCK_MENTIONS = 61;
+const WITH_FILE_LOCK_MENTIONS = 62;
 
 const FUNCTION_RE = /^(?:export )?(?:async )?function (\w+)/gm;
 

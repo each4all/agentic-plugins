@@ -764,7 +764,13 @@ describe('the consensus variant is the plain finalize plus the conflict branch, 
     const terminalAt = verify >= 0 && verify < comment ? verify : comment;
     const terminal = plain.slice(terminalAt, OWNER_FORM_AT(plain));
     ok(terminalAt > 0 && /\nnode "\$CLAUDE_PLUGIN_ROOT\/scripts\/state\.mjs" finish-verb \\\n/.test(terminal), 'the plain terminal write, comment and call');
-    const indented = terminal.replace(/^(?=.)/gm, '  ');
+    // ADR-0072 groundwork: every finish-verb of the variant names the settle
+    // target whose critique outcome it reads, right after its operation
+    // directory — the variant's own line in each form of the plain write.
+    const STAGED = '--staged-run-id "$RUN_ID" --staged-attempt-key "$TEXT_DIR" --staged-attempt-type "$ATTEMPT_TYPE" \\\n';
+    const OP_LINE = /^( *)--operation-dir "\$OP_DIR" \\\n/gm;
+    strictEqual((terminal.match(OP_LINE) || []).length, (terminal.match(/state\.mjs" finish-verb \\\n/g) || []).length, 'each plain finish-verb names its operation directory once');
+    const indented = terminal.replace(OP_LINE, (line, sp) => `${line}${sp}${STAGED}`).replace(/^(?=.)/gm, '  ');
     // The recorded-verdict check, between the settle and the note.
     const APPEND = 'node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \\\n';
     strictEqual(plain.split(APPEND).length - 1, 1, 'the plain note append');
@@ -1893,7 +1899,7 @@ describe('runbook regions: the contracts hold for every enrolled persona', { con
               // (tests/persona-pipeline/test-verify-runbooks.mjs runs it).
               if (declaration(persona).capabilities.dispatch_target === true) {
                 ok(!finalize.text.includes("--owner-gate '<gate>'"), 'no commented form beside the live one');
-                ok(/^ *if \[ -n "\$OWNER_GATE" \]; then\n(?: *#[^\n]*\n)* *node "\$CLAUDE_PLUGIN_ROOT\/scripts\/state\.mjs" finish-verb \\\n *--workflow-path "\$ACTIVE" --host "\$\{AGENTIC_HOST:-claude\}" \\\n *--operation-dir "\$OP_DIR" \\\n *--next-action-file "\$TEXT_DIR\/next-action\.txt" \\\n *--next-step-kind owner-decision --next-step-confidence "\$CONFIDENCE" \\\n *--owner-gate "\$OWNER_GATE" --owner-gate-anchor "\$OWNER_GATE_ANCHOR" \|\| exit \$\?\n/m.test(finalize.text), 'OWNER_GATE selects the owner-decision form, which records the gate in one write');
+                ok(/^ *if \[ -n "\$OWNER_GATE" \]; then\n(?: *#[^\n]*\n)* *node "\$CLAUDE_PLUGIN_ROOT\/scripts\/state\.mjs" finish-verb \\\n *--workflow-path "\$ACTIVE" --host "\$\{AGENTIC_HOST:-claude\}" \\\n *--operation-dir "\$OP_DIR" \\\n(?: *--staged-run-id "\$RUN_ID" --staged-attempt-key "\$TEXT_DIR" --staged-attempt-type "\$ATTEMPT_TYPE" \\\n)? *--next-action-file "\$TEXT_DIR\/next-action\.txt" \\\n *--next-step-kind owner-decision --next-step-confidence "\$CONFIDENCE" \\\n *--owner-gate "\$OWNER_GATE" --owner-gate-anchor "\$OWNER_GATE_ANCHOR" \|\| exit \$\?\n/m.test(finalize.text), 'OWNER_GATE selects the owner-decision form, which records the gate in one write');
               } else {
                 const ownerForm = [
                   '# node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" finish-verb \\',

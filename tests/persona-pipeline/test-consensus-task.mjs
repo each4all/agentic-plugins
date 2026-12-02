@@ -141,15 +141,16 @@ for (const persona of personasFor('scripts/state.mjs')) {
       // The run id follows every key a release before it wrote, where an older
       // carrier re-emits it in place; only keys added after it (the verify
       // records, the persona operations, the review attempts the settle above
-      // recorded, and the critique cap's count this critique's finish-verb
-      // recorded under an autopilot run where dispatch_target is on, C176) come later, each also
+      // recorded, and the critique cap's count and the critique's outcome this
+      // critique's finish-verb recorded under an autopilot run where
+      // dispatch_target is on, C176 and ADR-0072) come later, each also
       // appended at the tail.
-      const rounds = ['critique_rounds', 'critique_rounds_entry'];
+      const rounds = ['critique_rounds', 'critique_rounds_entry', 'critique_outcome'];
       const later = new Set(['verify_attempt', 'verify_handoff', 'verify_request', 'verify_results', 'persona_operations', 'review_attempts', ...rounds]);
       strictEqual(keys.filter((k) => !later.has(k)).at(-1), 'awaiting_owner_run_id', 'the run id is the last key, where an older carrier re-emits it in place');
       strictEqual(keys.filter((k) => !rounds.includes(k)).at(-1), 'review_attempts', 'the review attempts, added after the run id, follow it');
       const tail = keys.filter((k) => rounds.includes(k));
-      deepStrictEqual(keys.slice(keys.length - tail.length), tail, 'the critique cap keys, added last, are last of all');
+      deepStrictEqual(keys.slice(keys.length - tail.length), tail, 'the critique cap keys and the outcome, added last, are last of all');
       deepStrictEqual(tail, P.capabilities.dispatch_target ? rounds : [], 'the critique counted once where the cap applies');
       const p = await consensusProposal({ workflowPath: wf });
       deepStrictEqual([p.current, p.gate, p.run_id, p.task_file, p.pointer],
