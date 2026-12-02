@@ -28,17 +28,33 @@ packaged hook passing Codex `/hooks` review/trust in the active host session.
 
 Windows has no `/bin/sh`, so every handler in `hooks.json` also carries
 `commandWindows`, which Codex runs in place of `command` on Windows. It is
-`node "<hook>.mjs"`, run by the session shell or `%COMSPEC%` (`cmd.exe /C`),
-with no POSIX shell and no wrapper. Codex starts the hook with a cleared
-environment and replays its session environment into it, so Node is found
-through that environment's `PATH`: the Node installer, nvm-windows, Volta,
-Scoop, Chocolatey and winget all put it on the user or system `PATH`, which a
-Windows session inherits. **Limit:** a Node that only a shell profile activates
-(fnm without a persistent `PATH` entry, for example) is not found. Unlike
-`run-node-hook.sh`, which exits 0 when it finds no Node, the command then
-fails ("'node' is not recognized", exit 9009 under `cmd.exe`) and Codex shows
-each hook as failed. The workflow itself is unaffected (ADR-0011 §4, as above);
-put Node on the user `PATH` to fix it.
+`& node "<hook>.mjs"`, with no POSIX shell and no wrapper. Codex hands it to
+the session shell, which on Windows is PowerShell (`pwsh`, else Windows
+PowerShell 5.1), and runs it in the session's working directory, the checkout.
+PowerShell's call operator `&` runs `node` as PowerShell finds commands: from
+`PATH`, not from the current directory, so a `node.exe` or `node.cmd` at the
+checkout's root is not the hook. **Limit:** this holds only while the session
+`PATH` is trusted: a `PATH` entry that points into the checkout, or a relative
+one, is searched like any other.
+
+**cmd.exe.** Codex runs the hook with `cmd.exe /c` when it finds no
+PowerShell, and with `%COMSPEC% /C` when the session has no single local
+environment. cmd looks
+for a bare `node` in the current directory before `PATH`, so a plain
+`node "<hook>.mjs"` could run a checkout's own `node.cmd` as the trusted hook.
+For cmd the leading `&` is a syntax error: the hook fails and nothing runs.
+**Limit:** under that fallback the hooks do not run, and Codex shows each as
+failed. The workflow itself is unaffected (ADR-0011 §4, as above).
+
+Codex starts the hook with a cleared environment and replays its session
+environment into it, so Node is found through that environment's `PATH`: the
+Node installer, nvm-windows, Volta, Scoop, Chocolatey and winget all put it on
+the user or system `PATH`, which a Windows session inherits. **Limit:** a Node
+that only a shell profile activates (fnm without a persistent `PATH` entry,
+for example) is not found, since Codex runs PowerShell with `-NoProfile`.
+Unlike `run-node-hook.sh`, which exits 0 when it finds no Node, the command
+then fails and Codex shows each hook as failed. Put Node on the user `PATH` to
+fix it.
 
 ## Diagnostics
 
