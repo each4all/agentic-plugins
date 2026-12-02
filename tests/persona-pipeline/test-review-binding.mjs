@@ -15,7 +15,7 @@
 
 import { describe, it } from 'node:test';
 import { deepStrictEqual, doesNotMatch, match, notStrictEqual, ok, rejects, strictEqual } from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1322,7 +1322,9 @@ describe('the landed comparison (ADR-0069 Decision 2)', () => {
       git(dir, 'merge', '-q', '--ff-only', 'feat/s');
       strictEqual(landed(dir, start, headOf(dir), head, id).state, 'same');
       // Comparing the last commit alone misses the earlier package.
-      const lastOnly = landed(dir, `${headOf(dir)}~1`, headOf(dir), head, id);
+      // The start as the evidence names it, a commit id (C184: a start inside
+      // the landed series reads the change's own commit as upstream's).
+      const lastOnly = landed(dir, git(dir, 'rev-parse', `${headOf(dir)}~1`), headOf(dir), head, id);
       deepStrictEqual([lastOnly.state, lastOnly.failures.map((f) => f.path)], ['different', ['pkgA/x']]);
     });
   });
@@ -1498,6 +1500,530 @@ describe('the landed comparison (ADR-0069 Decision 2)', () => {
       const id = S.parseWorkflowFile(await readFile(wf, 'utf8')).frontmatter.workflow_id;
       const out = landed(dir, start, headOf(dir), head, id);
       deepStrictEqual([out.state, out.failures.map((f) => f.path)], ['different', ['pkgA/x']]);
+    });
+  });
+});
+
+// C184 (ADR-0069 Decision 2, amendment of 2026-11-30): a review carried across a move of
+// the branch to land on, merged into the branch, and never across an edit of
+// the branch's own.
+describe('the integration carry (ADR-0069 Decision 2, amendment of 2026-11-30)', () => {
+  const LINES = (edits = {}) => `${Array.from({ length: 9 }, (_, i) => edits[i + 1] ?? `line ${i + 1}`).join('\n')}\n`;
+  const treeAt = (dir, rev) => git(dir, 'rev-parse', `${rev}^{tree}`);
+  const entryOf = (dir, from, to, path) => CI.manifestBetween(dir, treeAt(dir, from), treeAt(dir, to)).entries.find((e) => LIB.entryPath(e) === path) ?? null;
+
+  // B: pkgA/x as nine lines; the branch edits line 2 (R); main edits line 8 (M).
+  async function sides(dir) {
+    git(dir, 'switch', '-q', 'main');
+    await writeFile(join(dir, 'pkgA', 'x'), LINES());
+    git(dir, 'commit', '-qam', 'chore: lines', '--no-verify');
+    git(dir, 'push', '-q', 'origin', 'main');
+    const B = headOf(dir);
+    git(dir, 'switch', '-q', 'feat/s');
+    git(dir, 'reset', '-q', '--hard', B);
+    await writeFile(join(dir, 'pkgA', 'x'), LINES({ 2: 'line 2, branch' }));
+    git(dir, 'commit', '-qam', 'fix: branch', '--no-verify');
+    const R = headOf(dir);
+    git(dir, 'switch', '-q', 'main');
+    await writeFile(join(dir, 'pkgA', 'x'), LINES({ 8: 'line 8, upstream' }));
+    git(dir, 'commit', '-qam', 'fix: upstream', '--no-verify');
+    git(dir, 'push', '-q', 'origin', 'main');
+    const M = headOf(dir);
+    git(dir, 'switch', '-q', 'feat/s');
+    return { B, R, M, reviewed: entryOf(dir, B, R, 'pkgA/x') };
+  }
+  // A commit on M holding pkgA/x as `text`, and its entry from M.
+  async function landing(dir, M, text) {
+    git(dir, 'switch', '-q', '--detach', M);
+    await writeFile(join(dir, 'pkgA', 'x'), text);
+    git(dir, 'commit', '-q', '--allow-empty', '-am', 'landing', '--no-verify');
+    const L = headOf(dir);
+    git(dir, 'switch', '-q', 'feat/s');
+    return entryOf(dir, M, L, 'pkgA/x');
+  }
+  const carry = (dir, s, compared, over = {}) => CI.integrationCarry({ repoRoot: dir, reviewed: s.reviewed, compared, reviewedBase: s.B, comparedBase: s.M, budget: CI.carryBudget(), ...over });
+
+  it('both edits, merged cleanly, carry; a hidden edit, a dropped edit, a reverted upstream edit and a conflict do not', async () => {
+    await withRepo(async (dir) => {
+      const s = await sides(dir);
+      deepStrictEqual(carry(dir, s, await landing(dir, s.M, LINES({ 2: 'line 2, branch', 8: 'line 8, upstream' }))), { carried: true });
+      deepStrictEqual(carry(dir, s, await landing(dir, s.M, LINES({ 2: 'line 2, branch', 5: 'hidden', 8: 'line 8, upstream' }))), { carried: false, why: 'extra-edit', missing: false });
+      // Dropped: what landed is main's alone, so the path is untouched from M.
+      deepStrictEqual(carry(dir, s, null), { carried: false, why: 'extra-edit', missing: false });
+      deepStrictEqual(carry(dir, s, await landing(dir, s.M, LINES({ 2: 'line 2, branch' }))), { carried: false, why: 'extra-edit', missing: false });
+      // main edits the reviewed line itself: no clean merge exists.
+      const conflicted = await landing(dir, s.B, LINES({ 2: 'line 2, main' }));
+      const C = git(dir, 'rev-parse', 'HEAD@{1}');
+      strictEqual(conflicted.includes('\t'), true);
+      const resolved = await landing(dir, C, LINES({ 2: 'line 2, branch' }));
+      deepStrictEqual(carry(dir, s, resolved, { comparedBase: C }), { carried: false, why: 'conflict', missing: false });
+      // The checkout's attributes never decide the merge: a merge=union line,
+      // uncommitted, would merge both edits and pass a hand resolution keeping
+      // both lines (refine-verify of critique round 4, MAJOR 1).
+      const both = await landing(dir, C, LINES({ 2: 'line 2, branch\nline 2, main' }));
+      await writeFile(join(dir, '.gitattributes'), 'pkgA/x merge=union\n');
+      // The control: git's merge with the checkout's attributes does union these.
+      const union = spawnSync('git', ['merge-tree', '--write-tree', '--no-messages', `--merge-base=${s.B}`, s.R, C], { cwd: dir, encoding: 'utf8', env: env() });
+      strictEqual(union.status, 0, 'merge=union makes the sides merge cleanly');
+      deepStrictEqual(carry(dir, s, both, { comparedBase: C }), { carried: false, why: 'conflict', missing: false });
+      await rm(join(dir, '.gitattributes'));
+    });
+  });
+
+  it('an edit present upstream already carries; a trailing byte is content; an add, a mode change or a missing object never carries', async () => {
+    await withRepo(async (dir) => {
+      const s = await sides(dir);
+      // main took the branch's very edit: what lands from M leaves the path alone.
+      const same = await landing(dir, s.B, LINES({ 2: 'line 2, branch' }));
+      strictEqual(same.includes('\t'), true);
+      const U = git(dir, 'rev-parse', 'HEAD@{1}');
+      deepStrictEqual(carry(dir, s, null, { comparedBase: U }), { carried: true });
+      deepStrictEqual(carry(dir, s, await landing(dir, s.M, `${LINES({ 2: 'line 2, branch', 8: 'line 8, upstream' })}\n`)).why, 'extra-edit');
+      const added = `000000 100644 ${'0'.repeat(40)} ${s.reviewed.split(' ')[3]} A\tpkgA/x`;
+      strictEqual(carry(dir, s, null, { reviewed: added }).why, 'not-a-file-edit');
+      const moded = s.reviewed.replace(/^100644 100644/, '100644 100755');
+      strictEqual(carry(dir, s, null, { reviewed: moded }).why, 'not-a-file-edit');
+      const [meta, path] = s.reviewed.split('\t');
+      const fields = meta.split(' ');
+      fields[3] = 'e'.repeat(40);
+      const missing = `${fields.join(' ')}\t${path}`;
+      deepStrictEqual(carry(dir, s, null, { reviewed: missing }), { carried: false, why: 'blob-unreadable', missing: true });
+    });
+  });
+
+  // Critique round 3 of the C184 code, MAJOR 2: the carry is the merge `git
+  // merge` makes (ort), not `merge-file`'s, which conflicts on these sides.
+  it('the carry is git\'s own merge: a clean sync merge carries where merge-file reports a conflict', async () => {
+    await withRepo(async (dir, root) => {
+      const text = (lines) => `${lines.join('\n')}\n`;
+      const [A, R, M] = [['a', 'b', 'x', '', 'x', 'b', 'b'], ['a', 'b', 'x', '', '}', 'x', 'b', 'b'], ['a', '', 'x', '', 'b', 'x', 'b', 'b']].map(text);
+      git(dir, 'switch', '-q', 'main');
+      await writeFile(join(dir, 'pkgA', 'x'), A);
+      git(dir, 'commit', '-qam', 'chore: base', '--no-verify');
+      const B = headOf(dir);
+      await writeFile(join(dir, 'pkgA', 'x'), M);
+      git(dir, 'commit', '-qam', 'fix: upstream', '--no-verify');
+      const Mc = headOf(dir);
+      git(dir, 'switch', '-q', 'feat/s');
+      git(dir, 'reset', '-q', '--hard', B);
+      await writeFile(join(dir, 'pkgA', 'x'), R);
+      git(dir, 'commit', '-qam', 'fix: branch', '--no-verify');
+      const Rc = headOf(dir);
+      git(dir, 'merge', '-q', '--no-ff', '--no-edit', Mc);
+      const H = headOf(dir);
+      // The control: git merge made it cleanly (above); merge-file conflicts.
+      for (const [name, body] of [['a', A], ['r', R], ['m', M]]) await writeFile(join(root, name), body);
+      const byFile = spawnSync('git', ['merge-file', '-p', join(root, 'r'), join(root, 'a'), join(root, 'm')], { encoding: 'utf8' });
+      strictEqual(byFile.status, 1, 'merge-file merges these sides cleanly');
+      const objects = () => execFileSync('git', ['count-objects', '-v'], { cwd: dir, encoding: 'utf8' });
+      const before = objects();
+      const out = CI.integrationCarry({ repoRoot: dir, reviewed: entryOf(dir, B, Rc, 'pkgA/x'), compared: entryOf(dir, Mc, H, 'pkgA/x'), reviewedBase: B, comparedBase: Mc, budget: CI.carryBudget() });
+      deepStrictEqual(out, { carried: true });
+      // Nothing was written to the repository.
+      strictEqual(objects(), before);
+      // Not even with a split index configured: the temporary indexes write no
+      // shared index into .git (critique round 4 of the C184 code, MINOR 1).
+      const gitDir = git(dir, 'rev-parse', '--absolute-git-dir');
+      const shared = async () => (await readdir(gitDir)).filter((f) => f.startsWith('sharedindex.'));
+      git(dir, 'config', 'core.splitIndex', 'true');
+      const sharedBefore = await shared();
+      deepStrictEqual(CI.integrationCarry({ repoRoot: dir, reviewed: entryOf(dir, B, Rc, 'pkgA/x'), compared: entryOf(dir, Mc, H, 'pkgA/x'), reviewedBase: B, comparedBase: Mc, budget: CI.carryBudget() }), { carried: true });
+      deepStrictEqual(await shared(), sharedBefore);
+      // Nor does the projection of the tree Phase 7 will commit.
+      await writeFile(join(dir, 'pkgA', 'x'), 'projected\n');
+      ok(CI.projectedTree(dir, ['pkgA/x']).tree);
+      deepStrictEqual(await shared(), sharedBefore);
+    });
+  });
+
+  // The mutation targets, each alone: an unrelated base whose blobs merge
+  // cleanly, and a spent budget.
+  it('a reviewed base the compared base does not descend from never carries, though its blobs merge cleanly; a spent budget proves nothing', async () => {
+    await withRepo(async (dir) => {
+      const s = await sides(dir);
+      const both = await landing(dir, s.M, LINES({ 2: 'line 2, branch', 8: 'line 8, upstream' }));
+      // The same tree as B, in a commit outside main's history.
+      const orphan = git(dir, 'commit-tree', treeAt(dir, s.B), '-m', 'unrelated');
+      deepStrictEqual(carry(dir, s, both, { reviewedBase: orphan }), { carried: false, why: 'base-not-integrated', missing: false });
+      deepStrictEqual(carry(dir, s, both, { budget: CI.carryBudget(0) }), { carried: false, why: 'ancestry-unreadable', missing: true });
+    });
+  });
+
+  it('a committed sync merge of the branch to land on carries the review; a failed review of the change before it still holds', async () => {
+    await withRepo(async (dir, root) => {
+      git(dir, 'switch', '-q', 'main');
+      await writeFile(join(dir, 'pkgA', 'x'), LINES());
+      git(dir, 'commit', '-qam', 'chore: lines', '--no-verify');
+      git(dir, 'push', '-q', 'origin', 'main');
+      git(dir, 'switch', '-q', 'feat/s');
+      git(dir, 'merge', '-q', '--ff-only', 'main');
+      const wf = workflow(dir);
+      await writeFile(join(dir, 'pkgA', 'x'), LINES({ 2: 'line 2, branch' }));
+      await review(dir, wf, 'r1');
+      strictEqual(phase7(dir, wf, 'execute', ['--subject-file', await subject(root)]).code, 0);
+      git(dir, 'switch', '-q', 'main');
+      await writeFile(join(dir, 'pkgA', 'x'), LINES({ 8: 'line 8, upstream' }));
+      await writeFile(join(dir, 'other'), 'o1\n');
+      git(dir, 'commit', '-qam', 'fix: upstream', '--no-verify');
+      git(dir, 'push', '-q', 'origin', 'main');
+      git(dir, 'switch', '-q', 'feat/s');
+      const synced = (from) => {
+        git(dir, 'reset', '-q', '--hard', from);
+        git(dir, 'merge', '-q', '--no-ff', '--no-edit', 'origin/main');
+      };
+      const before = headOf(dir);
+      synced(before);
+      const c = await check(dir, wf, []);
+      deepStrictEqual([c.state, c.carried, c.base], ['same', ['pkgA/x'], git(dir, 'rev-parse', 'origin/main')]);
+      // An edit hidden in the merge is not carried.
+      await writeFile(join(dir, 'pkgA', 'x'), LINES({ 2: 'line 2, branch', 5: 'hidden', 8: 'line 8, upstream' }));
+      git(dir, 'commit', '-q', '--amend', '--no-edit', '-a', '--no-verify');
+      const hidden = await check(dir, wf, []);
+      deepStrictEqual([hidden.state, hidden.failures.map((f) => [f.path, f.why])], ['different', [['pkgA/x', 'differs']]]);
+      // A failed review of the change before the sync: of this change, so it
+      // holds, as it held before the sync (critique of the C184 plan, CRITICAL 1).
+      git(dir, 'reset', '-q', '--hard', before);
+      await review(dir, wf, 'r2', { outcome: 'failed' });
+      synced(before);
+      const failed = await check(dir, wf, []);
+      deepStrictEqual([failed.state, failed.other_change_attempts], ['same', []]);
+      // A carry that cannot be judged (the budget spent) keeps it read too.
+      const fm = S.parseWorkflowFile(await readFile(wf, 'utf8')).frontmatter;
+      const change = failed.change ?? CI.manifestBetween(dir, treeAt(dir, failed.base), treeAt(dir, 'HEAD')).entries;
+      deepStrictEqual([...CI.otherChangeAttempts({ repoRoot: dir, frontmatter: fm, change, comparison: failed, budget: CI.carryBudget(0) })], []);
+      // Past the trailer scan (no workflow id to scan for), the carry itself
+      // cannot be judged with the budget spent: still read, never passed over.
+      const { workflow_id: _id, ...anonymous } = fm;
+      deepStrictEqual([...CI.otherChangeAttempts({ repoRoot: dir, frontmatter: anonymous, change, comparison: failed, budget: CI.carryBudget(0) })], []);
+      const gate = await S.reviewGateCheck({ workflowPath: wf, repoRoot: dir, binding: failed });
+      deepStrictEqual([gate.latest.id, gate.held], ['r2', true]);
+    });
+  });
+
+  describe('at the landing', () => {
+    const landed = (dir, start, commit, head, child = null) => {
+      const r = spawnSync('node', [STATE_BIN, 'review-compare-landed', '--repo-root', dir, '--commit', commit, '--integration-branch', 'main',
+        '--start', start, '--head', head, ...(child ? ['--child-workflow', child] : [])], { cwd: dir, encoding: 'utf8', env: env() });
+      strictEqual(r.status, 0, r.stderr);
+      return JSON.parse(r.stdout);
+    };
+    // A committed, recorded change of line 2; main's edit of line 8; the sync merge.
+    async function recordedThenSynced(dir, root) {
+      git(dir, 'switch', '-q', 'main');
+      await writeFile(join(dir, 'pkgA', 'x'), LINES());
+      git(dir, 'commit', '-qam', 'chore: lines', '--no-verify');
+      git(dir, 'push', '-q', 'origin', 'main');
+      git(dir, 'switch', '-q', 'feat/s');
+      git(dir, 'merge', '-q', '--ff-only', 'main');
+      const wf = workflow(dir);
+      const id = S.parseWorkflowFile(await readFile(wf, 'utf8')).frontmatter.workflow_id;
+      await writeFile(join(dir, 'pkgA', 'x'), LINES({ 2: 'line 2, branch' }));
+      await review(dir, wf, 'r1');
+      strictEqual(phase7(dir, wf, 'execute', ['--subject-file', await subject(root)]).code, 0);
+      const h0 = headOf(dir);
+      git(dir, 'switch', '-q', 'main');
+      await writeFile(join(dir, 'pkgA', 'x'), LINES({ 8: 'line 8, upstream' }));
+      git(dir, 'commit', '-qam', 'fix: upstream', '--no-verify');
+      git(dir, 'push', '-q', 'origin', 'main');
+      git(dir, 'switch', '-q', 'feat/s');
+      git(dir, 'merge', '-q', '--no-ff', '--no-edit', 'origin/main');
+      return { wf, id, h0, h1: headOf(dir) };
+    }
+    const squashed = (dir, text = null) => {
+      git(dir, 'switch', '-q', 'main');
+      const start = headOf(dir);
+      git(dir, 'merge', '-q', '--squash', 'feat/s');
+      git(dir, 'commit', '-qm', 'fix: squash', '--no-verify');
+      if (text !== null) {
+        execFileSync('node', ['-e', 'require("fs").writeFileSync(process.argv[1], process.argv[2])', join(dir, 'pkgA', 'x'), text]);
+        git(dir, 'commit', '-q', '--amend', '--no-edit', '-a', '--no-verify');
+      }
+      const commit = headOf(dir);
+      git(dir, 'switch', '-q', 'feat/s');
+      return { start, commit };
+    };
+
+    it('a landing that drops the reviewed edit, or reverts upstream\'s, is different; an ancestor record carried is the same', async () => {
+      await withRepo(async (dir, root) => {
+        const s = await recordedThenSynced(dir, root);
+        const good = squashed(dir);
+        deepStrictEqual([landed(dir, good.start, good.commit, s.h1, s.id).state, landed(dir, good.start, good.commit, s.h1, s.id).carried_from], ['same', s.h0]);
+        git(dir, 'branch', '-qf', 'main', good.start);
+        const dropped = squashed(dir, LINES({ 8: 'line 8, upstream', 9: 'line 9, something' }));
+        const out = landed(dir, dropped.start, dropped.commit, s.h1, s.id);
+        deepStrictEqual([out.state, out.failures.map((f) => [f.path, f.carry])], ['different', [['pkgA/x', 'extra-edit']]]);
+        git(dir, 'branch', '-qf', 'main', good.start);
+        const reverted = squashed(dir, LINES({ 2: 'line 2, branch' }));
+        const back = landed(dir, reverted.start, reverted.commit, s.h1, s.id);
+        deepStrictEqual([back.state, back.failures.map((f) => [f.path, f.carry])], ['different', [['pkgA/x', 'extra-edit']]]);
+      });
+    });
+
+    it('a sync merge that resolved a conflict on the reviewed line is different at the landing', async () => {
+      await withRepo(async (dir, root) => {
+        const s = await recordedThenSynced(dir, root);
+        // main edits the reviewed line too; the next sync conflicts and is
+        // resolved by hand.
+        git(dir, 'switch', '-q', 'main');
+        await writeFile(join(dir, 'pkgA', 'x'), LINES({ 2: 'line 2, main', 8: 'line 8, upstream' }));
+        git(dir, 'commit', '-qam', 'fix: upstream line 2', '--no-verify');
+        git(dir, 'push', '-q', 'origin', 'main');
+        git(dir, 'switch', '-q', 'feat/s');
+        strictEqual(spawnSync('git', ['merge', '-q', '--no-ff', '--no-edit', 'origin/main'], { cwd: dir, env: env(), stdio: 'ignore' }).status, 1, 'the sync conflicts');
+        await writeFile(join(dir, 'pkgA', 'x'), LINES({ 2: 'line 2, branch and main', 8: 'line 8, upstream' }));
+        git(dir, 'commit', '-qam', 'Merge origin/main', '--no-verify');
+        const resolved = headOf(dir);
+        const { start, commit } = squashed(dir);
+        const out = landed(dir, start, commit, resolved, s.id);
+        deepStrictEqual([out.state, out.carried_from ?? null], ['different', null]);
+      });
+    });
+
+    it('a newer record speaks over an older one: a negative record of a later commit is not carried past', async () => {
+      await withRepo(async (dir, root) => {
+        const s = await recordedThenSynced(dir, root);
+        // A later commit of the branch, recorded different (an edit after review).
+        await writeFile(join(dir, 'pkgB', 'y'), 'an unreviewed edit\n');
+        git(dir, 'commit', '-qam', `fix: y\n\nWorkflow-ID: ${s.id}`, '--no-verify');
+        execFileSync('node', [STATE_BIN, 'review-binding-record', '--workflow-path', s.wf, '--repo-root', dir], { cwd: dir, env: env(), stdio: 'pipe' });
+        const later = headOf(dir);
+        strictEqual((await comparisons(s.wf))[later].state, 'different');
+        git(dir, 'switch', '-q', 'main');
+        await writeFile(join(dir, 'other'), 'o2\n');
+        git(dir, 'commit', '-qam', 'chore: other', '--no-verify');
+        git(dir, 'push', '-q', 'origin', 'main');
+        git(dir, 'switch', '-q', 'feat/s');
+        git(dir, 'merge', '-q', '--no-ff', '--no-edit', 'origin/main');
+        const head = headOf(dir);
+        const { start, commit } = squashed(dir);
+        const out = landed(dir, start, commit, head, s.id);
+        deepStrictEqual([out.state, out.reason, out.carried_from], ['different', `committed-different:${later.slice(0, 12)}`, later]);
+      });
+    });
+
+    it('an edit hidden in the unrecorded sync head is different even when the landing drops it', async () => {
+      await withRepo(async (dir, root) => {
+        const s = await recordedThenSynced(dir, root);
+        await writeFile(join(dir, 'pkgA', 'x'), LINES({ 2: 'line 2, branch', 4: 'hidden', 8: 'line 8, upstream' }));
+        git(dir, 'commit', '-q', '--amend', '--no-edit', '-a', '--no-verify');
+        const head = headOf(dir);
+        const { start, commit } = squashed(dir, LINES({ 2: 'line 2, branch', 8: 'line 8, upstream' }));
+        const out = landed(dir, start, commit, head, s.id);
+        deepStrictEqual([out.state, /^landed-not-integration:[0-9a-f]{12}:head-not-carried$/.test(out.reason)], ['different', true]);
+      });
+    });
+
+    it('a carried head record that did not vouch keeps an unequal landing different', async () => {
+      await withRepo(async (dir, root) => {
+        const s = await recordedThenSynced(dir, root);
+        execFileSync('node', [STATE_BIN, 'review-binding-record', '--workflow-path', s.wf, '--repo-root', dir], { cwd: dir, env: env(), stdio: 'pipe' });
+        strictEqual((await comparisons(s.wf))[s.h1].state, 'same');
+        const text = await readFile(s.wf, 'utf8');
+        const key = `\\"${s.h1}\\":{\\"state\\":\\"`;
+        await writeFile(s.wf, text.split(`${key}same`).join(`${key}not-comparable`));
+        git(dir, 'switch', '-q', 'main');
+        await writeFile(join(dir, 'pkgA', 'x'), LINES({ 5: 'line 5, upstream again', 8: 'line 8, upstream' }));
+        git(dir, 'commit', '-qam', 'fix: upstream again', '--no-verify');
+        git(dir, 'switch', '-q', 'feat/s');
+        const { start, commit } = squashed(dir);
+        const out = landed(dir, start, commit, s.h1, s.id);
+        deepStrictEqual([out.state, out.reason], ['different', `landed-not-committed:${s.h1.slice(0, 12)}`]);
+      });
+    });
+
+    it('a trailer naming the workflow on any line of an upstream commit marks the interval as its own', async () => {
+      await withRepo(async (dir) => {
+        const B = headOf(dir);
+        git(dir, 'switch', '-q', 'main');
+        git(dir, 'commit', '-q', '--allow-empty', '-m', 'fix: x\n\nWorkflow-ID: compose-a\nWorkflow-ID: compose-b', '--no-verify');
+        const M = headOf(dir);
+        const up = (workflowId) => CI.upstreamOnly({ repoRoot: dir, reviewedBase: B, comparedBase: M, workflowId, budget: CI.carryBudget() });
+        deepStrictEqual([up('compose-a').ok, up('compose-b').ok, up('compose-c').ok], [false, false, true]);
+        // A log output encoding other than UTF-8 hides no trailer (critique of
+        // the C184 code, MAJOR 3): the scan pins its own.
+        git(dir, 'config', 'i18n.logOutputEncoding', 'UTF-16');
+        deepStrictEqual([up('compose-a').ok, up('compose-a').missing, up('compose-c').ok], [false, false, true]);
+        git(dir, 'config', '--unset', 'i18n.logOutputEncoding');
+        // A shallow repository's interval may stop at its boundary: the scan
+        // proves nothing there (critique of the C184 code, MAJOR 2).
+        await writeFile(join(git(dir, 'rev-parse', '--absolute-git-dir'), 'shallow'), `${git(dir, 'rev-list', '--max-parents=0', 'HEAD')}\n`);
+        deepStrictEqual(up('compose-c'), { ok: false, why: 'shallow-repository', missing: true });
+      });
+    });
+
+    it('a replacement object never stands in for what landed (critique of the C184 code, MAJOR 1)', async () => {
+      await withRepo(async (dir, root) => {
+        const s = await recordedThenSynced(dir, root);
+        const good = squashed(dir);
+        git(dir, 'branch', '-qf', 'main', good.start);
+        const extra = squashed(dir, LINES({ 2: 'line 2, branch', 6: 'unreviewed', 8: 'line 8, upstream' }));
+        strictEqual(landed(dir, extra.start, extra.commit, s.h1, s.id).state, 'different');
+        // A local replacement puts the reviewed squash behind the landed id.
+        git(dir, 'replace', extra.commit, good.commit);
+        strictEqual(git(dir, 'rev-parse', `${extra.commit}^{tree}`), git(dir, 'rev-parse', `${good.commit}^{tree}`));
+        const out = landed(dir, extra.start, extra.commit, s.h1, s.id);
+        deepStrictEqual([out.state, out.carried_from ?? null], ['different', null]);
+      });
+    });
+
+    const hasSshKeygen = spawnSync('ssh-keygen', ['-?'], { stdio: 'ignore' }).error === undefined;
+    it('a signer\'s log.showSignature leaves the interval readable (critique round 2 of the C184 code, MAJOR 2)', { skip: hasSshKeygen ? false : 'ssh-keygen is not installed' }, async () => {
+      await withRepo(async (dir, root) => {
+        const s = await recordedThenSynced(dir, root);
+        // Main moves again with a signed commit, and the clone shows signatures.
+        const key = join(root, 'signing-key');
+        execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key], { stdio: 'pipe' });
+        git(dir, 'switch', '-q', 'main');
+        await writeFile(join(dir, 'other'), 'o2\n');
+        git(dir, '-c', 'gpg.format=ssh', '-c', `user.signingkey=${key}.pub`, 'commit', '-q', '-S', '-am', 'chore: other', '--no-verify');
+        git(dir, 'push', '-q', 'origin', 'main');
+        git(dir, 'switch', '-q', 'feat/s');
+        // The unrecorded sync head is signed too: the ancestor walk reads it.
+        git(dir, '-c', 'gpg.format=ssh', '-c', `user.signingkey=${key}.pub`, 'commit', '-q', '--amend', '-S', '--no-edit', '--no-verify');
+        const signedHead = headOf(dir);
+        git(dir, 'config', 'log.showSignature', 'true');
+        // The control: git does prepend verification text to a formatted log.
+        for (const rev of ['main', signedHead]) {
+          const raw = execFileSync('git', ['log', '-1', '--format=%H%x00', rev], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: env() });
+          ok(!/^[0-9a-f]{40}/.test(raw), raw);
+        }
+        const { start, commit } = squashed(dir);
+        const out = landed(dir, start, commit, signedHead, s.id);
+        deepStrictEqual([out.state, out.carried_from], ['same', s.h0]);
+      });
+    });
+
+    it('a merge parent outside the landing start\'s history is different; a record of another branch carries nothing: not comparable', async () => {
+      await withRepo(async (dir, root) => {
+        const s = await recordedThenSynced(dir, root);
+        git(dir, 'switch', '-q', '-c', 'side', 'origin/main');
+        await writeFile(join(dir, 'other'), 'from a side branch\n');
+        git(dir, 'commit', '-qam', 'chore: side', '--no-verify');
+        const sideCommit = headOf(dir);
+        git(dir, 'switch', '-q', 'feat/s');
+        git(dir, 'merge', '-q', '--no-ff', '--no-edit', 'side');
+        const head = headOf(dir);
+        const { start, commit } = squashed(dir);
+        // A parent proved outside the start's history is a proved mismatch
+        // (critique round 2 of the C184 code, MAJOR 3), with the paths it brought.
+        const out = landed(dir, start, commit, head, s.id);
+        deepStrictEqual([out.state, out.reason, out.failures.map((f) => [f.path, f.carry]).sort()],
+          ['different', `landed-not-integration:${s.h0.slice(0, 12)}:parent-not-integrated:${sideCommit.slice(0, 12)}`, [['other', 'parent-not-integrated'], ['pkgA/x', 'parent-not-integrated']]]);
+        // Where that ancestry cannot be proved (a shallow repository), it is
+        // missing evidence: not comparable.
+        const shallowFile = join(git(dir, 'rev-parse', '--absolute-git-dir'), 'shallow');
+        await writeFile(shallowFile, `${git(dir, 'rev-list', '--max-parents=0', 'HEAD')}\n`);
+        deepStrictEqual([landed(dir, start, commit, head, s.id).state, landed(dir, start, commit, head, s.id).reason], ['not-comparable', `no-committed-comparison:${head.slice(0, 12)}`]);
+        await rm(shallowFile);
+        // The synced head alone, landed onto a branch its record does not name.
+        const other = spawnSync('node', [STATE_BIN, 'review-compare-landed', '--repo-root', dir, '--commit', commit, '--integration-branch', 'release',
+          '--start', start, '--head', s.h1, '--child-workflow', s.id], { cwd: dir, encoding: 'utf8', env: env() });
+        strictEqual(JSON.parse(other.stdout).state, 'not-comparable');
+        // With no branch named, no ancestor's record is carried either.
+        const unnamed = spawnSync('node', [STATE_BIN, 'review-compare-landed', '--repo-root', dir, '--commit', commit,
+          '--start', start, '--head', s.h1, '--child-workflow', s.id], { cwd: dir, encoding: 'utf8', env: env() });
+        strictEqual(JSON.parse(unnamed.stdout).state, 'not-comparable');
+        // A fixup after the foreign merge is missing evidence, which the proved
+        // mismatch outranks: still different (refine-verify of round 2).
+        git(dir, 'branch', '-qf', 'main', start);
+        await writeFile(join(dir, 'pkgB', 'y'), 'a fixup\n');
+        git(dir, 'commit', '-qam', 'fix: y', '--no-verify');
+        const mixed = squashed(dir);
+        strictEqual(landed(dir, mixed.start, mixed.commit, headOf(dir), s.id).state, 'different');
+      });
+    });
+
+    it('a sync merge with its parents reversed is the branch\'s own history, never a foreign parent: the same change', async () => {
+      await withRepo(async (dir, root) => {
+        const s = await recordedThenSynced(dir, root);
+        // The same tree as the sync merge, with origin/main first and the
+        // recorded commit second (refine-verify of round 2).
+        git(dir, 'switch', '-q', '--detach', 'origin/main');
+        git(dir, 'merge', '-q', '--no-ff', '--no-edit', s.h0);
+        const reversed = headOf(dir);
+        strictEqual(git(dir, 'rev-parse', `${reversed}^{tree}`), git(dir, 'rev-parse', `${s.h1}^{tree}`));
+        git(dir, 'switch', '-q', 'feat/s');
+        git(dir, 'reset', '-q', '--hard', reversed);
+        const { start, commit } = squashed(dir);
+        const out = landed(dir, start, commit, reversed, s.id);
+        deepStrictEqual([out.state, out.carried_from], ['same', s.h0]);
+      });
+    });
+
+    // Critique round 3 of the C184 code, MAJOR 1: an integration merge off the
+    // head's first-parent chain is the branch's own history.
+    it('a remote "Update branch" merge pulled in, and a second sync with its parents reversed, are integration: the same change', async () => {
+      await withRepo(async (dir, root) => {
+        const s = await recordedThenSynced(dir, root);
+        // main moves again; the remote merges it into the recorded commit (the
+        // "Update branch" button), and the local sync head pulls that in.
+        git(dir, 'switch', '-q', 'main');
+        await writeFile(join(dir, 'other'), 'o2\n');
+        git(dir, 'commit', '-qam', 'chore: other', '--no-verify');
+        git(dir, 'push', '-q', 'origin', 'main');
+        git(dir, 'switch', '-q', '--detach', s.h0);
+        git(dir, 'merge', '-q', '--no-ff', '--no-edit', 'origin/main');
+        const update = headOf(dir);
+        git(dir, 'switch', '-q', 'feat/s');
+        git(dir, 'merge', '-q', '--no-ff', '--no-edit', update);
+        const pulled = headOf(dir);
+        strictEqual(git(dir, 'rev-parse', `${pulled}^2`), update);
+        const p = squashed(dir);
+        const out = landed(dir, p.start, p.commit, pulled, s.id);
+        deepStrictEqual([out.state, out.carried_from], ['same', s.h0]);
+        // A second sync with origin/main first and the first sync second.
+        git(dir, 'switch', '-q', '--detach', 'origin/main');
+        git(dir, 'merge', '-q', '--no-ff', '--no-edit', s.h1);
+        const second = headOf(dir);
+        git(dir, 'switch', '-q', 'feat/s');
+        git(dir, 'reset', '-q', '--hard', second);
+        git(dir, 'branch', '-qf', 'main', p.start);
+        const q = squashed(dir);
+        const again = landed(dir, q.start, q.commit, second, s.id);
+        deepStrictEqual([again.state, again.carried_from], ['same', s.h0]);
+      });
+    });
+
+    // Critique round 4 of the C184 code, MAJOR 1: the remote "Update branch"
+    // merge G of an older recorded commit C, pulled with `git pull --no-rebase`
+    // after a newer recorded local commit C2. G's own-line parent is an
+    // ancestor of the record, not the record itself.
+    it('a remote "Update branch" merge of an older commit, pulled after a newer recorded one, is integration: the same change', async () => {
+      await withRepo(async (dir, root) => {
+        const s = await recordedThenSynced(dir, root);
+        // The remote merges origin/main into C (s.h0).
+        git(dir, 'switch', '-q', 'main');
+        await writeFile(join(dir, 'other'), 'o2\n');
+        git(dir, 'commit', '-qam', 'chore: other', '--no-verify');
+        git(dir, 'push', '-q', 'origin', 'main');
+        git(dir, 'switch', '-q', '--detach', s.h0);
+        git(dir, 'merge', '-q', '--no-ff', '--no-edit', 'origin/main');
+        const update = headOf(dir);
+        // Locally, a newer reviewed and recorded commit C2 on C.
+        git(dir, 'switch', '-q', 'feat/s');
+        git(dir, 'reset', '-q', '--hard', s.h0);
+        await writeFile(join(dir, 'pkgA', 'x'), LINES({ 2: 'line 2, branch', 3: 'line 3, branch' }));
+        await review(dir, s.wf, 'r2');
+        git(dir, 'commit', '-qam', `fix: x again\n\nWorkflow-ID: ${s.id}`, '--no-verify');
+        execFileSync('node', [STATE_BIN, 'review-binding-record', '--workflow-path', s.wf, '--repo-root', dir], { cwd: dir, env: env(), stdio: 'pipe' });
+        const c2 = headOf(dir);
+        strictEqual((await comparisons(s.wf))[c2].state, 'same');
+        // The pull: P = merge(C2, G); G is off the first-parent chain, and its
+        // own-line parent C is an ancestor of the record C2.
+        git(dir, 'merge', '-q', '--no-ff', '--no-edit', update);
+        const pulled = headOf(dir);
+        deepStrictEqual([git(dir, 'rev-parse', `${pulled}^1`), git(dir, 'rev-parse', `${pulled}^2`), git(dir, 'rev-parse', `${update}^1`)], [c2, update, s.h0]);
+        const p = squashed(dir);
+        const out = landed(dir, p.start, p.commit, pulled, s.id);
+        deepStrictEqual([out.state, out.carried_from], ['same', c2]);
+        // The control: an edit hidden in the pull merge is still caught.
+        git(dir, 'branch', '-qf', 'main', p.start);
+        await writeFile(join(dir, 'pkgB', 'y'), 'hidden in the pull\n');
+        git(dir, 'commit', '-q', '--amend', '--no-edit', '-a', '--no-verify');
+        const hidden = headOf(dir);
+        const h = squashed(dir);
+        strictEqual(landed(dir, h.start, h.commit, hidden, s.id).state, 'different');
+      });
     });
   });
 });
