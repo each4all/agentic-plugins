@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.3](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.18.2...plugin-designer-v0.18.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* **designer:** keep Windows Codex hooks from running node out of the checkout ([9692b41](https://github.com/each4all/agentic-plugins/commit/9692b41b0539c29f9ec4a7b3bb6415424a09d846))
+
 ## [0.18.2](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.18.1...plugin-designer-v0.18.2) (2026-12-02)
 
 

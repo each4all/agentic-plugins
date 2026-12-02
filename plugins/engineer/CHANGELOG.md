@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.39.4](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.39.3...plugin-engineer-v0.39.4) (2026-12-02)
+
+
+### Bug Fixes
+
+* **engineer:** keep Windows Codex hooks from running node out of the checkout ([5c45b48](https://github.com/each4all/agentic-plugins/commit/5c45b4896e02f057dfa9ace06622bb787615bd1f))
+
 ## [0.39.3](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.39.2...plugin-engineer-v0.39.3) (2026-12-02)
 
 

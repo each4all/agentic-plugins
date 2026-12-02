@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.3](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.19.2...plugin-founder-v0.19.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* **founder:** keep Windows Codex hooks from running node out of the checkout ([28a799b](https://github.com/each4all/agentic-plugins/commit/28a799b5e0e616336eb3ee41aaed73b8f4022e74))
+
 ## [0.19.2](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.19.1...plugin-founder-v0.19.2) (2026-12-02)
 
 
