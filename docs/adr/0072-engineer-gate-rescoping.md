@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted (2026-12-02)
 
 ## Context
 
@@ -170,8 +170,8 @@ and under this rule it would have taken the engineer path.
   is unaffected: both rules apply under an autopilot run only.
 - Decisions 1 and 2 are code (the orchestrator driver, engineer `state.mjs`
   and the critique runbook), released as `fix` or `feat` of those packages
-  after this ADR is accepted; Decision 3 is a text change of AGENTS.md made
-  on acceptance.
+  after this ADR is accepted; Decision 3 is the text of AGENTS.md
+  principle 4.
 
 ## Alternatives Considered
 
