@@ -11,7 +11,7 @@
 
 import { describe, it } from 'node:test';
 import { deepStrictEqual, match, ok, strictEqual } from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -228,6 +228,169 @@ describe('resolve-landing compares what landed (ADR-0069 Decision 2)', () => {
       await writeFile(pulls, JSON.stringify({ [fixed]: [7], [edited]: [] }));
       const fixedUp = ask();
       deepStrictEqual([fixedUp.landed_review.state, fixedUp.landed_review.reason], ['not-comparable', `no-committed-comparison:${fixup.slice(0, 12)}`]);
+    });
+  });
+});
+
+// C184 (ADR-0069 Decision 2 § A base move merged in, § A landing carried
+// forward): #1105 and #1106 were reviewed,
+// then the branch to land on moved and was merged into the branch ("Update
+// branch") before the squash. S1 recorded only the head before the sync
+// merge; S2 recorded the synced head too, against the moved base.
+describe('a review carried across a sync of the branch to land on (C184)', () => {
+  const LINES = (edits = {}) => `${Array.from({ length: 9 }, (_, i) => edits[i + 1] ?? `line ${i + 1}`).join('\n')}\n`;
+
+  // The child's change: line 2 of `m`, reviewed and committed (H0, recorded);
+  // main then edits line 8 of `m` (M) and is merged into the branch (H1).
+  async function synced(dir, root, bin) {
+    await writeFile(join(dir, 'm'), LINES());
+    git(dir, 'add', 'm');
+    git(dir, 'commit', '-qm', 'chore: m', '--no-verify');
+    git(dir, 'push', '-q', 'origin', 'main');
+    git(dir, 'switch', '-q', '-c', 'feat/a');
+    const orch = await import(pathToFileURL(STATE_MJS).href);
+    const engEnv = cleanEnv();
+    const created = execFileSync('node', [ENG_BIN, 'create', '--repo-root', dir, '--verb', 'compose', '--profile', 'code', '--persona', 'engineer', '--host', 'claude',
+      '--git-baseline-branch', 'feat/a', '--git-baseline-head', git(dir, 'rev-parse', 'HEAD'), '--status-digest', 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      '--current-phase', 'phase-0-bootstrap', '--next-action', 'Run skill', '--original-request', 'x'], { cwd: dir, encoding: 'utf8', env: engEnv }).trim();
+    const childId = created.split('/').pop().replace(/\.md$/, '');
+    const reviewNow = async (id, { outcome = 'passed', covered = ['m'] } = {}) => {
+      const captured = await SNAP.captureWorkingTree({ cwd: dir, env: engEnv });
+      const { identity, reason } = CI.captureIdentity({ repoRoot: dir, head: captured.head, resultTree: captured.tree, source: 'snapshot', capturedAt: `2026-11-07T00:00:0${id.length}Z`, refresh: false });
+      await ENG.recordReviewAttempt({
+        workflowPath: created, env: engEnv,
+        attempt: { id, phase: 'critique', type: 'review', state: 'closed', outcome, run_id: id, tree: null, tree_reason: 'x' },
+        binding: { identity, reason, coverage: { shown: covered, covered } },
+      });
+    };
+    await writeFile(join(dir, 'm'), LINES({ 2: 'line 2, the branch' }));
+    await reviewNow('r1');
+    git(dir, 'add', 'm');
+    git(dir, 'commit', '-qm', `fix: m\n\nWorkflow-ID: ${childId}`, '--no-verify');
+    const h0 = git(dir, 'rev-parse', 'HEAD');
+    const record = () => JSON.parse(execFileSync('node', [ENG_BIN, 'review-binding-record', '--workflow-path', created, '--repo-root', dir], { cwd: dir, env: engEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+    strictEqual(record().state, 'same');
+    git(dir, 'switch', '-q', 'main');
+    await writeFile(join(dir, 'm'), LINES({ 8: 'line 8, upstream' }));
+    git(dir, 'commit', '-qam', 'fix: upstream (#6)', '--no-verify');
+    git(dir, 'push', '-q', 'origin', 'main');
+    const upstream = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'switch', '-q', 'feat/a');
+    git(dir, 'merge', '-q', '--no-ff', '--no-edit', 'origin/main');
+    const h1 = git(dir, 'rev-parse', 'HEAD');
+    const { filePath: macroPath } = await orch.createWorkflow({
+      repoRoot: dir, verb: 'plan', host: 'claude', gitBaseline: { branch: 'main', head: '0'.repeat(40), status_digest: '' }, originalRequest: 'landing',
+    });
+    await orch.setPlan({ workflowPath: macroPath, host: 'claude', subtasks: [{ id: 'A', verb: 'compose', branch: 'feat/a', blocked_by: [], status: 'in_progress' }] });
+    await orch.updateSubtask({ workflowPath: macroPath, subtaskId: 'A', host: 'claude', engineerWorkflowId: childId });
+    const prs = join(root, 'prs.json');
+    const pulls = join(root, 'pulls.json');
+    // The squash of the branch as it is, from main's tip; `headRefOid` the
+    // pull request's head.
+    const land = async (headRefOid = git(dir, 'rev-parse', 'feat/a')) => {
+      git(dir, 'switch', '-q', 'main');
+      const start = git(dir, 'rev-parse', 'HEAD');
+      git(dir, 'merge', '-q', '--squash', 'feat/a');
+      git(dir, 'commit', '-qm', 'fix: m (#7)', '--no-verify');
+      const squash = git(dir, 'rev-parse', 'HEAD');
+      git(dir, 'push', '-q', 'origin', 'main');
+      await writeFile(prs, JSON.stringify([{ number: 7, url: 'u', state: 'MERGED', baseRefName: 'main', headRefName: 'feat/a', createdAt: '2099-01-01T00:00:00Z', mergeCommit: { oid: squash }, headRefOid }]));
+      await writeFile(pulls, JSON.stringify({ [squash]: [7], [start]: [] }));
+      git(dir, 'switch', '-q', 'feat/a');
+      return { start, squash };
+    };
+    // Back to before a landing, to land again another way.
+    const unland = (start) => {
+      git(dir, 'switch', '-q', 'main');
+      git(dir, 'reset', '-q', '--hard', start);
+      git(dir, 'push', '-q', '-f', 'origin', 'main');
+      git(dir, 'switch', '-q', 'feat/a');
+    };
+    const ask = () => {
+      const r = spawnSync(process.execPath, [STATE_MJS, 'resolve-landing', `--repo-root=${dir}`, `--workflow-path=${macroPath}`, '--subtask-id=A', '--integration-branch=main'], {
+        encoding: 'utf8',
+        env: cleanEnv({ PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`, FAKE_GH_PRS: prs, FAKE_GH_PULLS: pulls, AGENTIC_ENGINEER_ROOT: ENGINEER }),
+      });
+      strictEqual(r.status, 0, r.stderr);
+      return JSON.parse(r.stdout).landed_review;
+    };
+    const comparisons = async () => JSON.parse(ENG.parseWorkflowFile(await readFile(created, 'utf8')).frontmatter.review_bindings).comparisons;
+    return { created, childId, h0, h1, upstream, record, reviewNow, land, unland, ask, comparisons, engEnv };
+  }
+
+  it('S1: only the head before the sync is recorded; the squash of the synced head is that record, carried: same', async () => {
+    await withRepo(async (dir, root, bin) => {
+      const s = await synced(dir, root, bin);
+      deepStrictEqual(Object.keys(await s.comparisons()), [s.h0]);
+      await s.land();
+      const out = s.ask();
+      deepStrictEqual([out.state, out.reason, out.carried_from], ['same', null, s.h0]);
+    });
+  });
+
+  it('S2: the synced head recorded against the moved base compares same, and so does its landing; main moving again carries it too', async () => {
+    await withRepo(async (dir, root, bin) => {
+      const s = await synced(dir, root, bin);
+      const rec = s.record();
+      deepStrictEqual([rec.commit, rec.state], [s.h1, 'same']);
+      const stored = (await s.comparisons())[s.h1];
+      deepStrictEqual([stored.base, stored.state, stored.paths], [s.upstream, 'same', []]);
+      const { start } = await s.land();
+      deepStrictEqual([s.ask().state, s.ask().carried_from], ['same', undefined]);
+      // main takes another edit of `m` before the landing: the record's base is
+      // behind the start, and the landing is the record carried.
+      s.unland(start);
+      git(dir, 'switch', '-q', 'main');
+      await writeFile(join(dir, 'm'), LINES({ 5: 'line 5, upstream again', 8: 'line 8, upstream' }));
+      git(dir, 'commit', '-qam', 'fix: upstream again (#8)', '--no-verify');
+      git(dir, 'push', '-q', 'origin', 'main');
+      git(dir, 'switch', '-q', 'feat/a');
+      await s.land(s.h1);
+      deepStrictEqual([s.ask().state, s.ask().carried_from], ['same', s.h1]);
+    });
+  });
+
+  it('a record persisted different before the carry lands different until review-binding-record records it again', async () => {
+    await withRepo(async (dir, root, bin) => {
+      const s = await synced(dir, root, bin);
+      strictEqual(s.record().state, 'same');
+      // As an older engineer recorded it: committed-different at the synced head.
+      const text = await readFile(s.created, 'utf8');
+      const key = `\\"${s.h1}\\":{\\"state\\":\\"`;
+      ok(text.includes(`${key}same`));
+      await writeFile(s.created, text.split(`${key}same`).join(`${key}different`));
+      strictEqual((await s.comparisons())[s.h1].state, 'different');
+      await s.land();
+      deepStrictEqual([s.ask().state, s.ask().reason], ['different', `committed-different:${s.h1.slice(0, 12)}`]);
+      strictEqual(s.record().state, 'same');
+      strictEqual(s.ask().state, 'same');
+    });
+  });
+
+  it('an edit hidden in the clean sync merge is different, recorded or not', async () => {
+    await withRepo(async (dir, root, bin) => {
+      const s = await synced(dir, root, bin);
+      // Amend the sync merge with an edit of line 4 no one reviewed.
+      await writeFile(join(dir, 'm'), LINES({ 2: 'line 2, the branch', 4: 'line 4, hidden', 8: 'line 8, upstream' }));
+      git(dir, 'commit', '-q', '--amend', '--no-edit', '-a', '--no-verify');
+      await s.land();
+      const unrecorded = s.ask();
+      deepStrictEqual([unrecorded.state, unrecorded.failures.map((f) => [f.path, f.carry])], ['different', [['m', 'extra-edit']]]);
+      match(unrecorded.reason, /^landed-not-integration:/);
+      const rec = s.record();
+      deepStrictEqual([rec.state, rec.failures.map((f) => f.path)], ['different', ['m']]);
+      strictEqual(s.ask().state, 'different');
+    });
+  });
+
+  it('a fixup after the sync merge is not integration: not comparable, as a head with no record is', async () => {
+    await withRepo(async (dir, root, bin) => {
+      const s = await synced(dir, root, bin);
+      await writeFile(join(dir, 'b'), 'a review-comment fixup\n');
+      git(dir, 'commit', '-qam', 'fix: review comment', '--no-verify');
+      const fixup = git(dir, 'rev-parse', 'HEAD');
+      await s.land();
+      deepStrictEqual([s.ask().state, s.ask().reason], ['not-comparable', `no-committed-comparison:${fixup.slice(0, 12)}`]);
     });
   });
 });

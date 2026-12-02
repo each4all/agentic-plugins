@@ -7,6 +7,9 @@
 - Decisions 3 and 4: Proposed, with A2b's implementation, in its own change;
   the owner accepts them on their own. Where Decision 3 narrows Decision 2, the
   clause is marked Proposed where it stands.
+- The amendment of 2026-11-30 to Decisions 2 and 3 (C184, a review carried
+  across a move of the branch to land on): Proposed; the owner accepts it on
+  its own. Each clause it adds is marked Proposed where it stands.
 
 ## Context
 
@@ -511,7 +514,10 @@ reviews read count (their outcome, whether superseded) is Decision 3's.
 - a submodule pinned to another commit (its gitlink object id);
 - the before-content of a touched path: the integration base changed a file
   the change also touches, anywhere in it, even outside the change's hunks,
-  or the landing reverts the base's edit to such a file.
+  or the landing reverts the base's edit to such a file. *Proposed (amendment
+  of 2026-11-30, C184):* except where the change is the reviewed one carried
+  across that move (§ A base move merged in, below); a landing that reverts
+  the base's edit never is. *Amended 2026-11-30 (C184, the integration carry; Proposed): [history](history/0069-review-change-identity.md#amendment-2026-11-30--the-integration-carry-c184).*
 
 **Not compared.** The content of base paths the change does not touch:
 their cross-file effects on the change (a moved base that breaks a reviewed
@@ -527,6 +533,134 @@ dropped from every manifest by the one projection of Decision 1.
 a moved base" (equal manifest, another base tree) apart from "the unchanged
 change" (equal base and result trees), and a later decision can tighten the
 rule to equal endpoint trees without a new record.
+
+**A base move merged in.** *Proposed (amendment of 2026-11-30, C184; the
+owner accepts it on its own).* A path whose entry differs from the one its
+review answered is still the reviewed change when the only change since is
+the branch to land on moving and being brought in. The review answered `a→r`
+from its recorded base B; the change holds `m→h` from its own base M, or
+leaves the path as M holds it (`h = m`). It is the same on that path when all
+of these hold, and `different` otherwise:
+
+- M descends from B, and no commit between them names the workflow on any
+  `Workflow-ID` line (a start inside the change's own series would read its
+  commits as upstream's); in a shallow repository a "not an ancestor" is
+  unknown, not proved, and so is the trailer scan, whose interval may stop at
+  the boundary; the scan reads the log in UTF-8 with no signature
+  verification text (whatever `log.showSignature` says), and a list it
+  cannot parse is unknown, never a commit naming no workflow;
+- the path is an edit of one regular file on both sides (`M`, mode `100644`
+  or `100755`, unchanged), and B holds `a` there as the review recorded it;
+- git's own clean merge of `r` and `m` over `a` (`git merge-tree`, the ort
+  strategy `git merge` runs, with no attributes from any tree) holds exactly
+  `h` there: a sync `git merge` made cleanly is the merge judged, where `git
+  merge-file`'s algorithm can conflict, or merge otherwise, on content `git
+  merge` merges cleanly. The checkout's `.gitattributes`, committed or not,
+  never decides the merge (`--attr-source` names a tree with none): an
+  uncommitted `merge=union` line would otherwise turn a conflict resolved by
+  hand into a clean merge, and carry the resolution as the reviewed change. A
+  path with a merge driver of its own (`merge=union`, a custom driver) so reads
+  a both-sided edit as a conflict, `different`, the safe side; so does a local
+  attributes file (`.git/info/attributes`, `core.attributesFile`) made by hand,
+  which the carry still reads (Consequences). A git without `--attr-source`
+  (before 2.40) proves nothing.
+
+So `h` holds the reviewed edit and upstream's and nothing else. A conflict
+resolved by hand, an edit hidden in a clean merge, a dropped reviewed edit
+(`h = m` where the merge is not `m`) and a reverted upstream edit (`h = r`)
+are each another `h`, so `different`; an edit upstream already holds (`r =
+m`) carries, since then `h = m`. An add, a delete, a mode change, a symlink, a
+submodule never carry; a binary file carries only as git's merge takes it
+(one side unchanged), since a both-sided binary edit conflicts. Every object,
+tree, manifest and log the comparisons and the carry read is read with
+replacement objects off (`GIT_NO_REPLACE_OBJECTS`), save the projection of the
+tree Phase 7 will commit, which reads as Phase 7's staging does (Decision 1);
+`.git/info/grafts` and the start the completion path names are a known limit
+(Consequences). Every recorded id is checked to be one before it reaches git. The rule is per path, never per
+commit: a review can capture a dirty tree, and several scoped reviews answer
+for different paths from different bases, so each answer is carried from its
+own review's base. An uncovered path never carries. The merge's three sides
+are commits holding the path alone, made in a temporary object directory that
+reads the repository's objects as alternates, and its temporary indexes are
+never split (a split index writes its shared part into `.git`), so nothing is
+written to the repository. With several syncs the proof is one merge of the reviewed edit
+onto the final base: it judges the final head's content, not each sync in
+turn. One time budget, well under the completion path's deadline for the
+persona's CLI, covers every carry of one check (Phase 7's comparison and its
+outcome gate's narrowing share it, as do a landing's head and ancestor
+proofs); the tree reads that locate a record's base and the head stay outside
+it, on the assumption that a tree lookup is fast. A git call that fails, times out or
+finds the budget spent proves nothing, so the comparison keeps the result it
+had without the carry. The outcome gate's narrowing (Decision 3) passes a
+review that did not count over as of another change only when one of its
+differing entries is proved not to carry: one whose entries carry, or whose
+carry cannot be judged, is a review of this change and keeps holding it, as
+it held before the move. The narrowing runs after Phase 7's comparison, on
+what the budget has left: once it is spent, no carry of the narrowing can be
+judged, so every such review keeps holding the change.
+
+**A landing carried forward.** *Proposed (amendment of 2026-11-30, C184; the
+owner accepts it on its own).* What lets a landing carry a committed
+comparison (Decision 3 § After the merge) across a later move of the branch
+to land on:
+
+- the record of the head, when what landed is not its manifest: the record's
+  manifest is recomputed from its `base` and `result_tree` and must hash to
+  its digest; then what landed (from the landing's start) must be that record
+  carried from its `base` to the start, path by path, as above, the start
+  descending from that `base` even where no path differs. Only a record that
+  vouched (`same`, `no-reviews`) is carried, and the landing then reads it; an
+  unequal landing of any other record, or one not carried, is `different`, as
+  an unequal landing was, missing evidence included (an object gone, the
+  budget spent, a shallow checkout): on this path a carry that cannot be judged
+  reads `different`, the safe side, where the ancestor path below reads
+  `not-comparable`. A head record with no digest carries nothing and
+  reads `not-comparable`, as before. Equal digests read no object of the head
+  or its base, so a head pruned since still compares;
+- with no record of the head, the nearest recorded ancestor of it (a newer
+  record, a negative one included, speaks over an older one; two nearest are
+  none), when the head reaches it through integration merges alone: merges
+  naming no workflow whose parents are each the ancestor, a commit before it
+  on its line (an ancestor of it), another such merge, or history of the
+  landing start, one of them the ancestor, an ancestor of it or such a merge,
+  in either order (a sync merge with its parents reversed, a remote "Update
+  branch" merge pulled in with `git pull --no-rebase`, of the recorded commit
+  or of an older one, after a newer recorded commit). Membership proves no
+  content; the two carries below judge it. Either order and a pulled merge
+  are recognized on this landing path only: the committed comparison
+  (Decision 3) passes over a sync merge only when its side parents are history
+  of the base, so a reversed or pulled merge followed by another Phase 7
+  commit reads `not-comparable` there. Any recorded commit whose ancestry
+  cannot be read (one amended away and pruned since) could be the nearest, so
+  no ancestor's record is carried then. The record names the
+  branch to land on, which the completion path names (none named, none
+  carried); a nearest record with no digest carries nothing; the head itself
+  is that record carried onto its own merge base with the start (so an edit
+  hidden in a sync merge is caught even when the landing then drops it); and
+  what landed is that record carried to the start.
+  Then the landing reads what the record read. With such an ancestor, a
+  merge in the interval whose other parent is proved outside the landing
+  start's history (a definite "not an ancestor", which a shallow repository
+  never gives) is `different`, with the paths on which the record and what
+  landed differ: it brought in history neither the review nor the branch to
+  land on holds. This one is structural, not a content proof: the parent's
+  history is outside both lines, whatever the paths say. The branch's own
+  history (the record, an ancestor of it, the interval's first-parent chain, a
+  commit naming the workflow, and every integration merge of the interval) is
+  never such a parent; and the proved mismatch outranks a fixup or a named
+  commit elsewhere in the interval. A side branch with a foreign first parent
+  is a known limit (Consequences). With such an ancestor and interval, a content mismatch
+  proved there (a path that does not carry) is `different`; a fixup, a commit
+  of any workflow in the interval, no ancestor, and evidence that cannot be
+  read (an object gone, the budget spent, a merge parent whose ancestry is
+  unknown) are missing evidence: `not-comparable`, as a head with no record
+  was. Under autopilot the policy halts on the one and completes on the
+  other.
+
+A record written before this amendment that reads `different` only because
+of such a move stays as recorded: `state.mjs review-binding-record` on the
+workflow, active or archived, compares the same commit again and replaces it.
+*Amended 2026-11-30 (C184, the integration carry; Proposed): [history](history/0069-review-change-identity.md#amendment-2026-11-30--the-integration-carry-c184).*
 
 ### Decision 3 — enforcement and the owner's override (slice 2, Proposed)
 
@@ -597,7 +731,9 @@ review's outcome is recorded, settle applies what it saw to the workflow's
 A change is `same` when every path it touches, and every path the record answers
 touched, has from the record the change's entry (a path untouched on both sides is
 equal); a path the record does not answer is uncovered, and either failure is
-`different`. A path answered by a review that cannot answer for this change (one
+`different`. *Proposed (amendment of 2026-11-30, C184):* an entry that differs
+only by a move of the branch to land on merged in carries the answer (Decision 2
+§ A base move merged in); an uncovered path never does. *Amended 2026-11-30 (C184, the integration carry; Proposed): [history](history/0069-review-change-identity.md#amendment-2026-11-30--the-integration-carry-c184).* A path answered by a review that cannot answer for this change (one
 whose identity reads unbound now, below) is `not-comparable`
 (`answer-unusable:<path>:<id>:<why>`).
 
@@ -669,7 +805,9 @@ Given a comparison that read reviews which count and compared them (`same` or
 `different`), Phase 7's gate passes over an attempt the record shows to be of
 another change: a review that did not count is of another change when, on a path
 the change touches that it is the latest such review to have covered, the entry it
-saw is not the change's. A path the commit leaves out (an untracked or unstaged
+saw is not the change's. *Proposed (amendment of 2026-11-30, C184):* and is
+proved not to carry across a move of the branch to land on (Decision 2 § A base
+move merged in). *Amended 2026-11-30 (C184, the integration carry; Proposed): [history](history/0069-review-change-identity.md#amendment-2026-11-30--the-integration-carry-c184).* A path the commit leaves out (an untracked or unstaged
 file the snapshot held) says nothing either way. An attempt the record shows
 nothing of (no identity; another version, object format or branch; no subject; an
 earlier failure whose paths a later one covered) stays read, conservatively. A
@@ -698,7 +836,9 @@ comparison the subtask's child workflow recorded for the head of what landed.
   that compared `not-comparable`, it lands `not-comparable`
   (`committed-<state>:<reason>`).
 - Unequal: `different`, with the paths whose entries differ when the committed
-  trees can still be read. `/orchestrator:done` does not record the subtask, and
+  trees can still be read. *Proposed (amendment of 2026-11-30, C184):* unless
+  what landed is the record carried across a move of the branch to land on
+  (Decision 2 § A landing carried forward); then it reads as equal. *Amended 2026-11-30 (C184, the integration carry; Proposed): [history](history/0069-review-change-identity.md#amendment-2026-11-30--the-integration-carry-c184).* `/orchestrator:done` does not record the subtask, and
   the autopilot policy halts `owner-choice`, until the owner says what follows
   with `--accept-landed-change` and a reason, which the macro records. The write
   (`subtask-update`) refuses it, and both waivers, under an autopilot run, as it
@@ -710,6 +850,10 @@ comparison the subtask's child workflow recorded for the head of what landed.
   Phase 7: a review-comment fixup, a suggestion accepted on the forge, a
   force-push): `not-comparable`, and the subtask is recorded with a line in the
   macro saying why. Refusing it would strand a landing that may be right.
+  *Proposed (amendment of 2026-11-30, C184):* a head whose only commits since
+  a recorded ancestor are integration merges of the branch to land on reads
+  that record carried, or `different` on a proved mismatch (Decision 2 § A
+  landing carried forward). *Amended 2026-11-30 (C184, the integration carry; Proposed): [history](history/0069-review-change-identity.md#amendment-2026-11-30--the-integration-carry-c184).*
 - Before the merge, the landing report shows the committed comparison as
   provisional, and never blocks: `landing-ready` stays advisory, and only the
   completion path reads what landed.
@@ -946,6 +1090,31 @@ version is not read: its workflow's change is `not-comparable`.
   - The engineer and `gh` timeouts inside the landing comparison can add up past
     the main look's 120-second `resolve-landing` budget on a slow network, turning
     a `not-comparable` into a landing error that halts the lane.
+- (C184, 2026-11-30, deferred by the owner as a rare hand-made case under the
+  rule of 2026-10-25) The integration carry reads with replacement objects
+  off, but two local object-graph overrides still steer it: a
+  `.git/info/grafts` file is honoured, so a graft can make an unrelated base
+  look integrated and a change carry; and the orchestrator picks the landing
+  start with replacement objects honoured, so a local `refs/replace/` entry on
+  the squash can move the start to an earlier ancestor and turn `different`
+  into `same`. Each needs a graft file or replace ref made by hand, which
+  normal use never creates. Turning grafts off for every read and resolving
+  the start with replacements off would close it.
+- (C184, critique round 3 of 2026-11-30, a special branch layout) A side
+  branch cut from the landing start, holding an edit of its own, that merges
+  the recorded commit and is then merged as the head's *first* parent reads
+  `not-comparable`, not `different`, so autopilot can complete it: the
+  foreign-parent check reads the non-first parents only. It is the outcome the
+  landing gave before the carry (no record of the head); with the parents the
+  other way round it reads `different`.
+- (C184, refine of critique round 4 of 2026-12-02, a file made by hand) The
+  carry's merge takes no attributes from any tree, but a local attributes file
+  (`.git/info/attributes`, the file `core.attributesFile` names) still
+  applies: a `merge=union` line written there after a sync whose conflict was
+  resolved by hand keeping both sides would carry that resolution as the
+  reviewed change. Normal use never writes such a file; a path with a merge
+  driver in the tree's `.gitattributes` reads a both-sided edit as a conflict
+  instead, the safe side.
 
 **Neutral**
 
@@ -1031,3 +1200,4 @@ The records behind this decision, in [the history file](history/0069-review-chan
 - 2026-11-09, amendment: [the owner's simplification of the binding (Decisions 3 and 4)](history/0069-review-change-identity.md#amendment-2026-11-09--the-owners-simplification-of-the-binding-decisions-3-and-4)
 - 2026-11-09, implementation note: [Implementation of slices 1 and 2 (A2b)](history/0069-review-change-identity.md#implementation-of-slices-1-and-2-a2b)
 - 2026-11-14, superseded text: [the Status section before the ADR-0070 migration](history/0069-review-change-identity.md#superseded-text-2026-11-14--the-status-section-before-the-adr-0070-migration)
+- 2026-11-30, amendment: [the integration carry (C184)](history/0069-review-change-identity.md#amendment-2026-11-30--the-integration-carry-c184)

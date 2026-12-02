@@ -387,3 +387,169 @@ Decision 2's composition is applied; each place it does carries a dated note.
   between the two (equal per-path manifests against equal base and result
   trees); the owner chose the middle form on 2026-11-07, which this text
   states.
+
+## Amendment 2026-11-30 — the integration carry (C184)
+
+Proposed; the owner accepts it on its own. It adds two clauses to Decision 2
+(§ A base move merged in, § A landing carried forward), an exception to its
+"before-content of a touched path" item, and a pointer in Decision 3 § After
+the merge, under its Unequal and no-record items.
+
+**Why.** Two landings read wrong after `main` was merged into the branch
+(GitHub's "Update branch", or the merge AGENTS.md allows) between the review
+and the squash. #1105 (`2538fe3e`): only the head
+before the sync merge had a committed comparison, so the squash of the synced
+head read `not-comparable` (`no-committed-comparison`). #1106 (`3b93764d`):
+the synced head was recorded against the moved base, where both `main` and
+the branch had edited one file in separate hunks, so its entry's
+before-object moved, the comparison read `different`, and the landing
+inherited `committed-different`. Neither branch had an edit of its own after
+its review.
+
+**What was measured.** The Plan-verify peer (run
+`plan-verify-20261130T100011Z-58c9e8`) replayed the overlapping paths of both
+sync merges with `git merge-file` on git 2.43: all three gave the sync merge's
+blobs, cleanly. Locally, `merge-file -p` on temporary files with `hash-object
+--stdin` and no `-w` left the object count unchanged, and a conflict exits 1.
+`integrationCarry`, run on this repository's history against each sync
+merge's parents and their merge base, carried every path both sides touched:
+`plugins/runtime/scripts/doctor.mjs` and
+`scripts/mutation-specs/codex-cache-discovery.mjs` in `2538fe3e`,
+`plugins/runtime/scripts/doctor.mjs` in `3b93764d`. The reproduction
+(tests/orchestrator/test-review-binding-landing.mjs, the C184 describe)
+failed on the tree before the change with exactly those two results, and
+passes after it.
+
+**Alternatives weighed.** A whitelist of merge shapes (accept a sync merge
+whose second parent is `main`) was rejected: it trusts the commit graph, and
+a clean-looking merge can carry an edit; the carry judges content. Replaying
+the whole merge in a scratch repository was not needed: the proof is per
+path, on blobs, and writes nothing. Carrying per commit was rejected because
+a review can capture a dirty tree and scoped reviews answer from different
+bases. A count of the change's own commits in the start's history, beside the
+trailer check, was dropped: every recorded commit names its workflow, so the
+two caught the same cases (a mutation of either alone survived).
+
+**Implementation.** `persona-pipeline/files/scripts/lib/change-identity.mjs`:
+`integrationCarry`, `upstreamOnly`, `carryBudget`, `otherChangeAttempts`, and
+the carry inside `compareCommitted` and `compareLanded`; the engineer CLI
+`review-compare-landed` now reads `--integration-branch`, which the
+orchestrator already passed. `review-attempts.mjs` and `resolve-landing` are
+unchanged. Mutation cases K1 to K8 of
+`scripts/mutation-specs/review-binding.mjs` at this draft; the critique rounds
+recorded below add K9 to K19.
+
+**The code review of the implementation** (Plan-verify peer, run
+`plan-verify-20261130T103402Z-33abad`) reproduced false passes in the first
+draft, each folded in before the change was proposed: an ancestor record was
+carried to the landing without proving the unrecorded head (an edit hidden in
+its sync merge, dropped at the squash, read `same`); a failed review whose
+carry ran out of budget was passed over as of another change; an unequal
+landing carried from a head record that compared `not-comparable`, or
+`different` and accepted, softened to `not-comparable`; a digestless record
+was skipped for an older positive one; no named branch let any branch's record
+carry; equal manifests from an unrelated root carried with no ancestry check;
+only the last `Workflow-ID` line was read upstream; a replacement object, a
+recorded value shaped as an option, a NUL past git's binary window, a shallow
+repository's "not an ancestor" and an unwritable temporary directory each gave
+the wrong evidence. Mutation cases K7 (the head proof) and K8 (only a vouching
+record carries) were added, and K6 now reaches its target with the start
+resolved to a commit id, as the evidence names it.
+
+The critique of the code (review `review-20261130T112242Z-e79a32`) reproduced
+three more false passes, fixed before the change was proposed: replacement
+objects were off only in the carry's own git calls, so a local `refs/replace/`
+entry on the squash made the landed tree read as the reviewed one (now off for
+every read, `GIT_NO_REPLACE_OBJECTS`); in a shallow repository the trailer
+scan could stop at the boundary and miss the change's own commit on a merged
+side branch while the ancestry check said yes (now unknown there); and the log
+followed `i18n.logOutputEncoding`, so a UTF-16 output hid a `Workflow-ID` line
+(now read in UTF-8, and a list that does not parse is unknown). Mutation cases
+K9–K11 hold the three.
+
+The second critique round (review `review-20261130T122423Z-615d00`) found
+three more. A signer's `log.showSignature=true` put verification text before
+the NUL-separated records, so a landing with an unreviewed edit read
+`not-comparable` (autopilot completes) where it is `different`: every `git
+log` of the module now passes `--no-show-signature` (mutation case K12). A
+merge in the ancestor interval whose other parent was proved outside the
+landing start's history fell through to `not-comparable`, where the request
+lists "an upstream parent outside the verified integration history" among the
+cases that compare `different`: a definite "not an ancestor" is now a proved
+mismatch, with the paths the record and the landing differ on, and an unknown
+ancestry stays missing evidence (mutation case K13). The refine-verify peer
+(run `refine-verify-20261130T133004Z-f083a7`) reproduced a false `different`
+in the first form of that check: a sync merge with its parents reversed (the
+landing start first, the recorded commit second) read the recorded commit as
+a foreign parent. The branch's own history (the record, the interval's
+first-parent chain, an ancestor of the record) is now never foreign
+(mutation case K14), and the precedence over a fixup in the same interval is
+stated and tested. The third, object-graph
+overrides still honoured (`.git/info/grafts`, and the orchestrator's landing
+start chosen with replacement objects on), recurred from the first round's
+replacement-object finding; the owner deferred it on 2026-11-30 as a rare
+hand-made case under the rule of 2026-10-25, and Consequences states it as a
+known limit.
+
+The third critique round (review `review-20261130T141148Z-59ebdf`) found two
+false halts, neither a false pass, and the owner granted a fourth round for
+them on 2026-11-30. Integration merges of the interval off the head's
+first-parent chain (a second sync with its parents reversed, a remote "Update
+branch" merge pulled in with `git pull --no-rebase`, the pull AGENTS.md
+prescribes) were read as foreign parents, so a pure-integration landing read
+`different`. The ancestor walk now computes the interval's integration merges
+to a fixed point (a merge naming no workflow whose parents are each the
+record, another integration merge or history of the start, one of them the
+record or an integration merge), in either parent order, and none of them is
+ever a foreign parent; such landings read the record carried (mutation case
+K15). The carry merged with `git merge-file`, whose algorithm is not the one
+`git merge` runs (ort, histogram diff): content `git merge` merges cleanly
+could conflict there, or merge to another blob, and a clean sync read
+`different`. The carry is now `git merge-tree --write-tree` over three
+commits holding the path alone, made in a temporary object directory that
+reads the repository's objects as alternates, so the repository gains no
+object; a both-sided binary edit conflicts there as in `git merge`, which
+retired the NUL-byte check. The minor findings were folded in too: one carry
+budget per Phase 7 check, shared by the comparison and the outcome gate's
+narrowing; a test and mutation case K16 for an unjudgeable carry keeping a
+failed review read; the signature test now signs the sync merge, and K17
+holds the ancestor walk's `--no-show-signature`; markers on each clause the
+amendment changed; the replacement-objects sentence narrowed to what it
+covers; the foreign-parent check stated as structural; and K4's description.
+A foreign *first* parent (a side branch merging the recorded commit, then
+merged first) still reads `not-comparable`; the critique deferred it as a
+special layout, and Consequences states it.
+
+**Critique round 4 (2026-12-02).** The fourth critique, a round the owner
+granted on 2026-11-30, found one MAJOR in the same class as round 3's first: a
+remote "Update branch" merge of an *older* recorded commit, pulled with `git
+pull --no-rebase` after a newer recorded local commit, was not an integration
+merge, since its own-line parent is an ancestor of the record rather than the
+record, so the landing read `different`. The owner granted one more round on
+2026-12-02. In the fixed point a parent proved to be an ancestor of the record
+now counts as own-line; membership still proves no content, and the head's
+carry at its merge base and the landing's at the start judge it (mutation case
+K18, with a test whose control hides an edit in the pull merge). The minor
+findings folded in: the temporary indexes of the carry and of the projection
+are never split, so `core.splitIndex` writes no shared index into `.git`
+(K19, and K20 for the projection); the Decision states that either parent order and a pulled merge
+are recognized on the landing path only; that a recorded commit whose ancestry
+cannot be read disables the ancestor carry; that the narrowing runs on what
+the budget leaves; and that missing evidence reads `different` on the
+head-record path. Tests: a conflict resolved in a sync merge reads `different`
+at the landing; the reverted case asserts its `extra-edit`; the signature test
+is skipped where `ssh-keygen` is absent. A pure dropped-edit landing was not
+added: with the reviewed edit dropped, the squash is empty and cannot land.
+
+The refine's verifying peer (run `refine-verify-20261202T010809Z-f113e4`)
+reproduced what the critique had left a MINOR: the carry's merge read the
+checkout's attributes, so an uncommitted `merge=union` line turned a sync
+conflict resolved by hand (keeping both lines) into `same`, and under such an
+attribute a clean reversed-parent sync read `different`, since union output
+follows the side order. The merge now takes its attributes from the base side
+of the carry, which holds the path alone (`--attr-source`): no tree's
+attributes decide it, a path with its own merge driver reads a both-sided edit
+as a conflict (the safe side), and only a local attributes file made by hand
+still applies (K21, with a test whose control shows the attribute makes git's
+merge clean). It also found the split-index assertion covered only the carry;
+the projection has its own now (K20).

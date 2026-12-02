@@ -12,8 +12,8 @@
 // Groups: R the rule as the owner's instruction of 2026-11-09 simplified it (the
 // record, which reviews count, unbound reviews, the interval), D the record's
 // shape, I the identity and its capture, P Phase 7, N the narrowing, A the
-// owner's acceptance, L the landing and the policy, S the subject in the
-// runbooks.
+// owner's acceptance, L the landing and the policy, K the integration carry
+// across a move of the branch to land on (C184), S the subject in the runbooks.
 
 const T_P = 'tests/persona-pipeline/test-review-binding.mjs';
 const T_O = 'tests/orchestrator/test-review-binding-landing.mjs';
@@ -88,6 +88,21 @@ const T_LANDED_POLICY = /what landed differing halts for the owner before done; 
 const T_REPORT = /the report keeps the provisional comparison before the merge apart/;
 const T_DONE = /a landing that differs is refused; --accept-landed-change with a reason records it/;
 const T_DONE_NC = /a landing that cannot be compared is recorded, and the macro says why/;
+const T_CARRY_EDITS = /both edits, merged cleanly, carry; a hidden edit, a dropped edit, a reverted upstream edit and a conflict do not/;
+const T_CARRY_BASE = /a reviewed base the compared base does not descend from never carries, though its blobs merge cleanly/;
+const T_CARRY_COMMITTED = /a committed sync merge of the branch to land on carries the review; a failed review of the change before it still holds/;
+const T_CARRY_OTHER = /a merge parent outside the landing start's history is different; a record of another branch carries nothing/;
+const T_REVERSED = /a sync merge with its parents reversed is the branch's own history, never a foreign parent/;
+const T_SIGNATURE = /a signer's log.showSignature leaves the interval readable/;
+const T_UPDATE_BRANCH = /a remote "Update branch" merge pulled in, and a second sync with its parents reversed, are integration/;
+const T_UPDATE_OLDER = /a remote "Update branch" merge of an older commit, pulled after a newer recorded one, is integration/;
+const T_CARRY_ORT = /the carry is git's own merge: a clean sync merge carries where merge-file reports a conflict/;
+const T_SYNC_HIDDEN = /an edit hidden in the clean sync merge is different, recorded or not/;
+const T_SYNC_FIXUP = /a fixup after the sync merge is not integration: not comparable/;
+const T_HEAD_HIDDEN = /an edit hidden in the unrecorded sync head is different even when the landing drops it/;
+const T_NOT_VOUCHED = /a carried head record that did not vouch keeps an unequal landing different/;
+const T_TRAILER_ANY = /a trailer naming the workflow on any line of an upstream commit marks the interval as its own/;
+const T_REPLACED = /a replacement object never stands in for what landed/;
 
 const T_SUBJECT = (verb) => new RegExp(`${verb}: subject\\.json reaches the review's record`);
 const T_NO_COUNT = /a failure no counting review answers keeps holding/;
@@ -241,8 +256,8 @@ export const MUTATIONS = [
   },
   {
     id: 'L40', file: CI, tests: [T_P],
-    from: "  if (record.state === 'different' && record.accepted !== true) {\n",
-    to: '  if (false) {\n',
+    from: "    if (rec.state === 'different' && rec.accepted !== true) {\n",
+    to: '    if (false) {\n',
     why: 'a commit Phase 7 found different after it (a pre-commit hook) lands as merely not comparable, and done records it with no owner',
     killed_by: [T_LANDED_COMMITTED_DIFF],
   },
@@ -278,31 +293,179 @@ export const MUTATIONS = [
   // ---- The landing ----------------------------------------------------------------
   {
     id: 'L2', file: CI, tests: [T_P],
-    from: '  if (record.manifest_sha256 !== fields.manifest_sha256) {\n',
-    to: '  if (false) {\n',
+    from: '  if (record.manifest_sha256 === fields.manifest_sha256) return asRecorded(record, head);\n',
+    to: '  return asRecorded(record, head);\n',
     why: 'what landed is never compared with what was committed: an edit after the commit lands as the change compared',
     killed_by: [T_LANDED_DIFF, T_STALE],
   },
   {
     id: 'L3', file: CI, tests: [T_P],
-    from: "  if (record.state === 'same' || record.state === 'no-reviews') return out({ state: record.state, ...fields });\n",
-    to: "  return out({ state: 'same', ...fields });\n",
+    from: "    if (rec.state === 'same' || rec.state === 'no-reviews') return out({ state: rec.state, ...fields, ...extra });\n",
+    to: "    return out({ state: 'same', ...fields, ...extra });\n",
     why: 'a commit that compared not comparable lands as the same change',
     killed_by: [T_LANDED_UNNAMED],
   },
   {
     id: 'L8', file: CI, tests: [T_P],
-    from: "    const failures = committed ? differingPaths(committed, entries).map((path) => ({ path, why: 'landed', by: [head.slice(0, 12)] })) : [];\n",
-    to: '    const failures = [];\n',
+    from: "  const failures = proof.committed ? differingPaths(proof.committed, entries).map((path) => ({ path, why: 'landed', by: [head.slice(0, 12)] })) : [];\n",
+    to: '  const failures = [];\n',
     why: 'a landing that differs names no path: the owner is asked to accept it blind',
     killed_by: [T_LANDED_DIFF],
   },
   {
     id: 'L9', file: CI, tests: [T_P],
-    from: "  if (record === null || typeof record.manifest_sha256 !== 'string') return out({ state: 'not-comparable', reason: `no-committed-comparison:${head.slice(0, 12)}`, ...fields });\n",
-    to: "  if (record === null || typeof record.manifest_sha256 !== 'string') return out({ state: 'same', ...fields });\n",
+    from: "    return out({ state: 'not-comparable', reason: `no-committed-comparison:${head.slice(0, 12)}`, ...fields });\n",
+    to: "    return out({ state: 'same', ...fields });\n",
     why: 'a head with no committed comparison (a fixup after Phase 7) lands as the same change',
     killed_by: [T_LANDED_NONE, T_LANDED_NO_RECORD],
+  },
+  // ---- K: the integration carry (C184, ADR-0069 Decision 2, amendment of 2026-11-30)
+  {
+    id: 'K1', file: CI, tests: [T_P, T_O],
+    from: "    return !at.absent && at.mode === rv.oldMode && at.id === h ? { carried: true } : no('extra-edit');\n",
+    to: '    return { carried: true };\n',
+    why: 'any clean merge carries the review, whatever the result holds: an edit hidden in a sync merge lands as the change reviewed',
+    killed_by: [T_CARRY_EDITS, T_SYNC_HIDDEN],
+  },
+  {
+    id: 'K2', file: CI, tests: [T_P],
+    from: "  if (descends === false) return no('base-not-integrated');\n",
+    to: '',
+    why: 'a review from a base outside the history of the branch to land on carries, so long as its blobs merge',
+    killed_by: [T_CARRY_BASE],
+  },
+  {
+    id: 'K3', file: CI, tests: [T_P],
+    from: '    if (!provedOther) out.delete(by);\n',
+    to: '',
+    why: 'a failed review of the change before a sync merge is taken for another change once the comparison carries, and stops holding the commit',
+    killed_by: [T_CARRY_COMMITTED],
+  },
+  {
+    id: 'K4', file: CI, tests: [T_O],
+    from: '      if (integration.has(w.sha) || w.named !== null || w.parents.length < 2) continue;\n',
+    to: '      if (integration.has(w.sha) || w.named !== null) continue;\n',
+    why: "a one-parent commit after the record (a fixup naming no workflow) counts as an integration merge: the walk takes the branch's own unrecorded edit for integration, and missing evidence (not comparable) turns into a content verdict",
+    killed_by: [T_SYNC_FIXUP],
+  },
+  {
+    id: 'K5', file: CI, tests: [T_P],
+    from: "  if (typeof branch !== 'string' || branch === '' || record.branch !== branch) return none;\n",
+    to: '',
+    why: 'a record measured against another branch to land on is carried to this landing',
+    killed_by: [T_CARRY_OTHER],
+  },
+  {
+    id: 'K6', file: CI, tests: [T_P],
+    from: '    if (namesWorkflowAnywhere(parts[i + 1], workflowId)) return no(',
+    to: '    if (false) return no(',
+    why: "a landing interval started inside the landed series reads the change's own commits as upstream's, and an earlier package carries",
+    killed_by: [T_LANDED_SERIES],
+  },
+  {
+    id: 'K7', file: CI, tests: [T_P],
+    from: "  if (!atHead.ok) return atHead.missing ? none : { state: 'mismatch', commit, why: `head-${atHead.why}`, failures: atHead.failures };\n",
+    to: '',
+    why: 'the unrecorded head is never proved the record carried: an edit hidden in its sync merge, then dropped at the landing, lands as the change reviewed',
+    killed_by: [T_HEAD_HIDDEN],
+  },
+  {
+    id: 'K8', file: CI, tests: [T_P],
+    from: "  const vouched = record.state === 'same' || record.state === 'no-reviews';\n",
+    to: '  const vouched = true;\n',
+    why: 'an unequal landing carried from a head record that compared not comparable, or different and accepted, softens from different to not comparable, and autopilot completes it',
+    killed_by: [T_NOT_VOUCHED],
+  },
+  {
+    id: 'K9', file: CI, tests: [T_P],
+    from: " GIT_NO_REPLACE_OBJECTS: '1',",
+    to: '',
+    why: 'a local replacement object puts the reviewed squash behind the landed id: an unreviewed line lands as the change reviewed',
+    killed_by: [T_REPLACED],
+  },
+  {
+    id: 'K10', file: CI, tests: [T_P],
+    from: "  if (shallow !== false) return no(shallow === true ? 'shallow-repository' : 'upstream-unreadable', true);\n",
+    to: '',
+    why: "a shallow repository's trailer scan stops at its boundary and misses the change's own commit on a merged side branch",
+    killed_by: [T_TRAILER_ANY],
+  },
+  {
+    id: 'K11', file: CI, tests: [T_P],
+    from: "['log', '--no-show-signature', '--encoding=UTF-8', '--format=%H%x00%B%x00'",
+    to: "['log', '--no-show-signature', '--format=%H%x00%B%x00'",
+    why: "a log output encoding other than UTF-8 leaves the trailer scan unreadable, and the carry is lost where it held",
+    killed_by: [T_TRAILER_ANY],
+  },
+  {
+    id: 'K12', file: CI, tests: [T_P],
+    from: "['log', '--no-show-signature', '--encoding=UTF-8', '--format=%H%x00%B%x00'",
+    to: "['log', '--encoding=UTF-8', '--format=%H%x00%B%x00'",
+    why: "a signer's log.showSignature prepends verification text to the trailer scan, so a carry that holds reads as missing evidence",
+    killed_by: [T_SIGNATURE],
+  },
+  {
+    id: 'K13', file: CI, tests: [T_P],
+    from: "    return { state: 'mismatch', commit, why: `parent-not-integrated:",
+    to: "    if (false) return { state: 'mismatch', commit, why: `parent-not-integrated:",
+    why: "a merge parent proved outside the landing start's history falls through to missing evidence: the landing reads not comparable, and autopilot completes where it must halt",
+    killed_by: [T_CARRY_OTHER],
+  },
+  {
+    id: 'K14', file: CI, tests: [T_P],
+    from: '.find((p) => !own(p) && ancestorWithin(',
+    to: '.find((p) => ancestorWithin(',
+    why: "a sync merge with its parents reversed reads the recorded commit as a foreign parent: a clean landing reads different and halts",
+    killed_by: [T_REVERSED],
+  },
+  {
+    id: 'K15', file: CI, tests: [T_P],
+    from: '  const own = (p) => p === commit || chain.has(p) || integration.has(p) || ',
+    to: '  const own = (p) => p === commit || chain.has(p) || ',
+    why: 'an integration merge off the head\'s first-parent chain (a remote "Update branch" merge pulled in, a reversed second sync) is read as a foreign parent: a pure-integration landing reads different and halts',
+    killed_by: [T_UPDATE_BRANCH],
+  },
+  {
+    id: 'K16', file: CI, tests: [T_P],
+    from: '      return !c.carried && !c.missing;\n',
+    to: '      return !c.carried;\n',
+    why: 'a carry that cannot be judged (the budget spent) counts as proved not to carry: a failed review of the change before a sync is passed over as another change',
+    killed_by: [T_CARRY_COMMITTED],
+  },
+  {
+    id: 'K17', file: CI, tests: [T_P],
+    from: "gitWithin(repoRoot, ['log', '--no-show-signature', '--encoding=UTF-8', '--format=%H%x00%P%x00%B%x00', head,",
+    to: "gitWithin(repoRoot, ['log', '--encoding=UTF-8', '--format=%H%x00%P%x00%B%x00', head,",
+    why: "a signer's log.showSignature prepends verification text to the ancestor walk, so a signed sync head's carry reads as missing evidence",
+    killed_by: [T_SIGNATURE],
+  },
+  {
+    id: 'K18', file: CI, tests: [T_P],
+    from: '      const ownLine = (p) => p === commit || integration.has(p) || ancestorWithin(repoRoot, p, commit, budget) === true;\n',
+    to: '      const ownLine = (p) => p === commit || integration.has(p);\n',
+    why: 'a remote "Update branch" merge of an older recorded commit, pulled with git pull --no-rebase after a newer recorded one, is not an integration merge: its own-line parent is an ancestor of the record, so the pure-integration landing reads different and halts',
+    killed_by: [T_UPDATE_OLDER],
+  },
+  {
+    id: 'K19', file: CI, tests: [T_P],
+    from: "      const unsplit = ['-c', 'core.splitIndex=false'];\n",
+    to: '      const unsplit = [];\n',
+    why: "with core.splitIndex set, the carry's temporary indexes write a shared index into the repository's .git",
+    killed_by: [T_CARRY_ORT],
+  },
+  {
+    id: 'K20', file: CI, tests: [T_P],
+    from: "    const on = (args, input) => stagingGit(repoRoot, ['-c', 'core.splitIndex=false', ...args], { indexFile, input });\n",
+    to: '    const on = (args, input) => stagingGit(repoRoot, args, { indexFile, input });\n',
+    why: "with core.splitIndex set, the projection's temporary index writes a shared index into the repository's .git",
+    killed_by: [T_CARRY_ORT],
+  },
+  {
+    id: 'K21', file: CI, tests: [T_P],
+    from: "gitWithin(repoRoot, [`--attr-source=${ca}`, 'merge-tree',",
+    to: "gitWithin(repoRoot, ['merge-tree',",
+    why: "the checkout's attributes decide the carry's merge: an uncommitted merge=union line turns a conflict resolved by hand into a clean merge, and the resolution is carried as the reviewed change",
+    killed_by: [T_CARRY_EDITS],
   },
   // ---- C: the composition rule ----------------------------------------------------
   {

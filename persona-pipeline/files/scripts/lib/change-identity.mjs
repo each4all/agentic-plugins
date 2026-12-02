@@ -12,11 +12,11 @@
 // state-root lookup of a landing's workflow. Nothing here writes a workflow.
 
 import { execFileSync } from 'node:child_process';
-import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { CHANGE_IDENTITY_VERSION, compareWithBindings, decodeReviewBindings, entryPath, manifestDigest, REVIEW_BINDINGS_KEY } from './review-attempts.mjs';
+import { attemptsOfOtherChange, CHANGE_IDENTITY_VERSION, compareWithBindings, decodeReviewBindings, entryPath, manifestDigest, REVIEW_BINDINGS_KEY } from './review-attempts.mjs';
 import { readSet, SHARED_HOMES } from './state-root.mjs';
 
 // Fetching the ref is best effort, and short: a review or a commit never waits
@@ -26,11 +26,31 @@ const FETCH_TIMEOUT_MS = 20_000;
 
 // Decision 1, item 5 — the one projection every manifest goes through, with no
 // inherited GIT_* variable: a selector in the environment would read another
-// repository.
+// repository. Replacement objects are off for every read: a local
+// `refs/replace/` entry would put other bytes behind a recorded id, so a tree,
+// a manifest or a blob would read as content no review saw.
 function gitEnv(extra = {}) {
   const env = {};
   for (const [k, v] of Object.entries(process.env)) if (!k.startsWith('GIT_')) env[k] = v;
-  return { ...env, GIT_TERMINAL_PROMPT: '0', ...extra };
+  return { ...env, GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1', ...extra };
+}
+
+// The records of a `git log` whose format ends each of `fields` fields with a
+// NUL (`%H` first), each an array of `fields` strings, or null when the output
+// is not that list: a record that does not open with a commit id (an output
+// encoding other than UTF-8, a format git did not honour) is never read as a
+// commit naming no workflow.
+function logRecords(buf, fields) {
+  const parts = buf.toString('utf8').split('\0');
+  if (parts.length % fields !== 1 || parts[parts.length - 1].trim() !== '') return null;
+  const out = [];
+  for (let i = 0; i + fields < parts.length; i += fields) {
+    const rec = parts.slice(i, i + fields);
+    rec[0] = rec[0].trim();
+    if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(rec[0])) return null;
+    out.push(rec);
+  }
+  return out;
 }
 
 function git(repoRoot, args, { env = {}, input = undefined, timeout = undefined, buffer = false } = {}) {
@@ -42,9 +62,10 @@ function git(repoRoot, args, { env = {}, input = undefined, timeout = undefined,
       maxBuffer: 256 * 1024 * 1024,
       stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     });
-    return { ok: true, stdout: buffer ? stdout : stdout.toString('utf8').trim() };
+    return { ok: true, status: 0, stdout: buffer ? stdout : stdout.toString('utf8').trim() };
   } catch (err) {
-    return { ok: false, stdout: buffer ? Buffer.alloc(0) : '', stderr: String(err?.stderr ?? err?.message ?? err).trim() };
+    // `status` is git's exit code, null when it was killed (a timeout) or never ran.
+    return { ok: false, status: typeof err?.status === 'number' ? err.status : null, stdout: buffer ? Buffer.alloc(0) : '', stderr: String(err?.stderr ?? err?.message ?? err).trim() };
   }
 }
 
@@ -70,8 +91,8 @@ const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
  * order. `reason` says why there is none: git failed, or a path is not UTF-8
  * text, which no record could hold as itself.
  */
-export function manifestBetween(repoRoot, baseTree, resultTree) {
-  const r = git(repoRoot, ['diff-tree', '-r', '-z', '--raw', '--no-renames', '--full-index', '--ignore-submodules=none', baseTree, resultTree], { buffer: true });
+export function manifestBetween(repoRoot, baseTree, resultTree, { timeout = undefined } = {}) {
+  const r = git(repoRoot, ['diff-tree', '-r', '-z', '--raw', '--no-renames', '--full-index', '--ignore-submodules=none', baseTree, resultTree], { buffer: true, timeout });
   if (!r.ok) return { entries: null, reason: 'manifest-unreadable', detail: r.stderr };
   const entries = [];
   let at = 0;
@@ -331,7 +352,9 @@ export function projectedTree(repoRoot, paths) {
   const dir = mkdtempSync(join(tmpdir(), 'agentic-change-'));
   try {
     const indexFile = join(dir, 'index');
-    const on = (args, input) => stagingGit(repoRoot, args, { indexFile, input });
+    // The temporary index is never split: a split index would write its shared
+    // part into the repository (critique round 4 of the C184 code, MINOR 1).
+    const on = (args, input) => stagingGit(repoRoot, ['-c', 'core.splitIndex=false', ...args], { indexFile, input });
     // The repository Phase 7 stages in, with what the environment selects
     // (GIT_DIR, GIT_WORK_TREE), must be the one the manifest reads with none:
     // otherwise the commit lands in another repository than the one compared
@@ -408,15 +431,13 @@ function namedWorkflow(message) {
 // in the manifest, and a review must answer for it (critique of 2026-11-07,
 // MAJOR 5). A merge of anything else stays, and names no workflow.
 function commitsWithTrailers(repoRoot, from, to) {
-  const r = git(repoRoot, ['log', '--format=%H%x00%P%x00%B%x00', `${from}..${to}`], { buffer: true });
-  if (!r.ok) return null;
-  const parts = r.stdout.toString('utf8').split('\0');
+  const r = git(repoRoot, ['log', '--no-show-signature', '--encoding=UTF-8', '--format=%H%x00%P%x00%B%x00', `${from}..${to}`], { buffer: true });
+  const records = r.ok ? logRecords(r.stdout, 3) : null;
+  if (records === null) return null;
   const out = [];
-  for (let i = 0; i + 2 < parts.length; i += 3) {
-    const sha = parts[i].trim();
-    const parents = parts[i + 1].trim().split(' ').filter(Boolean);
-    const named = namedWorkflow(parts[i + 2]);
-    if (!sha) continue;
+  for (const [sha, parentList, message] of records) {
+    const parents = parentList.trim().split(' ').filter(Boolean);
+    const named = namedWorkflow(message);
     if (named === null && parents.length > 1 && parents.slice(1).every((p) => git(repoRoot, ['merge-base', '--is-ancestor', p, from]).ok)) continue;
     out.push({ sha, workflow: named });
   }
@@ -547,13 +568,294 @@ export function locateWorkflow(repoRoot, workflowId) {
 // Whether a commit no remote holds names another workflow. With no remote at
 // all that is the branch's whole history: it fails closed.
 function othersUnlanded(repoRoot, workflowId) {
-  const r = git(repoRoot, ['log', '-n', '1000', '--format=%B%x00', 'HEAD', '--not', '--remotes'], { buffer: true });
+  const r = git(repoRoot, ['log', '--no-show-signature', '-n', '1000', '--format=%B%x00', 'HEAD', '--not', '--remotes'], { buffer: true });
   if (!r.ok) return true;
   for (const message of r.stdout.toString('utf8').split('\0')) {
     const named = namedWorkflow(message);
     if (named !== null && named !== workflowId) return true;
   }
   return false;
+}
+
+// ---------------------------------------------------------------------------
+// C184 — the integration carry (ADR-0069 Decision 2 § A base move merged in and
+// § A landing carried forward, amendment of 2026-11-30, Proposed). A review answers for a path's transition a→r from its base B;
+// after the branch to land on moved to M and was merged in, the change holds
+// m→h there. It is the change reviewed, carried across the base move, when M
+// descends from B, the path is an edit of one regular file on both sides with
+// no mode change, and a clean three-way merge of r and m over a gives exactly
+// h: so h holds the reviewed edit and upstream's, and nothing else. A
+// conflict, an edit hidden in the merge, a dropped edit or a reverted upstream
+// one gives another h. Per path, never per commit: a review can capture a
+// dirty tree, and several scoped reviews answer for different paths.
+//
+// The merge is git's own, `merge-tree` (ort), run in a temporary object
+// directory: nothing is written to the repository. Every git call takes its time from one budget, well under the
+// orchestrator's 120 s deadline for the landed comparison; a call that fails,
+// times out or finds the budget spent proves nothing, and the comparison keeps
+// the result it had without the carry.
+
+const CARRY_BUDGET_MS = 60_000;
+
+/** A time budget shared by every carry of one comparison. */
+export function carryBudget(ms = CARRY_BUDGET_MS) {
+  return { deadline: Date.now() + ms, cache: new Map() };
+}
+
+// One git call within the budget: `{ok: false, spent: true}` once it is gone.
+// Replacement objects are off, here as in every call (`gitEnv`): a local
+// `refs/replace/` entry would put other bytes behind a recorded id and make
+// the proof judge them.
+function gitWithin(repoRoot, args, budget, opts = {}) {
+  const left = budget.deadline - Date.now();
+  if (left <= 0) return { ok: false, status: null, spent: true, stdout: opts.buffer ? Buffer.alloc(0) : '' };
+  const r = git(repoRoot, ['--no-replace-objects', ...args], { ...opts, timeout: left });
+  return { ...r, spent: !r.ok && r.status === null };
+}
+
+const REGULAR_MODES = new Set(['100644', '100755']);
+// A commit id as a record or the landing's evidence names it: never an option.
+const COMMIT_RE = /^[0-9a-f]{7,64}$/;
+const isCommitId = (v) => typeof v === 'string' && COMMIT_RE.test(v);
+
+// One manifest entry, split: `<old mode> <new mode> <old id> <new id> <status>`.
+function splitEntry(entry) {
+  const tab = entry.indexOf('\t');
+  const [oldMode, newMode, oldId, newId, status] = entry.slice(0, tab).split(' ');
+  return { oldMode, newMode, oldId, newId, status, path: entry.slice(tab + 1) };
+}
+
+// The blob a tree holds at a path, read literally: `{mode, id}`, `{absent}`,
+// or `{missing}` (git could not answer).
+function blobAt(repoRoot, rev, path, budget, { env = {} } = {}) {
+  const r = gitWithin(repoRoot, ['--literal-pathspecs', 'ls-tree', '-z', rev, '--', path], budget, { buffer: true, env });
+  if (!r.ok) return { missing: true };
+  const rec = r.stdout.toString('utf8').split('\0').find((line) => line.slice(line.indexOf('\t') + 1) === path);
+  if (!rec) return { absent: true };
+  const [mode, type, id] = rec.slice(0, rec.indexOf('\t')).split(' ');
+  return type === 'blob' ? { mode, id } : { absent: true };
+}
+
+// Whether the repository is shallow: true, false, or null (unknown).
+function shallowWithin(repoRoot, budget) {
+  if (!budget.cache.has('shallow')) {
+    const sh = gitWithin(repoRoot, ['rev-parse', '--is-shallow-repository'], budget);
+    budget.cache.set('shallow', sh.ok ? sh.stdout === 'true' : null);
+  }
+  return budget.cache.get('shallow');
+}
+
+// Whether `older` is an ancestor of `newer`: true, false, or null (unknown).
+// In a shallow repository a "no" may be history cut off, so it is unknown.
+function ancestorWithin(repoRoot, older, newer, budget) {
+  const key = `anc\0${older}\0${newer}`;
+  if (budget.cache.has(key)) return budget.cache.get(key);
+  const shallow = shallowWithin(repoRoot, budget);
+  const r = gitWithin(repoRoot, ['merge-base', '--is-ancestor', older, newer], budget);
+  const v = r.ok ? true : r.status === 1 && shallow === false ? false : null;
+  if (v !== null) budget.cache.set(key, v);
+  return v;
+}
+
+/**
+ * Whether the reviewed transition of one path carries to the compared one
+ * across the base move from `reviewedBase` to `comparedBase` (pure on git's
+ * objects; writes nothing). `reviewed` is the reviewed manifest entry;
+ * `compared` the compared one, or null when the compared change leaves the path
+ * as `comparedBase` holds it. Returns `{carried: true}` or `{carried: false,
+ * why, missing}`: `missing` is true when evidence could not be read (an object
+ * gone, git failing, the budget spent), false when the content proves another
+ * change.
+ */
+export function integrationCarry({ repoRoot, reviewed, compared, reviewedBase, comparedBase, budget }) {
+  const no = (why, missing = false) => ({ carried: false, why, missing });
+  if (typeof reviewed !== 'string' || !reviewed.includes('\t')) return no('reviewed-untouched');
+  if (!isCommitId(reviewedBase) || !isCommitId(comparedBase)) return no('no-base', true);
+  const rv = splitEntry(reviewed);
+  if (rv.status !== 'M' || rv.oldMode !== rv.newMode || !REGULAR_MODES.has(rv.oldMode)) return no('not-a-file-edit');
+  // The base move is upstream history only: M descends from B.
+  const descends = ancestorWithin(repoRoot, reviewedBase, comparedBase, budget);
+  if (descends === null) return no('ancestry-unreadable', true);
+  if (descends === false) return no('base-not-integrated');
+  // The reviewed entry is of its base: its old blob is what B holds there.
+  const a = blobAt(repoRoot, reviewedBase, rv.path, budget);
+  if (a.missing) return no('reviewed-base-unreadable', true);
+  if (a.absent || a.id !== rv.oldId || a.mode !== rv.oldMode) return no('reviewed-entry-not-of-base');
+  let m;
+  let h;
+  if (compared === null) {
+    const at = blobAt(repoRoot, comparedBase, rv.path, budget);
+    if (at.missing) return no('compared-base-unreadable', true);
+    if (at.absent || at.mode !== rv.oldMode) return no('not-a-file-edit');
+    m = at.id;
+    h = at.id;
+  } else {
+    const cv = splitEntry(compared);
+    if (cv.status !== 'M' || cv.oldMode !== rv.oldMode || cv.newMode !== rv.oldMode) return no('not-a-file-edit');
+    m = cv.oldId;
+    h = cv.newId;
+  }
+  if (![rv.oldId, rv.newId, m, h].every(isCommitId)) return no('not-a-file-edit');
+  // The merge is git's own (`merge-tree`, the ort strategy `git merge` runs,
+  // with no attributes from the tree), so a sync `git
+  // merge` made cleanly is the merge judged: `merge-file`'s algorithm differs,
+  // and can conflict or merge otherwise where `git merge` did not (critique
+  // round 3 of the C184 code, MAJOR 2). Its three sides are commits holding
+  // the path alone, made in a temporary object directory that reads the
+  // repository's objects as alternates: nothing is written to the repository.
+  let dir;
+  try {
+    const objects = gitWithin(repoRoot, ['rev-parse', '--path-format=absolute', '--git-path', 'objects'], budget);
+    if (!objects.ok || !objects.stdout) return no('objects-unreadable', true);
+    dir = mkdtempSync(join(tmpdir(), 'agentic-carry-'));
+    mkdirSync(join(dir, 'objects'));
+    // The variable separates directories with `:`; a path holding one, a
+    // quote or a control character is given C-quoted, as git reads it.
+    const alternate = /[:"\\\x00-\x1f]/.test(objects.stdout)
+      ? `"${objects.stdout.replace(/[\\"]/g, (c) => `\\${c}`).replace(/[\x00-\x1f]/g, (c) => `\\${c.charCodeAt(0).toString(8).padStart(3, '0')}`)}"`
+      : objects.stdout;
+    const env = {
+      GIT_OBJECT_DIRECTORY: join(dir, 'objects'),
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: alternate,
+      GIT_AUTHOR_NAME: 'carry', GIT_AUTHOR_EMAIL: 'carry@invalid', GIT_AUTHOR_DATE: '@0 +0000',
+      GIT_COMMITTER_NAME: 'carry', GIT_COMMITTER_EMAIL: 'carry@invalid', GIT_COMMITTER_DATE: '@0 +0000',
+    };
+    const side = (name, id) => {
+      const idx = { ...env, GIT_INDEX_FILE: join(dir, `index-${name}`) };
+      // Never a split index, whose shared part git writes into the repository.
+      const unsplit = ['-c', 'core.splitIndex=false'];
+      if (!gitWithin(repoRoot, [...unsplit, 'update-index', '--add', '--cacheinfo', rv.oldMode, id, rv.path], budget, { env: idx }).ok) return null;
+      // write-tree refuses a blob the repository lacks: missing evidence.
+      const tree = gitWithin(repoRoot, [...unsplit, 'write-tree'], budget, { env: idx });
+      if (!tree.ok || !isCommitId(tree.stdout)) return null;
+      const commit = gitWithin(repoRoot, ['commit-tree', tree.stdout, '-m', 'carry'], budget, { env });
+      return commit.ok && isCommitId(commit.stdout) ? commit.stdout : null;
+    };
+    const sides = [['a', rv.oldId], ['r', rv.newId], ['m', m]].map(([name, id]) => side(name, id));
+    if (sides.includes(null)) return no('blob-unreadable', true);
+    const [ca, cr, cm] = sides;
+    // The attributes are those of the base side, which holds the path alone:
+    // none. The checkout's `.gitattributes`, committed or not, never decides
+    // the merge, so a `merge=union` line written after the sync cannot turn a
+    // conflict resolved by hand into a clean merge (refine-verify of critique
+    // round 4 of the C184 code, MAJOR 1); a path with a merge driver of its own
+    // reads a both-sided edit as a conflict, the safe side. A git without
+    // `--attr-source` (before 2.40) fails the call: missing evidence.
+    const merged = gitWithin(repoRoot, [`--attr-source=${ca}`, 'merge-tree', '--write-tree', '--no-messages', `--merge-base=${ca}`, cr, cm], budget, { env });
+    // merge-tree exits 1 on a conflict, and with another code when it cannot
+    // merge at all.
+    if (!merged.ok) return merged.status === 1 ? no('conflict') : no('merge-failed', true);
+    const tree = merged.stdout.split('\n')[0];
+    if (!isCommitId(tree)) return no('merge-failed', true);
+    const at = blobAt(repoRoot, tree, rv.path, budget, { env });
+    if (at.missing) return no('merge-failed', true);
+    // The merged blob, by id: a trailing line end or blank is content.
+    return !at.absent && at.mode === rv.oldMode && at.id === h ? { carried: true } : no('extra-edit');
+  } catch {
+    // A temporary file that cannot be made or written proves nothing.
+    return no('scratch-unwritable', true);
+  } finally {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// Whether a commit message names the workflow on any `Workflow-ID` line: a
+// message with several such lines may hide this workflow's behind another's.
+function namesWorkflowAnywhere(message, workflowId) {
+  return message.split(/\r?\n/).some((line) => {
+    const m = TRAILER_LINE.exec(line);
+    return m !== null && m[1] === workflowId;
+  });
+}
+
+/**
+ * Whether the move from `reviewedBase` to `comparedBase` brings in upstream
+ * history only, not the reviewed change itself: no commit in between names
+ * `workflowId`. A landing interval started inside the landed series (a start
+ * the evidence put too late) would otherwise read the change's own commits as
+ * upstream's. Every commit a comparison is recorded for names its workflow (a
+ * commit naming none, or another, leaves the record not comparable), so the
+ * trailer is what tells them apart, a rebase's rewritten commits included.
+ * Returns `{ok: true}` or `{ok: false, why, missing}`.
+ */
+export function upstreamOnly({ repoRoot, reviewedBase, comparedBase, workflowId = null, budget }) {
+  const no = (why, missing = false) => ({ ok: false, why, missing });
+  if (!isCommitId(reviewedBase) || !isCommitId(comparedBase)) return no('no-base', true);
+  if (typeof workflowId !== 'string' || workflowId === '') return { ok: true };
+  // A shallow repository's interval may stop at its boundary, past which a
+  // merged side branch can hold a commit of the change: the scan proves
+  // nothing there, even where the ancestry check says yes.
+  const shallow = shallowWithin(repoRoot, budget);
+  if (shallow !== false) return no(shallow === true ? 'shallow-repository' : 'upstream-unreadable', true);
+  const r = gitWithin(repoRoot, ['log', '--no-show-signature', '--encoding=UTF-8', '--format=%H%x00%B%x00', `${reviewedBase}..${comparedBase}`], budget, { buffer: true });
+  const parts = r.ok ? logRecords(r.stdout, 2)?.flat() : null;
+  if (!parts) return no('upstream-unreadable', true);
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    if (namesWorkflowAnywhere(parts[i + 1], workflowId)) return no(`own-commit-upstream:${parts[i].trim().slice(0, 12)}`);
+  }
+  return { ok: true };
+}
+
+// The `differs` failures of a committed comparison that carry across the base
+// move (Decision 2 § A base move merged in): the answer's entry from the base its review
+// recorded, onto the change's from the comparison's base. `uncovered` never
+// carries. Returns the failures left, and the paths carried.
+function carryFailures({ repoRoot, doc, failures, change, comparedBase, workflowId, budget }) {
+  const changeOf = new Map(change.map((e) => [entryPath(e), e]));
+  const left = [];
+  const carried = [];
+  const upstream = new Map();
+  for (const f of failures) {
+    const answer = f.why === 'differs' && Object.hasOwn(doc.answers, f.path) ? doc.answers[f.path] : null;
+    const by = answer?.[1];
+    const rec = typeof by === 'string' && Object.hasOwn(doc.attempts, by) ? doc.attempts[by] : null;
+    const reviewedBase = rec?.identity?.base?.commit;
+    if (!answer || typeof reviewedBase !== 'string') {
+      left.push(f);
+      continue;
+    }
+    if (!upstream.has(reviewedBase)) upstream.set(reviewedBase, upstreamOnly({ repoRoot, reviewedBase, comparedBase, workflowId, budget }).ok);
+    const ok = upstream.get(reviewedBase)
+      && integrationCarry({ repoRoot, reviewed: answer[0], compared: changeOf.get(f.path) ?? null, reviewedBase, comparedBase, budget }).carried;
+    if (ok) carried.push(f.path);
+    else left.push(f);
+  }
+  return { left, carried };
+}
+
+/**
+ * The attempts the outcome gate passes over as of another change
+ * (`attemptsOfOtherChange`), less those whose differing `seen` entries are not
+ * all proved to be of another change (Decision 2 § A base move merged in): a
+ * failed review of the change before a sync of the branch to land on is a
+ * review of this change, and keeps holding it. Only a proof passes an attempt
+ * over: an entry that carries, or whose carry cannot be judged (an object
+ * gone, the budget spent), keeps it read.
+ */
+export function otherChangeAttempts({ repoRoot, frontmatter, change, comparison, budget = carryBudget() }) {
+  const out = attemptsOfOtherChange(frontmatter, change, { branch: comparison.branch, objectFormat: comparison.object_format });
+  if (out.size === 0 || typeof comparison.base !== 'string') return out;
+  const doc = decodeReviewBindings(frontmatter?.[REVIEW_BINDINGS_KEY]).doc;
+  if (!doc) return out;
+  const changeOf = new Map(change.map((e) => [entryPath(e), e]));
+  for (const by of [...out]) {
+    const reviewedBase = Object.hasOwn(doc.attempts, by) ? doc.attempts[by]?.identity?.base?.commit : null;
+    if (typeof reviewedBase !== 'string') continue;
+    const up = upstreamOnly({ repoRoot, reviewedBase, comparedBase: comparison.base, workflowId: frontmatter?.workflow_id, budget });
+    if (!up.ok && !up.missing) continue;
+    if (up.missing) {
+      out.delete(by);
+      continue;
+    }
+    const differing = Object.entries(doc.seen).filter(([path, [entry, who]]) => who === by && changeOf.has(path) && entry !== changeOf.get(path));
+    // Another change only when some entry is proved not to carry.
+    const provedOther = differing.some(([path, [entry]]) => {
+      const c = integrationCarry({ repoRoot, reviewed: entry, compared: changeOf.get(path), reviewedBase, comparedBase: comparison.base, budget });
+      return !c.carried && !c.missing;
+    });
+    if (!provedOther) out.delete(by);
+  }
+  return out;
 }
 
 /**
@@ -563,9 +865,10 @@ function othersUnlanded(repoRoot, workflowId) {
  * once committed), with the reviews of the committing workflow alone. An
  * interval holding a commit that names another workflow, or none, is
  * `not-comparable`, whatever the reviews say: that workflow's reviews are not
- * read.
+ * read. `budget`, the carry's time budget, is shared with the outcome gate's
+ * narrowing of the same check (`otherChangeAttempts`).
  */
-export function compareCommitted({ repoRoot, frontmatter, tree = null, argument = null, cap = 20, refresh = true }) {
+export function compareCommitted({ repoRoot, frontmatter, tree = null, argument = null, cap = 20, refresh = true, budget = carryBudget() }) {
   const out = (fields) => ({ kind: 'committed', failures: [], reason: null, manifest_sha256: null, ...fields });
   const workflowId = frontmatter?.workflow_id;
   const landing = resolveLandingBranch({ repoRoot, argument, macroBranch: macroBranchOf(frontmatter) });
@@ -603,6 +906,16 @@ export function compareCommitted({ repoRoot, frontmatter, tree = null, argument 
     return out({ state: 'not-comparable', reason, ...identity });
   }
   const compared = compareWithBindings({ change: entries, frontmatter, branch: landing.branch, objectFormat, cap });
+  // Decision 2 § A base move merged in: a path that differs only because the branch to land on
+  // moved and was merged in carries the review across the move.
+  if (compared.state === 'different') {
+    const doc = decodeReviewBindings(frontmatter?.[REVIEW_BINDINGS_KEY]).doc;
+    const { left, carried } = carryFailures({ repoRoot, doc, failures: compared.failures, change: entries, comparedBase: base, workflowId, budget });
+    if (carried.length > 0) {
+      const state = left.length === 0 ? 'same' : 'different';
+      return out({ ...compared, state, failures: left, carried, ...identity, change: entries });
+    }
+  }
   // `change`, the entries compared, for the outcome gate's narrowing; never
   // recorded.
   return out({ ...compared, ...identity, change: entries });
@@ -624,10 +937,15 @@ function differingPaths(a, b) {
  * equal, the landing is the change committed, and reads what the commit read
  * (`same` or `no-reviews`; `different` unless the owner accepted it before the
  * commit; any other committed state is `not-comparable`, named);
- * unequal, it is `different`. Missing evidence of the start or the head, no
- * child, or no comparison recorded for the head reads `not-comparable`.
+ * unequal, it is `different`, unless what landed is that record carried across
+ * a move of the branch to land on (Decision 2 § A landing carried forward). Missing evidence of the
+ * start or the head, no child, or no comparison recorded for the head reads
+ * `not-comparable`, unless the head reaches a recorded ancestor through
+ * integration merges alone: then the ancestor's record, carried, speaks, and a
+ * content mismatch proved there is `different`. `branch`, the branch to land
+ * on, is what an ancestor's record must name.
  */
-export function compareLanded({ repoRoot, start, commit, head, childWorkflowId = null, parse }) {
+export function compareLanded({ repoRoot, start, commit, head, childWorkflowId = null, branch = null, parse }) {
   const out = (fields) => ({ kind: 'landed', failures: [], reason: null, ...fields });
   if (typeof start !== 'string' || start === '') return out({ state: 'not-comparable', reason: 'no-landing-evidence' });
   const startTree = treeOf(repoRoot, start);
@@ -654,20 +972,188 @@ export function compareLanded({ repoRoot, start, commit, head, childWorkflowId =
   // An own key only: `constructor` names no commit.
   const comparisons = decoded.doc?.comparisons ?? {};
   const record = Object.hasOwn(comparisons, head) ? comparisons[head] : null;
-  if (record === null || typeof record.manifest_sha256 !== 'string') return out({ state: 'not-comparable', reason: `no-committed-comparison:${head.slice(0, 12)}`, ...fields });
-  if (record.manifest_sha256 !== fields.manifest_sha256) {
-    // The paths that differ, when the committed trees can still be read.
-    const baseTree = typeof record.base === 'string' ? treeOf(repoRoot, record.base) : null;
-    const committed = baseTree && typeof record.result_tree === 'string' ? manifestBetween(repoRoot, baseTree, record.result_tree).entries : null;
-    const failures = committed ? differingPaths(committed, entries).map((path) => ({ path, why: 'landed', by: [head.slice(0, 12)] })) : [];
-    return out({ state: 'different', reason: `landed-not-committed:${head.slice(0, 12)}`, failures, ...fields });
+  const budget = carryBudget();
+  // What the commit read, once what landed is shown to be that commit.
+  const asRecorded = (rec, commitOf, extra = {}) => {
+    if (rec.state === 'same' || rec.state === 'no-reviews') return out({ state: rec.state, ...fields, ...extra });
+    // A commit Phase 7 found different after it (a pre-commit hook rewrote it)
+    // lands different, unless the owner accepted that change before its commit.
+    if (rec.state === 'different' && rec.accepted !== true) {
+      const failures = (Array.isArray(rec.paths) ? rec.paths : []).map((path) => ({ path, why: 'differs', by: [] }));
+      return out({ state: 'different', reason: `committed-different:${commitOf.slice(0, 12)}`, failures, ...fields, ...extra });
+    }
+    return out({ state: 'not-comparable', reason: `committed-${rec.state}${rec.reason ? `:${rec.reason}` : ''}`, ...fields, ...extra });
+  };
+  if (record !== null && typeof record.manifest_sha256 !== 'string') return out({ state: 'not-comparable', reason: `no-committed-comparison:${head.slice(0, 12)}`, ...fields });
+  if (record === null) {
+    // Decision 2 § A landing carried forward: no record of the head, and a recorded ancestor of it
+    // the head reaches through integration merges alone.
+    const carried = carryFromAncestor({ repoRoot, comparisons, head, start, entries, branch, childWorkflowId, budget });
+    if (carried.state === 'carried') return asRecorded(carried.record, carried.commit, { carried_from: carried.commit });
+    if (carried.state === 'mismatch') return out({ state: 'different', reason: `landed-not-integration:${carried.commit.slice(0, 12)}:${carried.why}`, failures: carried.failures, ...fields });
+    return out({ state: 'not-comparable', reason: `no-committed-comparison:${head.slice(0, 12)}`, ...fields });
   }
-  if (record.state === 'same' || record.state === 'no-reviews') return out({ state: record.state, ...fields });
-  // A commit Phase 7 found different after it (a pre-commit hook rewrote it)
-  // lands different, unless the owner accepted that change before its commit.
-  if (record.state === 'different' && record.accepted !== true) {
-    const failures = (Array.isArray(record.paths) ? record.paths : []).map((path) => ({ path, why: 'differs', by: [] }));
-    return out({ state: 'different', reason: `committed-different:${head.slice(0, 12)}`, failures, ...fields });
+  // The exact path: equal digests read no object of the head or its base, so
+  // a head pruned since still compares.
+  if (record.manifest_sha256 === fields.manifest_sha256) return asRecorded(record, head);
+  // Decision 2 § A landing carried forward: the branch to land on moved after the record, and what
+  // landed is the record carried across that move.
+  // Only a record that vouched (`same`, `no-reviews`) is carried: an unequal
+  // landing never softens to what a negative or accepted record read.
+  const vouched = record.state === 'same' || record.state === 'no-reviews';
+  const proof = vouched ? carryRecord({ repoRoot, recordCommit: head, record, start, entries, childWorkflowId, budget }) : { ok: false, committed: recordedManifest(repoRoot, record).entries };
+  if (proof.ok) return asRecorded(record, head, { carried_from: head });
+  // The paths that differ, when the committed trees can still be read.
+  const failures = proof.committed ? differingPaths(proof.committed, entries).map((path) => ({ path, why: 'landed', by: [head.slice(0, 12)] })) : [];
+  return out({ state: 'different', reason: `landed-not-committed:${head.slice(0, 12)}`, failures, ...fields });
+}
+
+// The manifest a committed comparison recorded, recomputed from its base and
+// result tree and held to its digest: `{entries}`, or `{entries: null}`.
+function recordedManifest(repoRoot, record, budget = null) {
+  // Ids only, never an option: a recorded value reaches git's command line.
+  if (!isCommitId(record.base) || !isCommitId(record.result_tree)) return { entries: null, verified: false };
+  const baseTree = treeOf(repoRoot, record.base);
+  const timeout = budget ? budget.deadline - Date.now() : undefined;
+  if (timeout !== undefined && timeout <= 0) return { entries: null, verified: false };
+  const entries = baseTree ? manifestBetween(repoRoot, baseTree, record.result_tree, { timeout }).entries : null;
+  return { entries, verified: entries !== null && manifestDigest(entries) === record.manifest_sha256 };
+}
+
+/**
+ * Whether what landed (`start` → `entries`) is the change a committed
+ * comparison recorded, carried across the move of the branch to land on from
+ * the record's base to `start` (Decision 2 § A landing carried forward): the record's manifest,
+ * recomputed and held to its digest; a move of upstream history only; and
+ * every path on which the two differ carried. `{ok}`, `missing` when evidence
+ * could not be read, `failures` the paths that do not carry, `committed` the
+ * record's manifest when it could be read.
+ */
+function carryRecord({ repoRoot, recordCommit, record, start, entries, childWorkflowId, budget }) {
+  const { entries: committed, verified } = recordedManifest(repoRoot, record, budget);
+  if (!verified) return { ok: false, missing: true, why: 'record-unverified', committed, failures: [] };
+  const landedFailures = (why) => differingPaths(committed, entries).map((path) => ({ path, why: 'landed', by: [recordCommit.slice(0, 12)], carry: why }));
+  // The move is upstream history, even where no path differs: equal manifests
+  // from an unrelated root carry nothing.
+  const descends = ancestorWithin(repoRoot, record.base, start, budget);
+  if (descends !== true) return { ok: false, missing: descends === null, why: descends === null ? 'ancestry-unreadable' : 'base-not-integrated', committed, failures: landedFailures('base-not-integrated') };
+  const up = upstreamOnly({ repoRoot, reviewedBase: record.base, comparedBase: start, workflowId: childWorkflowId, budget });
+  if (!up.ok) return { ok: false, missing: up.missing, why: up.why, committed, failures: landedFailures(up.why) };
+  const recOf = new Map(committed.map((e) => [entryPath(e), e]));
+  const landedOf = new Map(entries.map((e) => [entryPath(e), e]));
+  const failures = [];
+  let proved = false;
+  for (const path of differingPaths(committed, entries)) {
+    const c = integrationCarry({ repoRoot, reviewed: recOf.get(path) ?? null, compared: landedOf.get(path) ?? null, reviewedBase: record.base, comparedBase: start, budget });
+    if (c.carried) continue;
+    // A proved mismatch on one path outranks evidence missing on another.
+    proved ||= !c.missing;
+    failures.push({ path, why: 'landed', by: [recordCommit.slice(0, 12)], carry: c.why });
   }
-  return out({ state: 'not-comparable', reason: `committed-${record.state}${record.reason ? `:${record.reason}` : ''}`, ...fields });
+  return { ok: failures.length === 0, missing: failures.length > 0 && !proved, why: failures.length ? 'not-carried' : null, committed, failures };
+}
+
+/**
+ * Decision 2 § A landing carried forward — the record of a recorded ancestor of a head that has
+ * none, carried to what landed. The ancestor is the nearest recorded one (a
+ * newer record speaks over an older one, a negative one included); the head
+ * reaches it through merges alone that name no workflow and bring in only
+ * history of the branch to land on at the landing's start (no fixup, no commit
+ * of anyone, no merge of anything else); its record names the branch to land
+ * on; and what landed is that record carried from its base to the start.
+ * Returns `{state: 'carried', record, commit}`, `{state: 'mismatch', commit,
+ * why, failures}` (the content proves another change), or `{state: 'none'}`
+ * (no such ancestor, or the evidence is missing).
+ */
+function carryFromAncestor({ repoRoot, comparisons, head, start, entries, branch, childWorkflowId, budget }) {
+  const none = { state: 'none' };
+  // The head the landing's evidence names reaches git's command line: an id only.
+  if (!isCommitId(head)) return none;
+  // Any ancestry left unknown (an object gone, the budget spent) could hide a
+  // nearer record, a negative one included: then no record is carried.
+  let unknown = false;
+  const ancestor = (older, newer) => {
+    const v = ancestorWithin(repoRoot, older, newer, budget);
+    if (v === null) unknown = true;
+    return v === true;
+  };
+  // Every record takes part in choosing the nearest, an incomplete one too: it
+  // is then the record that speaks, and it carries nothing.
+  const recorded = Object.keys(comparisons).filter((c) => c !== head && isCommitId(c));
+  const candidates = recorded.filter((c) => ancestor(c, head));
+  const nearest = candidates.filter((c) => !candidates.some((d) => d !== c && ancestor(c, d)));
+  if (unknown || nearest.length !== 1 || !isCommitId(start)) return none;
+  const commit = nearest[0];
+  const record = comparisons[commit];
+  if (typeof record?.manifest_sha256 !== 'string') return none;
+  // The record must name the branch this landing went to, which must be known.
+  if (typeof branch !== 'string' || branch === '' || record.branch !== branch) return none;
+  // The interval from the record to the head, past what the start holds.
+  const r = gitWithin(repoRoot, ['log', '--no-show-signature', '--encoding=UTF-8', '--format=%H%x00%P%x00%B%x00', head, `^${commit}`, `^${start}`], budget, { buffer: true });
+  const records = r.ok ? logRecords(r.stdout, 3) : null;
+  if (records === null) return none;
+  const walked = records.map(([sha, parents, message]) => ({ sha, parents: parents.trim().split(' ').filter(Boolean), named: namedWorkflow(message) }));
+  if (walked.length === 0) return none;
+  // A merge parent proved outside the landing start's history (a definite
+  // "no", never a shallow one) brings in history neither the review nor the
+  // branch to land on holds: a proved mismatch, which outranks a fixup or a
+  // named commit elsewhere in the interval (missing evidence), as a proved
+  // mismatch on one path outranks evidence missing on another. A parent whose
+  // ancestry cannot be read is missing evidence. The branch's own history is
+  // never foreign: the record, an ancestor of it, the interval's first-parent
+  // chain from the head, a commit naming the workflow, and every integration
+  // merge of the interval, wherever its parents stand (a merge with its
+  // parents reversed, a remote "Update branch" merge pulled in with `git pull
+  // --no-rebase`: critique round 3 of the C184 code, MAJOR 1). A side branch's
+  // own commit is in the walk too, and is none of these.
+  // The integration merges, to a fixed point: a merge naming no workflow whose
+  // parents are each the record, an ancestor of it, another integration merge,
+  // or history of the start, and one of which is the record, an ancestor of it
+  // or an integration merge. An ancestor of the record counts: a remote
+  // "Update branch" merge of an older commit, pulled after a newer recorded
+  // one (critique round 4 of the C184 code, MAJOR 1). Membership proves no
+  // content: the head's carry at its merge base and the landing's at the
+  // start judge it below.
+  const integration = new Set();
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const w of walked) {
+      if (integration.has(w.sha) || w.named !== null || w.parents.length < 2) continue;
+      const ownLine = (p) => p === commit || integration.has(p) || ancestorWithin(repoRoot, p, commit, budget) === true;
+      if (w.parents.some(ownLine) && w.parents.every((p) => ownLine(p) || ancestorWithin(repoRoot, p, start, budget) === true)) {
+        integration.add(w.sha);
+        grew = true;
+      }
+    }
+  }
+  const byId = new Map(walked.map((w) => [w.sha, w]));
+  const chain = new Set();
+  for (let c = head; byId.has(c) && !chain.has(c); c = byId.get(c).parents[0]) chain.add(c);
+  const own = (p) => p === commit || chain.has(p) || integration.has(p) || (byId.get(p)?.named ?? null) === (childWorkflowId || undefined)
+    || ancestorWithin(repoRoot, p, commit, budget) !== false;
+  for (const w of walked) {
+    const foreign = w.parents.slice(1).find((p) => !own(p) && ancestorWithin(repoRoot, p, start, budget) === false);
+    if (foreign === undefined) continue;
+    const { entries: committed } = recordedManifest(repoRoot, record, budget);
+    const failures = committed ? differingPaths(committed, entries).map((path) => ({ path, why: 'landed', by: [commit.slice(0, 12)], carry: 'parent-not-integrated' })) : [];
+    return { state: 'mismatch', commit, why: `parent-not-integrated:${foreign.slice(0, 12)}`, failures };
+  }
+  // Every commit of the interval is an integration merge; a fixup, a commit
+  // of anyone, or a merge of anything else is missing evidence.
+  if (!walked.every((w) => integration.has(w.sha))) return none;
+  // The head itself is the record carried onto its own merge base with the
+  // start: an edit hidden in a sync merge is caught there, even when the
+  // landing then drops it.
+  const hb = gitWithin(repoRoot, ['merge-base', '--all', head, start], budget);
+  const bases = hb.ok ? hb.stdout.split('\n').filter(Boolean) : [];
+  const hbTree = bases.length === 1 ? treeOf(repoRoot, bases[0]) : null;
+  const headTree = treeOf(repoRoot, head);
+  const headEntries = hbTree && headTree ? manifestBetween(repoRoot, hbTree, headTree, { timeout: Math.max(1, budget.deadline - Date.now()) }).entries : null;
+  if (headEntries === null) return none;
+  const atHead = carryRecord({ repoRoot, recordCommit: commit, record, start: bases[0], entries: headEntries, childWorkflowId, budget });
+  if (!atHead.ok) return atHead.missing ? none : { state: 'mismatch', commit, why: `head-${atHead.why}`, failures: atHead.failures };
+  const proof = carryRecord({ repoRoot, recordCommit: commit, record, start, entries, childWorkflowId, budget });
+  if (proof.ok) return { state: 'carried', record, commit };
+  if (!proof.missing) return { state: 'mismatch', commit, why: proof.why, failures: proof.failures };
+  return none;
 }
