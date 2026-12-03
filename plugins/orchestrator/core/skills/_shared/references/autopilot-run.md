@@ -29,7 +29,9 @@ Each step (`/orchestrator:next`, `/engineer:<verb>`, `/engineer:commit`,
 carries over. The driver decides the next step from that state alone (closed
 enums: `next_step`, `awaiting_owner`, `plan_approval`, next-ready, the landing
 check) and **halts** wherever the owner has to judge: a plan that is not
-approved, an owner gate, a next step below HIGH confidence, a subtask waiting
+approved, an owner gate, a next step below HIGH confidence (at MEDIUM, a
+verification request runs, and a commit on settled evidence does: ADR-0072
+Decision 1, below), a subtask waiting
 for its pull request to merge (`awaiting-landing`), a step that changed
 nothing. A halt prints the reason, writes `halt.json` in the run's ledger
 (`.agentic-plugins/runs/autopilot/<run-id>/`) and exits 2; there is no plugin
@@ -141,8 +143,17 @@ repository's committed `.agentic-plugins/verify-checks.json` parses at the
 run's baseline: a step that ends with next step `verify` then has its checks
 run by the driver, with no worker and no cost, and `--next verify` reruns a
 request once past the repeat rule (ADR-0068 Decision 5; the README's
-*Verification batches*). A request below HIGH halts `low-confidence` before
-anything runs; the owner's `--next verify` on it authorizes that request's
+*Verification batches*). A request at MEDIUM runs its checks as one at HIGH
+does, and a commit (or a done over a changed tree) at MEDIUM runs when the
+commit gate holds affirmatively (a batch passed the whole suite on the lane's
+tree as it is, under a declared `test-suite` kind) and the subtask's current
+critique outcome names its reviewed tree, which is the lane's working tree the
+suite passed on, and left 0 CRITICAL and 0 MAJOR open (a run with lanes checks
+the outcome again as the commit is admitted);
+a verb, or a commit short of that evidence, at MEDIUM halts `low-confidence`,
+and an owner decision halts `owner-decision` as at any confidence (ADR-0072
+Decision 1). A request
+at LOW halts `low-confidence` before anything runs; the owner's `--next verify` on it authorizes that request's
 checks and the resume of its requesting verb, so after a batch that fails or
 gives no evidence the verb resumes with no second `--next` (the authorization
 ends when the request is replaced, answered or set aside, and a new request, an

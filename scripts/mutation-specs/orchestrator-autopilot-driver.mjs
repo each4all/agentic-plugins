@@ -72,8 +72,8 @@ export const MUTATIONS = [
   },
   {
     id: 'P6', file: POLICY, tests: [TP],
-    from: "    if (ns.confidence !== 'HIGH') {\n      return { kind: 'active', judgment: true, halt: halt('low-confidence', `subtask ${id}: ${label}`",
-    to: "    if (false) {\n      return { kind: 'active', judgment: true, halt: halt('low-confidence', `subtask ${id}: ${label}`",
+    from: "    if (ns.confidence !== 'HIGH') {\n      const unsettled = ",
+    to: "    if (false) {\n      const unsettled = ",
     why: 'a next step below HIGH confidence runs (R4)',
   },
   {

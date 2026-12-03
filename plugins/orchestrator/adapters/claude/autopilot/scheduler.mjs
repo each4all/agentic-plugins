@@ -111,7 +111,7 @@ import { parseWorkflowFile } from '../../../scripts/state.mjs';
 import {
   afterUnread, checkoutProblem, compareKept, consensusProposals, decideLanes, fingerprint, forcedForLanes, haltScope,
   laneFingerprint, stepModel, PARK_FINGERPRINT_VERSION, parkFingerprint, peersOnlyProgress, proposalsAtEnd, renderStep, reviewOutcomesText, reviewResolutionText, stepEvidence,
-  RUN_WIDE_REASONS, STEP_KINDS, verifyStep, waitingToLand,
+  RUN_WIDE_REASONS, STEP_KINDS, settledStill, verifyStep, waitingToLand,
 } from './policy.mjs';
 import { driftOf, PLUGINS, resolveRoots } from './roots.mjs';
 import { checkEnvOf, noteGateStep, personaEnvOf, requestKnownIn, selectionBase, suiteArgvOf, verifyFacts } from './verify-run.mjs';
@@ -1799,7 +1799,7 @@ export async function runLanes(c) {
       runId, seq: mine, runDir, mainRoot, workflowPath: child.path, workflowId: child.workflow_id, subtaskId: id, lane: held.path,
       engineerRoot: roots.engineer, offer, verb: child.verb ?? null, forcedRerun: s.forced === true && s.rerun === true,
       // C168: the owner's forced step, whose batch authorizes the request's
-      // checks below HIGH (verify-journal.mjs forcedAuthority).
+      // checks at LOW (verify-journal.mjs forcedAuthority).
       forced: s.forced === true,
       requestKnown: requestKnownIn([repoRoot, mainRoot], id),
       // Decision 7, item 5 — once a batch a dead driver left open is ended,
@@ -2175,6 +2175,17 @@ export async function runLanes(c) {
       if (typeof treeNow !== 'string') return refuse({ reason: 'owner-choice', detail: `the lane's tree cannot be read as its commit is admitted, so the commit gate cannot say the suite passed on it; the step did not start`, subtaskId: id });
       if (treeNow !== (byContent ? s.suite.content : s.suite.tree)) {
         out(`  lane ${id}: its tree is not the one the commit gate read; deciding again`);
+        return refuse(null);
+      }
+    }
+    // ADR-0072 Decision 1 — a commit settled at MEDIUM (`s.critique`, the
+    // outcome it was decided on) is admitted only while the lane's fresh look
+    // shows that outcome still current and clean: one a new critique, a moved
+    // ledger or a retry made stale since the decision is decided again.
+    if (!batch && inLane && s.kind === 'commit' && s.critique) {
+      const stale = settledStill(s.critique, before.children?.[id]?.critique ?? null);
+      if (stale !== null) {
+        out(`  lane ${id}: ${stale}; deciding again`);
         return refuse(null);
       }
     }

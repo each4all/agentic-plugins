@@ -43,6 +43,7 @@ const RUN = 'autopilot-20261020T010203Z-abcdef';
 const TREE = 'a'.repeat(64);
 const OTHER = 'b'.repeat(64);
 const CONTENT = 'c'.repeat(64);
+const SNAPPED = 'd'.repeat(40);
 const BASE = '1'.repeat(40);
 const SUITE = ['npm', 'test'];
 const DECL = VD.parseDeclaration(JSON.stringify({
@@ -269,7 +270,7 @@ describe('the facts and the driver\'s record', () => {
     const journal = VJ.journalPath(mainRoot, ENG_A);
     const write = (entries) => { for (const e of entries) VJ.appendJournal(journal, e); };
     const facts = (v, over = {}) => VR.verifyFacts({
-      view: v, mainRoot, treeOf: async () => TREE, offer: OFFER, baseOf: () => BASE, dirtyOf: () => true, contentOf: () => CONTENT, ...over,
+      view: v, mainRoot, treeOf: async () => TREE, offer: OFFER, baseOf: () => BASE, dirtyOf: () => true, contentOf: () => CONTENT, captureOf: async () => SNAPPED, ...over,
     });
     return { mainRoot, journal, write, facts };
   };
@@ -277,7 +278,7 @@ describe('the facts and the driver\'s record', () => {
   it('a child at a commit gets the suite fact; one at a verb gets none, unless the owner\'s forced commit names it', async () => {
     const t = setUp();
     t.write(batch());
-    deepStrictEqual((await t.facts(one())).A.suite, { ok: true, batch_id: 'b1', why: null, dirty: true, tree: TREE, content: CONTENT, recovery: false, resumed: false });
+    deepStrictEqual((await t.facts(one())).A.suite, { ok: true, batch_id: 'b1', why: null, dirty: true, tree: TREE, content: CONTENT, recovery: false, resumed: false, worktree_tree: null });
     const atVerb = one({ next_step: { kind: 'verb', verb: 'refine', confidence: 'HIGH' } });
     deepStrictEqual(await t.facts(atVerb), {});
     strictEqual((await t.facts(atVerb, { forcedCommit: true })).A.suite.ok, true);
@@ -302,6 +303,29 @@ describe('the facts and the driver\'s record', () => {
     const unread = (await t.facts(one(), { treeOf: async () => { throw new Error('x'); }, dirtyOf: () => { throw new Error('x'); }, contentOf: () => { throw new Error('x'); } })).A.suite;
     deepStrictEqual([unread.ok, unread.dirty, unread.tree, unread.content, unread.recovery], [false, true, null, null, false]);
     match(unread.why, /tree cannot be read/);
+  });
+
+  it('the snapshot tree (ADR-0072 Decision 1) is read only at MEDIUM, once the suite\'s evidence holds, on one state of the checkout; one that cannot be read is null', async () => {
+    const t = setUp();
+    t.write(batch());
+    const medium = one({ next_step: { ...COMMIT, confidence: 'MEDIUM' } });
+    let reads = 0;
+    const counted = async () => { reads += 1; return SNAPPED; };
+    strictEqual((await t.facts(medium, { treeOf: async () => OTHER, captureOf: counted })).A.suite.worktree_tree, null);
+    strictEqual(reads, 0, 'no evidence: no capture');
+    strictEqual((await t.facts(one(), { captureOf: counted })).A.suite.worktree_tree, null);
+    strictEqual(reads, 0, 'a commit at HIGH reads no capture');
+    strictEqual((await t.facts(medium, { captureOf: counted })).A.suite.worktree_tree, SNAPPED);
+    strictEqual(reads, 1);
+    // The checkout changed between the digest and the capture: two states.
+    let digests = 0;
+    const moving = async () => (digests++ === 0 ? TREE : OTHER);
+    const moved = (await t.facts(medium, { treeOf: moving, captureOf: counted })).A.suite;
+    deepStrictEqual([moved.ok, moved.worktree_tree], [true, null]);
+    strictEqual((await t.facts(medium, { captureOf: async () => { throw new Error('x'); } })).A.suite.worktree_tree, null);
+    strictEqual((await t.facts(medium, { captureOf: async () => 42 })).A.suite.worktree_tree, null);
+    // The default capture of a directory that is no checkout reads nothing.
+    strictEqual(await VR.snapshotTree(t.mainRoot), null);
   });
 
   it('no fact without the offer, without a suite kind, or with a suite kind that takes arguments', async () => {

@@ -309,7 +309,7 @@ export function passOf(entries, requestId, batchId) {
 
 /**
  * C168 (ADR-0068 implementation note 2026-11-03) — the owner's authorization
- * of a request below HIGH: the batch the owner's forced verification step
+ * of a request at LOW (ADR-0072 Decision 1: MEDIUM needs none): the batch the owner's forced verification step
  * (`--next verify`) started for it, which its journal start marks
  * (`meta.forced`, driver metadata the persona's record never holds), reached
  * from `batchId`, the latest batch the record names, back through the batches

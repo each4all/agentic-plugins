@@ -20,7 +20,8 @@
 //     with no cost; it is no step of --max-steps, and run.steps counts the
 //     worker steps only; the last permitted worker step recording verify
 //     starts nothing more, and the request survives;
-//   - a request below HIGH halts low-confidence and runs nothing;
+//   - a request at LOW halts low-confidence and runs nothing (one at MEDIUM
+//     runs, ADR-0072 Decision 1, item 1: test-autopilot-verify-forced.mjs);
 //   - a batch start the persona refuses as a held lane's (a hold published as
 //     the serial run started) halts the run owner-choice, with no loop;
 //   - records: no failing test name reaches the main session or the event
@@ -195,8 +196,8 @@ describe('verify-driver: a failing check recorded and routed, in a serial run', 
     }
   });
 
-  it('a request below HIGH halts low-confidence and runs nothing', BOUNDED, async () => {
-    const t = await setup({ scenario: { A: { next: [verify([{ kind: 'pass' }], { confidence: 'MEDIUM' })], file: true } } });
+  it('a request at LOW halts low-confidence and runs nothing', BOUNDED, async () => {
+    const t = await setup({ scenario: { A: { next: [verify([{ kind: 'pass' }], { confidence: 'LOW' })], file: true } } });
     try {
       strictEqual(await t.run(), 2, t.lines.join('\n'));
       const r = t.latest();

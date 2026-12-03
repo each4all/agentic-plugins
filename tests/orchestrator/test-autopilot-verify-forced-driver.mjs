@@ -1,13 +1,14 @@
 // tests/orchestrator/test-autopilot-verify-forced-driver.mjs
 //
 // C168 (ADR-0068 implementation note 2026-11-03) — the owner's forced
-// verification step on a request below HIGH, end to end through the serial
+// verification step on a request at LOW (a request at MEDIUM needs none,
+// ADR-0072 Decision 1, item 1), end to end through the serial
 // driver (driver.mjs) and the scheduler (a run with lanes, scheduler.mjs): the
 // fake Claude and the scripted worker record each verb's next step through
 // the real persona CLI, and the driver runs the requested checks itself.
 //
 // Covers:
-//   - serial: a MEDIUM request halts low-confidence and runs nothing; the
+//   - serial: a LOW request halts low-confidence and runs nothing; the
 //     owner's `--next verify` runs it, and when its batch fails the requesting
 //     verb resumes with no second forced step, the run going on to the commit;
 //     a batch that ends with no evidence resumes the verb as well; a batch
@@ -44,7 +45,7 @@ const BOUNDED = { timeout: 240_000 };
 const version = (root) => JSON.parse(readFileSync(join(root, '.claude-plugin', 'plugin.json'), 'utf8')).version;
 const plugins = Object.entries({ orchestrator: ORCH, engineer: ENG, runtime: RUNTIME }).map(([name, root]) => ({ name, path: root, source: `${name}@agentic-plugins`, version: version(root) }));
 const COMMIT = { kind: 'commit', verb: null, confidence: 'HIGH' };
-const verify = (checks, { on_pass = { kind: 'commit', confidence: 'HIGH' }, confidence = 'MEDIUM' } = {}) => ({ kind: 'verify', verb: null, confidence, checks, on_pass });
+const verify = (checks, { on_pass = { kind: 'commit', confidence: 'HIGH' }, confidence = 'LOW' } = {}) => ({ kind: 'verify', verb: null, confidence, checks, on_pass });
 const FORCED = { forced: parseForcedStep('verify'), forcedText: 'verify' };
 
 async function serial(scenario) {
@@ -81,23 +82,23 @@ async function serial(scenario) {
   return { run, lines, latest, ran, cleanup: () => { fx.cleanup(); rmSync(logs, { recursive: true, force: true }); } };
 }
 
-// The first run: the dispatch records the MEDIUM request, which halts
+// The first run: the dispatch records the LOW request, which halts
 // low-confidence with nothing run.
-async function haltedOnMedium(t) {
+async function haltedOnLow(t) {
   strictEqual(await t.run(), 2, t.lines.join('\n'));
   const r = t.latest();
   deepStrictEqual(r.steps.map((s) => s.kind), ['dispatch']);
   strictEqual(r.halt.reason, 'low-confidence');
-  match(r.halt.detail, /verify @ MEDIUM: the requested checks are not run below HIGH/);
+  match(r.halt.detail, /verify @ LOW: the requested checks are not run at LOW/);
   deepStrictEqual(t.ran(), []);
 }
 const shape = (r) => r.steps.map((s) => [s.kind, s.outcome]);
 
 describe('verify-forced-driver: a serial run', () => {
-  it('the owner\'s --next verify on a MEDIUM request whose batch fails resumes the requesting verb, with no second forced step, and goes on to the commit', BOUNDED, async () => {
+  it('the owner\'s --next verify on a LOW request whose batch fails resumes the requesting verb, with no second forced step, and goes on to the commit', BOUNDED, async () => {
     const t = await serial({ A: { next: [verify([{ kind: 'pass' }, { kind: 'fail' }]), verify([{ kind: 'pass' }], { confidence: 'HIGH' }), COMMIT], file: true } });
     try {
-      await haltedOnMedium(t);
+      await haltedOnLow(t);
       strictEqual(await t.run(FORCED), 2, t.lines.join('\n'));
       const r = t.latest();
       deepStrictEqual(shape(r), [['verify', 'ok'], ['verb', 'ok'], ['verify', 'ok'], ['commit', 'ok']], t.lines.join('\n'));
@@ -110,12 +111,12 @@ describe('verify-forced-driver: a serial run', () => {
     }
   });
 
-  it('a forced MEDIUM batch that ends with no evidence resumes the requesting verb too', BOUNDED, async () => {
+  it('a forced LOW batch that ends with no evidence resumes the requesting verb too', BOUNDED, async () => {
     // The resumed verb ends with the final verification, at HIGH: the commit
     // gate (amendment of 2026-11-10) takes no commit the suite did not pass for.
     const t = await serial({ A: { next: [verify([{ kind: 'hang' }]), verify([{ kind: 'pass' }], { confidence: 'HIGH' }), COMMIT], file: true } });
     try {
-      await haltedOnMedium(t);
+      await haltedOnLow(t);
       strictEqual(await t.run(FORCED), 2, t.lines.join('\n'));
       const r = t.latest();
       deepStrictEqual(shape(r), [['verify', 'ok'], ['verb', 'ok'], ['verify', 'ok'], ['commit', 'ok']], t.lines.join('\n'));
@@ -126,10 +127,10 @@ describe('verify-forced-driver: a serial run', () => {
     }
   });
 
-  it('a forced MEDIUM batch that passes dispatches its HIGH on_pass, and halts low-confidence on a MEDIUM one', BOUNDED, async () => {
+  it('a forced LOW batch that passes dispatches its HIGH on_pass, and halts low-confidence on a MEDIUM one', BOUNDED, async () => {
     const high = await serial({ A: { next: [verify([{ kind: 'pass' }])], file: true } });
     try {
-      await haltedOnMedium(high);
+      await haltedOnLow(high);
       strictEqual(await high.run(FORCED), 2, high.lines.join('\n'));
       const r = high.latest();
       deepStrictEqual(shape(r), [['verify', 'ok'], ['commit', 'ok']], high.lines.join('\n'));
@@ -139,7 +140,7 @@ describe('verify-forced-driver: a serial run', () => {
     }
     const medium = await serial({ A: { next: [verify([{ kind: 'pass' }], { on_pass: { kind: 'verb', verb: 'critique', confidence: 'MEDIUM' } })], file: true } });
     try {
-      await haltedOnMedium(medium);
+      await haltedOnLow(medium);
       strictEqual(await medium.run(FORCED), 2, medium.lines.join('\n'));
       const r = medium.latest();
       deepStrictEqual(shape(r), [['verify', 'ok']], medium.lines.join('\n'));
@@ -152,7 +153,7 @@ describe('verify-forced-driver: a serial run', () => {
 });
 
 describe('verify-forced-driver: a run with lanes', () => {
-  it('`--lane A --next verify` on a MEDIUM request whose batch fails resumes the requesting verb in the lane, which goes on to the commit', { timeout: 300_000 }, async () => {
+  it('`--lane A --next verify` on a LOW request whose batch fails resumes the requesting verb in the lane, which goes on to the commit', { timeout: 300_000 }, async () => {
     const t = await lanesSetup({ subtasks: [{ id: 'A' }], scenario: { A: { next: [verify([{ kind: 'pass' }, { kind: 'fail' }]), verify([{ kind: 'pass' }], { confidence: 'HIGH' }), COMMIT], file: true } } });
     const logs = mkdtempSync(join(tmpdir(), 'verify-forced-lanes-'));
     try {
@@ -164,7 +165,7 @@ describe('verify-forced-driver: a run with lanes', () => {
       const r1 = t.latest();
       deepStrictEqual(shape(r1), [['dispatch', 'ok']], t.lines.join('\n'));
       strictEqual(PK.readPark(t.work, t.fx.macroId, 'A').record?.reason, 'low-confidence');
-      deepStrictEqual(ran(), [], 'below HIGH nothing ran');
+      deepStrictEqual(ran(), [], 'at LOW nothing ran');
       const forcedPairs = [{ lane: 'A', step: parseForcedStep('verify') }];
       strictEqual(await t.run({ forcedPairs, forcedText: '--lane A --next verify' }, { verifyBounds: BOUNDS }), 2, t.lines.join('\n'));
       const r2 = t.latest();
@@ -177,7 +178,7 @@ describe('verify-forced-driver: a run with lanes', () => {
     }
   });
 
-  it('`--lane A --next verify` on a MEDIUM request whose batch passes halts the lane low-confidence on a MEDIUM on_pass', { timeout: 300_000 }, async () => {
+  it('`--lane A --next verify` on a LOW request whose batch passes halts the lane low-confidence on a MEDIUM on_pass', { timeout: 300_000 }, async () => {
     const t = await lanesSetup({ subtasks: [{ id: 'A' }], scenario: { A: { next: [verify([{ kind: 'pass' }], { on_pass: { kind: 'verb', verb: 'critique', confidence: 'MEDIUM' } })], file: true } } });
     const logs = mkdtempSync(join(tmpdir(), 'verify-forced-lanes-'));
     try {

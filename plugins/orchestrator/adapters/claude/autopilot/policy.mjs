@@ -37,6 +37,14 @@ export {
 export const VERBS = Object.freeze(['investigate', 'frame', 'decide', 'compose', 'critique', 'refine']);
 export const NEXT_STEP_KINDS = Object.freeze(['verb', 'commit', 'owner-decision', 'done', 'verify']);
 export const CONFIDENCES = Object.freeze(['HIGH', 'MEDIUM', 'LOW']);
+/**
+ * ADR-0072 Decision 1, item 1 — the confidences at which a verification
+ * request's checks run without the owner's word: HIGH and MEDIUM. LOW halts
+ * before anything runs (policy classify, and verify-run.mjs runVerification,
+ * the second enforcement point, whose copy, checksRunAt, a test holds equal:
+ * verify-run.mjs imports no policy).
+ */
+export const checksRun = (confidence) => confidence === 'HIGH' || confidence === 'MEDIUM';
 // Engineer's TERMINAL_PHASES. commit-complete and close-complete are written
 // only by /engineer:commit, so they are outcomes; summary-complete and
 // fix-complete are an interactive verb's end and still carry a live next step.
@@ -112,6 +120,55 @@ const commitBegun = (child) => child?.current_phase === 'phase-7-commit'
 // the workflow (a done over a clean tree whose archive did not run, or a
 // commit made whose archive did not), and commits nothing the suite missed.
 const recovers = (child, fact) => commitBegun(child) && (fact?.recovery === true || fact?.dirty === false);
+/**
+ * ADR-0072 Decision 1, item 2 — whether a commit (or a done over a changed
+ * tree) recorded at MEDIUM is one durable evidence already settled, so that
+ * it runs without the low-confidence halt. Null when it is, else why not.
+ * Every part is affirmative, read from state the driver already reads, never
+ * from a worker's report: the commit gate holds (the run offers verification
+ * over a declaration with the suite kind, and a batch passed the whole suite
+ * on the lane's tree as it is, `fact.ok`: suiteGate's null for no
+ * verification, or for no declared suite, is not evidence), and the subtask's
+ * critique outcome is the current critique's (the persona's reader judges
+ * that, observe.mjs critiqueSummary), names the tree it reviewed, which is
+ * the lane's working tree now as a review snapshot would hold it (the tree
+ * the suite passed on, `fact.worktree_tree`, read after its evidence), and
+ * left 0 CRITICAL and 0 MAJOR open (a deferred finding is not open). An absent
+ * outcome, one an older persona carries unread, or one that is not current
+ * keeps the halt. A done over a tree with no change is not in the decision,
+ * and keeps it too.
+ */
+function settledCommit(ns, child, verify, fact) {
+  if (ns.kind === 'done' && fact?.dirty === false) return 'a done over a tree with no change is not one evidence settles';
+  if (verify?.offered !== true) return 'the run does not offer verification';
+  if (verify.suite !== true) return 'the repository declares no test-suite check';
+  if (fact?.ok !== true) return `no batch passed the whole suite on the lane's tree as it is (${fact?.why ?? 'its evidence was not read'})`;
+  const c = child?.critique ?? null;
+  if (c === null) return 'the subtask records no critique outcome';
+  if (c.current !== true) return `its critique outcome is not current (${c.reason ?? 'unknown'})`;
+  if (c.tree !== true || typeof c.reviewed_tree !== 'string') return 'its critique outcome names no reviewed tree';
+  if (typeof fact.worktree_tree !== 'string') return 'the lane\'s working tree cannot be read as a review snapshot would hold it';
+  if (c.reviewed_tree !== fact.worktree_tree) return 'its critique reviewed another tree than the one the suite passed on';
+  if (c.open_critical !== 0 || c.open_major !== 0) return `its latest critique left ${c.open_critical ?? '?'} CRITICAL and ${c.open_major ?? '?'} MAJOR open`;
+  return null;
+}
+
+/**
+ * ADR-0072 Decision 1 — whether the critique outcome a commit settled at
+ * MEDIUM was decided on (`carried`, the step's `critique`) still settles it in
+ * a fresh look (`now`, the child's critique there): current, clean, and the
+ * same run, review attempt and reviewed tree. Null when it does, else why not.
+ */
+export function settledStill(carried, now) {
+  if (!carried) return null;
+  if (!now || now.current !== true) return `its critique outcome is no longer current (${now?.reason ?? 'none is recorded'})`;
+  if (now.open_critical !== 0 || now.open_major !== 0) return 'its critique outcome now leaves a CRITICAL or MAJOR open';
+  if (now.run !== carried.run || now.review_attempt !== carried.review_attempt || now.reviewed_tree !== carried.reviewed_tree) {
+    return 'its critique outcome changed since the commit was decided';
+  }
+  return null;
+}
+
 const gateRefusalText = (id, missing) => `subtask ${id}: the commit gate holds it (ADR-0068 Decision 5, amendment of 2026-11-10): ${missing}. `
   + 'Force the verb instead (--next /engineer:<verb>), whose step ends with the final verification (the test-suite check, on_pass commit)';
 
@@ -353,6 +410,17 @@ function childTuple(id, c, { withoutPeers = false } = {}) {
   // a lane parked on the refusal is picked up when it is.
   const ba = rv?.binding_acceptance ?? null;
   if (ba) tuple.push(['review-binding-acceptance', ba.manifest_sha256 ?? null, ba.state ?? null, ba.accepted_at ?? null, ba.unreadable === true]);
+  // ADR-0072 Decision 1 — the critique outcome a commit at MEDIUM is judged
+  // on (settledCommit): a lane parked low-confidence on it is picked up again
+  // when it changes (a new critique, its counts, whether it is current).
+  // Appended only when the child holds one, so a child with none keeps the
+  // fingerprint it had. Without peers, whether it is current is left out: a
+  // settled peer row alone can move it (a pending critique row supersedes).
+  const co = c.critique ?? null;
+  if (co) {
+    tuple.push(['critique-outcome', co.run ?? null, co.review_attempt ?? null, co.open_critical ?? null, co.open_major ?? null, co.deferred ?? 0, co.tree === true,
+      withoutPeers ? null : co.current === true, withoutPeers ? null : (co.reason ?? null)]);
+  }
   return tuple;
 }
 
@@ -689,10 +757,11 @@ function classify(subtask, child, landing, verify = null) {
     // leaves, so the owner judges it. The halt is the run's (`runWide`, scope
     // 'run'): a run with lanes starts nothing beside it.
     // ADR-0068 Decision 5, items 2, 6 and 10 — with the run offering
-    // verification, a request at HIGH yields the driver's verification step,
-    // or, once the journal holds its batch ended failed or with no evidence,
-    // the requesting verb, which reads the results; below HIGH it halts
-    // low-confidence before anything runs. A run that offers none halts.
+    // verification, a request at HIGH (or at MEDIUM, ADR-0072 Decision 1)
+    // yields the driver's verification step, or, once the journal holds its
+    // batch ended failed or with no evidence, the requesting verb, which reads
+    // the results; at LOW it halts low-confidence before anything runs. A run
+    // that offers none halts.
     // C168 (implementation note 2026-11-03) — unless the owner's forced step
     // ran a batch of this very request (`vf.forced`, from the driver's
     // journal, never the persona's record): the owner's word authorizes its
@@ -706,9 +775,13 @@ function classify(subtask, child, landing, verify = null) {
         return { kind: 'halt', runWide: true, halt: halt('owner-choice', verifyRefusalText(id, label, verify?.why ?? null), { subtaskId: id, pointer: pointerOf('next_step'), scope: 'run' }) };
       }
       if (!CONFIDENCES.includes(ns.confidence)) return stop('owner-choice', `subtask ${id}: next step ${JSON.stringify(ns)} is outside the closed enums`);
+      // ADR-0072 Decision 1, item 1 — a request at MEDIUM runs its checks as
+      // one at HIGH does: they are the driver's own, run with no LLM and
+      // writing nothing to the tree, so running them decides nothing the owner
+      // would. Only LOW halts before anything runs, unless the owner forced it.
       const ownerForced = typeof vf?.forced?.batch_id === 'string' && vf.forced.request_id === child.verify?.request_id;
-      if (ns.confidence !== 'HIGH' && !ownerForced) {
-        return { kind: 'active', judgment: true, halt: halt('low-confidence', `subtask ${id}: ${label}: the requested checks are not run below HIGH`, { subtaskId: id, pointer: pointerOf('next_step') }) };
+      if (!checksRun(ns.confidence) && !ownerForced) {
+        return { kind: 'active', judgment: true, halt: halt('low-confidence', `subtask ${id}: ${label}: the requested checks are not run at LOW`, { subtaskId: id, pointer: pointerOf('next_step') }) };
       }
       if (vf?.resume && vf.resume.request_id === child.verify?.request_id && VERBS.includes(vf.resume.verb)) {
         return { kind: 'active', step: { kind: 'verb', verb: vf.resume.verb, subtaskId: id, branch: child.branch, resume: 'verify' } };
@@ -760,8 +833,16 @@ function classify(subtask, child, landing, verify = null) {
     if (ns.kind === 'owner-decision') {
       return { kind: 'active', judgment: true, halt: halt('owner-decision', `subtask ${id}: the last verb asks the owner to decide (${label})`, { subtaskId: id, pointer: pointerOf('next_step') }) };
     }
+    // ADR-0072 Decision 1 — LOW always halts, and MEDIUM halts for a verb; a
+    // commit or a done at MEDIUM runs only on the evidence settledCommit
+    // reads, and then goes through the review gate and the commit gate below
+    // as one at HIGH does.
     if (ns.confidence !== 'HIGH') {
-      return { kind: 'active', judgment: true, halt: halt('low-confidence', `subtask ${id}: ${label}`, { subtaskId: id, pointer: pointerOf('next_step') }) };
+      const unsettled = ns.confidence === 'MEDIUM' && (ns.kind === 'commit' || ns.kind === 'done')
+        ? settledCommit(ns, child, verify, vf?.suite) : '';
+      if (unsettled !== null) {
+        return { kind: 'active', judgment: true, halt: halt('low-confidence', `subtask ${id}: ${label}${unsettled ? `: ${unsettled} (ADR-0072 Decision 1)` : ''}`, { subtaskId: id, pointer: pointerOf('next_step') }) };
+      }
     }
     if (ns.kind === 'verb') return { kind: 'active', step: { kind: 'verb', verb: ns.verb, subtaskId: id, branch: child.branch } };
     // commit and done both run /engineer:commit, which commits whatever the
@@ -783,7 +864,13 @@ function classify(subtask, child, landing, verify = null) {
       }
       return { kind: 'active', step: { kind: 'verb', verb: child.verb, subtaskId: id, branch: child.branch, resume: 'final-verify', gate: { tree: vf?.suite?.tree ?? null, why: missing } } };
     }
-    return { kind: 'active', step: { kind: 'commit', subtaskId: id, branch: child.branch, ...gateRecord(verify, vf?.suite) } };
+    // A commit settled at MEDIUM carries the critique outcome it was decided
+    // on: a run with lanes admits it only while the lane's fresh look shows
+    // that outcome still current and clean (scheduler.mjs, the admission).
+    const settled = ns.confidence === 'MEDIUM'
+      ? { critique: { run: child.critique.run ?? null, review_attempt: child.critique.review_attempt ?? null, reviewed_tree: child.critique.reviewed_tree } }
+      : {};
+    return { kind: 'active', step: { kind: 'commit', subtaskId: id, branch: child.branch, ...gateRecord(verify, vf?.suite), ...settled } };
   }
 
   // Archived.
@@ -1388,8 +1475,10 @@ export function haltScope(h, view) {
 // record it did not read is not compared with one that reads it. 4: the
 // review gate's facts (C163 A1b, childTuple) — a park kept before them, whose
 // child's latest review outcome blocks, would otherwise compare `changed` and
-// resume without the owner.
-export const PARK_FINGERPRINT_VERSION = 4;
+// resume without the owner. 5: the critique outcome (ADR-0072 Decision 1,
+// childTuple) — a park kept before it, whose child holds one, would
+// otherwise compare `changed` and resume without the owner.
+export const PARK_FINGERPRINT_VERSION = 5;
 
 /**
  * A park's fingerprint: the lane's fingerprint, its peer bookkeeping included:

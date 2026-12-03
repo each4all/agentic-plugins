@@ -431,7 +431,7 @@ export const MUTATIONS = [
   },
   {
     id: 'O11', file: POLICY, tests: [T_ORCH],
-    from: 'export const PARK_FINGERPRINT_VERSION = 4;',
+    from: 'export const PARK_FINGERPRINT_VERSION = 5;',
     to: 'export const PARK_FINGERPRINT_VERSION = 3;',
     why: "a park an earlier release kept before the review facts is compared, reads `changed` once its child's outcome blocks, and resumes without the owner (critique MAJOR 2)",
     killed_by: [T_PARK_V],

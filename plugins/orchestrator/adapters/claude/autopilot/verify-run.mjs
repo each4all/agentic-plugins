@@ -35,7 +35,11 @@
 //     a batch for the new request whose results are that batch's, runs
 //     nothing, and answers it. A pass already reused once is a repeat, and
 //     halts; a pass that does not qualify runs again whole;
-//   - a request below HIGH (C168): nothing, unless the owner's forced step
+//   - a request at MEDIUM (ADR-0072 Decision 1, item 1): everything above,
+//     as at HIGH; its on_pass is judged on its own confidence after the batch
+//     (policy.mjs classify), and a batch that did not pass resumes the
+//     requesting verb;
+//   - a request at LOW (C168): nothing, unless the owner's forced step
 //     runs it (its batch's journal start says so, `meta.forced`) or the
 //     record's latest batch continues such a batch; then everything above
 //     applies as at HIGH, except a record set aside, which ends the owner's
@@ -116,6 +120,7 @@ import {
   appendJournal, endPayload, forcedAuthority, isoSeconds, journalPath, lastEnded, passOf, readJournal, recordDigest, resultPayload, resumeFact, startEntry, startPayload, suiteEvidence, untrustedProblem,
 } from './verify-journal.mjs';
 import { contentProjection } from '../../../scripts/lib/lane-digest.mjs';
+import { captureWorkingTree, scrubGitSelectors } from '../../../scripts/lib/peer-snapshot.mjs';
 import { SUPERVISOR, readSupervisorReport, supervisorEnd } from '../../../scripts/lib/heavy-run.mjs';
 import { groupState, holderName, lockPath, readLock, signalGroup as signalLeader } from '../../../scripts/lib/heavy-lock.mjs';
 import { CHECK_RECORD_ENV, checkHolds, checkRecordPath, writeCheckRecord } from '../../../scripts/lib/heavy-check.mjs';
@@ -252,7 +257,7 @@ export const offerRecord = (o) => (o.offered
  * the batch passed, or whose answer the journal does not hold: the requesting
  * verb before its on_pass), and, for a pending request, `forced` (C168: the
  * batch of the owner's forced step its latest batch continues, which lets the
- * policy follow a request below HIGH; verify-journal.mjs forcedAuthority).
+ * policy follow a request at LOW; verify-journal.mjs forcedAuthority).
  * `laneOf(id)` names a lane's checkout (null: the view's own), `treeOf`
  * digests one.
  *
@@ -267,7 +272,7 @@ export const offerRecord = (o) => (o.offered
  * the workers in flight are supervised meanwhile. A base that cannot be read
  * is no evidence.
  */
-export async function verifyFacts({ view, mainRoot, laneOf = () => null, treeOf, offer = null, baseOf = () => null, forcedCommit = null, dirtyOf = laneDirty, contentOf = contentProjection }) {
+export async function verifyFacts({ view, mainRoot, laneOf = () => null, treeOf, offer = null, baseOf = () => null, forcedCommit = null, dirtyOf = laneDirty, contentOf = contentProjection, captureOf = snapshotTree }) {
   const facts = {};
   const suiteArgv = suiteArgvOf(offer);
   const forcedHas = (id) => forcedCommit === true || (forcedCommit instanceof Set && forcedCommit.has(id));
@@ -286,7 +291,9 @@ export async function verifyFacts({ view, mainRoot, laneOf = () => null, treeOf,
       let baseRead = true;
       try { base = await baseOf(id); } catch { baseRead = false; }
       facts[id] = {
-        suite: await suiteFact({ entries, root: laneOf(id) ?? view.repoRoot, treeOf, declarationDigest: offer.declaration.digest, base, baseRead, suiteArgv, dirtyOf, contentOf }),
+        // The snapshot tree only for a commit or a done at MEDIUM, the one
+        // decision that reads it (ADR-0072 Decision 1).
+        suite: await suiteFact({ entries, root: laneOf(id) ?? view.repoRoot, treeOf, declarationDigest: offer.declaration.digest, base, baseRead, suiteArgv, dirtyOf, contentOf, captureOf: c.next_step?.confidence === 'MEDIUM' ? captureOf : null }),
       };
     }
     if (!c.verify) continue;
@@ -301,8 +308,8 @@ export async function verifyFacts({ view, mainRoot, laneOf = () => null, treeOf,
     }
     if (c.next_step?.kind === 'verify') {
       const r = resumeFact({ summary: c.verify, entries, latestBatchId: c.verify.last_batch ?? null });
-      // C168 — the owner's forced step authorized this request's checks below
-      // HIGH: the policy then follows its results as at HIGH.
+      // C168 — the owner's forced step authorized this request's checks at
+      // LOW: the policy then follows its results as at HIGH.
       const f = forcedAuthority(entries, { requestId: c.verify.request_id, batchId: c.verify.last_batch ?? null, subtaskId: id });
       if (r || f) facts[id] = { ...facts[id], ...(r ? { resume: r } : {}), ...(f ? { forced: f } : {}) };
       continue;
@@ -364,6 +371,26 @@ export function gateRead({ lane, integration = null, baseline }) {
 }
 
 /**
+ * ADR-0072 Decision 1 — a checkout's working tree as the tree object a review
+ * snapshot would hold (the persona's own capture, peer-snapshot.mjs
+ * captureWorkingTree: .gitignore respected, the state homes removed), the id
+ * a critique outcome names as the tree it reviewed. Null when it cannot be
+ * read, or when an index entry is
+ * marked assume-unchanged or skip-worktree (an edit to such a file is not in
+ * the tree, so it vouches for nothing). Asynchronous: it never blocks the
+ * loop that supervises the workers in flight, and a capture that takes longer
+ * than SNAPSHOT_TREE_TIMEOUT_MS is aborted and reads nothing.
+ */
+const SNAPSHOT_TREE_TIMEOUT_MS = 60_000;
+export async function snapshotTree(root) {
+  let cap = null;
+  try { cap = await captureWorkingTree({ cwd: root, env: scrubGitSelectors(process.env), signal: AbortSignal.timeout(SNAPSHOT_TREE_TIMEOUT_MS) }); } catch { return null; }
+  if (cap === null || typeof cap.tree !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(cap.tree)) return null;
+  if (Array.isArray(cap.flagged) && cap.flagged.length > 0) return null;
+  return cap.tree;
+}
+
+/**
  * What the policy takes for a child at a commit:
  *   ok, batch_id  a batch of the workflow passed the whole suite on the
  *                 lane's tree as it is, with the run's declaration and the
@@ -381,9 +408,17 @@ export function gateRead({ lane, integration = null, baseline }) {
  *                 a tree that cannot be read now, another declaration or
  *                 another base is no recovery;
  *   resumed       the driver already resumed a verb on this tree to end with
- *                 the final verification.
+ *                 the final verification;
+ *   worktree_tree the lane's working tree as a review snapshot would hold it
+ *                 (snapshotTree), read only once the suite's evidence holds
+ *                 and after it: what a critique outcome must name for a
+ *                 commit at MEDIUM (ADR-0072 Decision 1, policy.mjs
+ *                 settledCommit), null when it is not read (no `captureOf`)
+ *                 or cannot be. The tree is digested again after it, and a
+ *                 digest that moved meanwhile leaves it null: the two reads
+ *                 then saw two states of the checkout.
  */
-export async function suiteFact({ entries, root, treeOf, declarationDigest, base, baseRead = true, suiteArgv, dirtyOf = laneDirty, contentOf = contentProjection }) {
+export async function suiteFact({ entries, root, treeOf, declarationDigest, base, baseRead = true, suiteArgv, dirtyOf = laneDirty, contentOf = contentProjection, captureOf = snapshotTree }) {
   let tree = null;
   try { tree = await treeOf(root); } catch { tree = null; }
   let dirty = true;
@@ -399,6 +434,14 @@ export async function suiteFact({ entries, root, treeOf, declarationDigest, base
   const admittedEv = readable && typeof admitted?.payload?.tree === 'string'
     ? suiteEvidence(entries, { tree: admitted.payload.tree, declarationDigest, base, suiteArgv })
     : null;
+  let worktreeTree = null;
+  if (ev !== null && typeof captureOf === 'function') {
+    try { worktreeTree = await captureOf(root); } catch { worktreeTree = null; }
+    if (typeof worktreeTree !== 'string') worktreeTree = null;
+    let again = null;
+    if (worktreeTree !== null) { try { again = await treeOf(root); } catch { again = null; } }
+    if (again !== tree) worktreeTree = null;
+  }
   const why = ev ? null
     : entries === null ? 'the verify journal cannot be read'
       : tree === null ? 'the lane\'s tree cannot be read'
@@ -408,6 +451,7 @@ export async function suiteFact({ entries, root, treeOf, declarationDigest, base
     ok: ev !== null, batch_id: ev?.batch_id ?? null, why, dirty, tree, content,
     recovery: admittedEv !== null && content !== null && typeof admitted?.payload?.content === 'string' && admitted.payload.content === content,
     resumed: (entries ?? []).some((e) => e.op === 'final-resume' && (e.payload?.tree ?? null) === tree),
+    worktree_tree: worktreeTree,
   };
 }
 
@@ -436,6 +480,13 @@ export function noteGateStep({ mainRoot, workflowId, step, runId, seq, at }) {
 // The decision (pure)
 
 const own = (request, results) => (results?.request_id === request.id && Array.isArray(results.batches) ? results.batches : []);
+
+/**
+ * ADR-0072 Decision 1, item 1 — the confidences at which a request's checks
+ * run without the owner's word: HIGH and MEDIUM. A copy of policy.mjs
+ * checksRun (this module imports no policy), which a test holds equal.
+ */
+export const checksRunAt = (confidence) => confidence === 'HIGH' || confidence === 'MEDIUM';
 
 /**
  * The end of a batch from its results and the tree now (the persona's
@@ -1001,17 +1052,19 @@ async function runStep({ job, ctl, ops, bounds, now, abortedBy }) {
     fs.writeFileSync(f, `${JSON.stringify(value)}\n`);
     return f;
   };
-  // C168 (ADR-0068 implementation note 2026-11-03) — below HIGH, the checks
+  // C168 (ADR-0068 implementation note 2026-11-03), as ADR-0072 Decision 1,
+  // item 1 narrows it — at LOW (or a confidence outside the enum), the checks
   // run only on the owner's word: the owner's forced step itself, or a step
   // its authorization covers (the record's latest batch continues, through
   // the journal's starts, a batch the forced step started). Any other step
-  // runs nothing; the policy halts such a request before it gets here.
-  const below = fm.next_step_confidence !== 'HIGH';
+  // runs nothing; the policy halts such a request before it gets here. At
+  // HIGH and MEDIUM they run without it (checksRunAt).
+  const below = !checksRunAt(fm.next_step_confidence);
   const ownerForced = job.forced === true;
   if (below && !ownerForced) {
     const latest = own(request, fm.verify_results).at(-1)?.batch_id ?? null;
     if (forcedAuthority(entries, { requestId: request.id, batchId: latest, subtaskId: job.subtaskId ?? null }) === null) {
-      return { outcome: 'halt', halt: { reason: 'low-confidence', detail: `the request is ${fm.next_step_confidence ?? 'not'} HIGH and the owner's forced step did not start a batch of it; nothing ran` }, wrote: false };
+      return { outcome: 'halt', halt: { reason: 'low-confidence', detail: `the request is ${fm.next_step_confidence ?? 'not'} HIGH or MEDIUM and the owner's forced step did not start a batch of it; nothing ran` }, wrote: false };
     }
   }
 
@@ -1020,17 +1073,19 @@ async function runStep({ job, ctl, ops, bounds, now, abortedBy }) {
   // whatever a newer declaration or selection would make of a new batch.
   // Every plan, the one made after an open batch is ended included (the
   // record is read again there, and an edit that came meanwhile can make it a
-  // restart), is held to the authorization's end: below HIGH, a step that is
+  // restart), is held to the authorization's end: at LOW, a step that is
   // not the owner's never sets the record aside (which ends the
-  // authorization) and never starts a batch that continues none.
+  // authorization) and never starts a batch that continues none. At MEDIUM
+  // the replan after an interrupted batch is held to nothing more than at
+  // HIGH (ADR-0072 Decision 1, item 1).
   const replan = (digest) => {
     const p = planVerify({ pending, request, results: fm.verify_results, entries, treeNow, checksDigest: digest, verb: job.verb, forcedRerun: job.forcedRerun === true, declarationDigest: decl.digest, base: job.base ?? null });
     if (!below || ownerForced) return p;
     if (p.action === 'restart') {
-      return { action: 'halt', reason: 'low-confidence', detail: `the request's record is set aside (${p.why}), which ends the owner's authorization of it below HIGH; nothing ran. Rerun it with --next verify` };
+      return { action: 'halt', reason: 'low-confidence', detail: `the request's record is set aside (${p.why}), which ends the owner's authorization of it at LOW; nothing ran. Rerun it with --next verify` };
     }
     if ((p.action === 'start' && !p.continues) || p.action === 'reuse') {
-      return { action: 'halt', reason: 'low-confidence', detail: 'a new batch of a request below HIGH starts only on the owner\'s forced step; nothing ran. Run it with --next verify' };
+      return { action: 'halt', reason: 'low-confidence', detail: 'a new batch of a request at LOW starts only on the owner\'s forced step; nothing ran. Run it with --next verify' };
     }
     return p;
   };
@@ -1141,7 +1196,7 @@ async function runStep({ job, ctl, ops, bounds, now, abortedBy }) {
   });
   if (restart && treeNow === null) return { outcome: 'halt', halt: { reason: 'owner-choice', detail: 'the lane\'s tree cannot be read, so no batch can be bound to it' }, wrote };
   // `forced`: the owner's forced step started this batch (C168), which
-  // authorizes the request's checks below HIGH (forcedAuthority).
+  // authorizes the request's checks at LOW (forcedAuthority).
   const meta = {
     verb: (plan.prior ? startEntry(entries, request.id, plan.prior.batch_id)?.meta?.verb : null) ?? job.verb, base: job.base, checks_digest: digest, subtask_id: job.subtaskId ?? null,
     ...(ownerForced ? { forced: true } : {}),

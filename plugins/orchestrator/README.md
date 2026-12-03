@@ -31,7 +31,7 @@ Ships `/orchestrator:plan` (macro plan + Plan-verify opposite-host peer ensemble
 | `/orchestrator:checkpoint <summary>` | ✅ shipping | Write `latest_checkpoint: {at, summary}` on the active macro workflow. Claude SessionStart re-injects it after compact (`matcher: "compact"`, so not on an arbitrary new session and not on `claude --continue`); Codex does the same once the bundled hooks load (generic `[features].hooks`) and are reviewed/trusted in `/hooks`. |
 | `/orchestrator:peer-now --peer <claude\|codex> (...)` | ✅ shipping | Raw side-channel peer consultation through `peer-runner.mjs --kind peer-now`; optionally appends a `[Peer]` note and stays out of `ensemble_results`. |
 | `/orchestrator:audit <findings>` | ✅ shipping | Audit follow-up alias that canonicalizes to `/orchestrator:plan Audit follow-up: ...`; state remains `verb=plan`, `workflow_id=macro-plan-...`. |
-| `/orchestrator:autopilot [preview\|start [--execute]\|status\|stop\|release <subtask> [--hold <id>\|--discard-unreadable]\|hold <subtask>\|writer-clear <subtask> --operation <id>\|instruct <subtask> --note-file <path> [--next <step>]] [options]` | ✅ shipping (Claude Code only) | Drive an approved macro without relaying commands between sessions (ADR-0063): each step runs as one command in a fresh `claude -p` worker, decided from closed-enum state only, and the run halts at owner judgment (an unapproved plan, an owner gate, a next step below HIGH confidence, a subtask waiting for its pull request to merge, a step that changed nothing). Dry-run by default; `start --execute` runs it, on the model plan the `autopilot_*` settings set (ADR-0071) or one it asks for first. `hold` takes a lane over for a person while the other lanes go on (ADR-0068 Decision 2); `instruct` tells a lane's child a note and a next step at its next step boundary (ADR-0068 Decision 7). See [Autopilot](#autopilot-claude-code-only) and [Holds](#holds). |
+| `/orchestrator:autopilot [preview\|start [--execute]\|status\|stop\|release <subtask> [--hold <id>\|--discard-unreadable]\|hold <subtask>\|writer-clear <subtask> --operation <id>\|instruct <subtask> --note-file <path> [--next <step>]] [options]` | ✅ shipping (Claude Code only) | Drive an approved macro without relaying commands between sessions (ADR-0063): each step runs as one command in a fresh `claude -p` worker, decided from closed-enum state only, and the run halts at owner judgment (an unapproved plan, an owner gate, a next step below HIGH confidence that durable evidence has not settled, a subtask waiting for its pull request to merge, a step that changed nothing). Dry-run by default; `start --execute` runs it, on the model plan the `autopilot_*` settings set (ADR-0071) or one it asks for first. `hold` takes a lane over for a person while the other lanes go on (ADR-0068 Decision 2); `instruct` tells a lane's child a note and a next step at its next step boundary (ADR-0068 Decision 7). See [Autopilot](#autopilot-claude-code-only) and [Holds](#holds). |
 
 ## Autopilot (Claude Code only)
 
@@ -578,13 +578,28 @@ next step `verify` and a request; the driver runs the checks itself
   change (the command then only closes the workflow); otherwise it halts `owner-choice`. With lanes the tree is
   digested again as the commit step is admitted: a lane edited since is decided again,
   and one that cannot be read is parked `owner-choice`.
-- **Below HIGH.** A request below HIGH halts the lane `low-confidence` and runs nothing.
+- **At MEDIUM (ADR-0072 Decision 1).** A request at MEDIUM runs its checks as one at
+  HIGH does: they are the driver's own, so running them decides nothing the owner would.
+  A batch that does not pass resumes the requesting verb; a pass makes `on_pass` the next
+  step, judged at its own confidence. A next step `commit` (or `done` over a changed
+  tree) at MEDIUM runs only when the commit gate holds affirmatively (a run that offers
+  verification over a declared `test-suite` kind, and a batch that passed the suite on
+  the lane's tree as it is: no gate, or no declared suite, keeps the halt) and the
+  subtask's critique outcome is current (the persona's `critique-outcome` reader), names
+  the tree it reviewed, that tree is the lane's working tree the suite passed on (as a
+  review snapshot would hold it), and it left 0 CRITICAL and 0 MAJOR open (a deferred
+  finding is not open). Anything else, an absent outcome or one an older persona carries
+  unread included, halts `low-confidence`, naming the part missing; the review gate and
+  the commit gate still apply after it. In a run with lanes the commit carries that
+  outcome to its admission, which decides again when the lane's fresh look shows it
+  changed, stale or no longer clean. A verb or an owner decision at MEDIUM halts as before.
+- **At LOW.** A request at LOW halts the lane `low-confidence` and runs nothing.
   The owner's `--next verify` (or `--lane <subtask> --next verify`) on it authorizes that
   request: its batch's journal start says the owner's step began it, and the next looks
   follow its results as at HIGH, so a batch that fails or gives no evidence resumes the
   requesting verb, and one left open or cut short is ended and continued, with no second
   `--next`. A pass makes `on_pass` the next step at its own confidence: HIGH is
-  dispatched, MEDIUM halts. The authorization ends when the request is replaced, answered
+  dispatched, MEDIUM is judged as above, LOW halts. The authorization ends when the request is replaced, answered
   or set aside (a record the journal does not hold whole is then run again only on the
   owner's rerun); a new request, an instruction's step or another lane never inherits it.
   A journal written before this rule marks no batch forced, so its batches read as

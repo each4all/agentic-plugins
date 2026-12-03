@@ -12,8 +12,9 @@
 //   - runtime `context.mjs entry-brief --surface cli` (R0, read-only);
 //   - orchestrator `state.mjs` state-root / scan-roots / find-active /
 //     find-macro / resolve-workflow / read / next-ready / resolve-landing;
-//   - engineer `state.mjs` find-active / read, and the engineer archive homes
-//     for a subtask's archived workflow;
+//   - engineer `state.mjs` find-active / read, the engineer archive homes
+//     for a subtask's archived workflow, and `critique-outcome` for an active
+//     child that holds a critique outcome (ADR-0072 Decision 1);
 //   - C163 — the phase notes of each in_progress subtask's engineer workflow,
 //     read as the artifact they are (phase-evidence.mjs): the one read of a
 //     workflow's body, which no engineer CLI prints;
@@ -269,7 +270,62 @@ function compareAcceptedTree(child, { engCli, repoRoot, branch, o }) {
   child.review = { ...r, held: true, change: { state: state.state, reason: state.reason ?? null } };
 }
 
-function summarizeChild(fm, location, file, roots) {
+// ADR-0072 Decision 1 — the child's critique outcome (the persona's
+// `critique_outcome`, ADR-0072 groundwork), as the persona judges it: whether
+// it is the current critique's, and what it left open. Asked of the persona's
+// own reader (`state.mjs critique-outcome`), which binds it to the critique
+// run, its latest attempt and its ledger generation; this side never decodes
+// the record. Only for an active child that holds the key: a child with none
+// (or an engineer older than the record, which carries it unread under
+// `_forward_compat_unknowns` and has no reader) is null or unknown, and the
+// policy keeps its halt on either. A reader that fails, or prints anything
+// this projection does not know, is unknown too.
+const OUTCOME_REASON_RE = /^[a-z][a-z-]{0,39}$/;
+// The record version this projection knows (lib/critique-outcome.mjs
+// CRITIQUE_OUTCOME_VERSION), and a git tree id (sha1 or sha256).
+const OUTCOME_VERSION = 1;
+const TREE_ID_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const outcomeCount = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
+export function critiqueSummary(read) {
+  if (!read || typeof read !== 'object') return { current: false, reason: 'unreadable' };
+  const doc = read.outcome && typeof read.outcome === 'object' ? read.outcome : null;
+  const reason = typeof read.reason === 'string' && OUTCOME_REASON_RE.test(read.reason) ? read.reason : 'unknown';
+  // Current only on the reader's own success state ('current'), over a record
+  // of the version known here whose findings were recorded: a reader that says
+  // current of anything else is not one this projection trusts.
+  const out = {
+    current: read.current === true && reason === 'current' && doc !== null
+      && doc.v === OUTCOME_VERSION && doc.status === 'recorded',
+    reason,
+    run: Number.isInteger(doc?.run) ? doc.run : null,
+    review_attempt: typeof doc?.review_attempt === 'string' ? doc.review_attempt : null,
+    open_critical: outcomeCount(doc?.open_critical),
+    open_major: outcomeCount(doc?.open_major),
+    deferred: Array.isArray(doc?.deferred) ? doc.deferred.length : 0,
+    // The tree it reviewed (the review snapshot's working tree, a git tree
+    // id), and whether it names one: a current record that names none is not
+    // settled evidence (lib/critique-outcome.mjs, `tree: null`). The policy
+    // compares the id with the lane's working tree as a snapshot would hold
+    // it now (verify-run.mjs suiteFact, `worktree_tree`).
+    reviewed_tree: typeof doc?.tree?.worktree_tree === 'string' && TREE_ID_RE.test(doc.tree.worktree_tree) ? doc.tree.worktree_tree : null,
+  };
+  out.tree = out.reviewed_tree !== null;
+  if (read.current === true && !out.current) return { ...out, reason: reason === 'current' ? 'unrecognized' : reason };
+  if (out.current && (out.open_critical === null || out.open_major === null)) return { ...out, current: false, reason: 'unreadable' };
+  return out;
+}
+
+export function observeCritique(fm, location, file, { engCli, o }) {
+  if (location !== 'active' || !engCli) return null;
+  const carried = Array.isArray(fm?._forward_compat_unknowns) && fm._forward_compat_unknowns.some((u) => u?.key === 'critique_outcome');
+  if (carried) return { current: false, reason: 'older-persona' };
+  if (fm?.critique_outcome === undefined) return null;
+  const r = node(engCli, ['critique-outcome', '--workflow-path', file], o);
+  if (r.code !== 0) return { current: false, reason: 'unreadable' };
+  return critiqueSummary(parseJson(r.stdout));
+}
+
+function summarizeChild(fm, location, file, roots, critique = null) {
   return {
     location,
     path: file,
@@ -303,6 +359,8 @@ function summarizeChild(fm, location, file, roots) {
     progress: progressEvents(fm.host_history),
     verify: verifySummary(fm),
     review: reviewSummary(fm),
+    // ADR-0072 Decision 1 — null when the child holds no critique outcome.
+    critique,
     parent_workflow: fm.parent_workflow ?? null,
     originating_subtask: fm.originating_subtask ?? null,
     // C163 — the verbs that finished in it, from its phase notes
@@ -458,7 +516,7 @@ function observeChildOnce({ engCli, repoRoot, roots, macroId, subtask, o }) {
   if (active.stdout) {
     const r = readFrontmatter(engCli, active.stdout, o);
     if (r.error) return vanished(active.stdout) ? { moved: true, detail: r.error } : { location: 'error', detail: r.error };
-    const child = summarizeChild(r.fm, 'active', active.stdout, roots.scan);
+    const child = summarizeChild(r.fm, 'active', active.stdout, roots.scan, observeCritique(r.fm, 'active', active.stdout, { engCli, o }));
     const wrong = linkageProblems(child, { macroId, subtask });
     if (wrong.length > 0) return { ...child, location: 'linkage-mismatch', detail: wrong.join(', ') };
     return child;
