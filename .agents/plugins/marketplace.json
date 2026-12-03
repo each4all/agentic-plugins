@@ -101,8 +101,8 @@
         "source": "git-subdir",
         "url": "./",
         "path": "plugins/orchestrator",
-        "ref": "plugin-orchestrator-v0.44.3",
-        "sha": "03443b41eea9d5d5a7ca48eee909f13eb2ff192b"
+        "ref": "plugin-orchestrator-v0.45.0",
+        "sha": "6065f7bd0e3d7ef80a3f06bc0459889d8566586e"
       },
       "policy": {
         "installation": "AVAILABLE",
