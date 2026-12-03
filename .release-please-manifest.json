@@ -6,6 +6,6 @@
   "plugins/engineer": "0.40.0",
   "plugins/founder": "0.20.0",
   "plugins/image": "0.4.4",
-  "plugins/orchestrator": "0.44.3",
+  "plugins/orchestrator": "0.45.0",
   "plugins/runtime": "0.105.3"
 }
