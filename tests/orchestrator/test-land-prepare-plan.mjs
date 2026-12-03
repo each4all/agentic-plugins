@@ -6,8 +6,11 @@
 
 import { describe, it } from 'node:test';
 import { deepStrictEqual, strictEqual, ok, match } from 'node:assert/strict';
-import { resolve } from 'node:path';
+import { writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { tmpDir } from '../_tmp.mjs';
 
 const REPO_ROOT = resolve(fileURLToPath(import.meta.url), '../../..');
 const plan = await import(resolve(REPO_ROOT, 'plugins/orchestrator/scripts/lib/land-prepare-plan.mjs'));
@@ -259,5 +262,115 @@ describe('merge commands', () => {
     deepStrictEqual(plan.mergeCommands({ repo: 'o/r', prNumber: 7, head: C, commitCount: 2 }), [`gh pr merge 7 --repo o/r --rebase --match-head-commit ${C}`]);
     const [, squash] = plan.mergeCommands({ prNumber: 7, head: C, commitCount: 1, titleFile: "/r/it's/t.txt", bodyFile: '/r/b.txt' });
     strictEqual(squash, `TITLE="$(cat '/r/it'\\''s/t.txt')" && gh pr merge 7 --squash --match-head-commit ${C} --subject "$TITLE" --body-file '/r/b.txt'`);
+  });
+});
+
+// ADR-0072 Decision 2, item 3 — the known limits deferred at the critique cap.
+describe('known limits deferred at the critique cap', () => {
+  const H = plan.DEFERRED_LIMITS_HEADING;
+  const at = (id, limit, cap = true) => ({ id, severity: 'MAJOR', limit, deferred_at_cap: cap, deferred_round: 3 });
+  const ok1 = (deferred) => plan.deferredLimitsOf({ state: 'ok', outcome: { v: 1, status: 'recorded', deferred } });
+
+  it('lists the findings deferred at the cap, in order, an empty list included', () => {
+    deepStrictEqual(ok1([at('F2', 'two'), at('F1', 'one', false), at('F3', 'three')]), {
+      state: 'listed', reason: null,
+      limits: [{ id: 'F2', severity: 'MAJOR', limit: 'two' }, { id: 'F3', severity: 'MAJOR', limit: 'three' }],
+    });
+    deepStrictEqual(ok1([at('F1', 'one', false)]), { state: 'listed', limits: [], reason: null });
+  });
+
+  it('is unknown for any reply or entry it cannot vouch for', () => {
+    // An absent answer is asked only of a child that names the record: it
+    // contradicts the frontmatter (critique round 1, peer).
+    for (const reply of [null, [], 'x', { state: 'absent', outcome: null }, { state: 'later-version' }, { state: 'unreadable' }, { state: 'ok' },
+      { state: 'ok', outcome: { v: 1, status: 'recorded', deferred: {} } }, { state: 'ok', outcome: { v: 2, status: 'recorded', deferred: [] } }, { state: 'ok', outcome: { status: 'recorded', deferred: [] } },
+      // A record whose findings were not recorded carries only the earlier
+      // list forward (critique round 1, C1-F3).
+      ...['oversize', 'unrecorded', 'peer-failed', 'unreviewed', undefined].map((status) => ({ state: 'ok', outcome: { v: 1, status, deferred: [] } }))]) {
+      strictEqual(plan.deferredLimitsOf(reply).state, 'unknown', JSON.stringify(reply));
+    }
+    for (const bad of [
+      { ...at('F1', 'x'), deferred_at_cap: 'yes' },
+      at('../x', 'x'),
+      { ...at('F1', 'x'), severity: 'HIGH' },
+      at('F1', 'two\nlines'),
+      at('F1', '   '),
+    ]) strictEqual(ok1([bad]).state, 'unknown', JSON.stringify(bad));
+    strictEqual(ok1([at('F1', 'a'), at('F1', 'b')]).state, 'unknown', 'an id listed twice');
+  });
+
+  it('appends the section once, replaces one already there, and is its own fixed point', () => {
+    const limits = [{ id: 'F2', severity: 'MAJOR', limit: 'two' }];
+    const section = `${H}\n- F2 (MAJOR): two`;
+    strictEqual(plan.withDeferredLimits('Body.\r\n', limits), `Body.\n\n${section}`);
+    strictEqual(plan.withDeferredLimits('', limits), section);
+    const stale = `Intro.\n\n${H}\n- F9 (MAJOR): old\n- F8 (MAJOR): older\n\nOutro.\n\n  ${H}\n\n- F7 (MAJOR): indented, a blank line before it`;
+    const once = plan.withDeferredLimits(stale, limits);
+    strictEqual(once, `Intro.\n\nOutro.\n\n${section}`);
+    strictEqual(plan.withDeferredLimits(once, limits), once);
+  });
+
+  it("never takes the owner's text: a line of another shape after the section, a fenced example, a bare heading", () => {
+    const limits = [{ id: 'F2', severity: 'MAJOR', limit: 'two' }];
+    const section = `${H}\n- F2 (MAJOR): two`;
+    strictEqual(plan.withDeferredLimits(`Intro.\n\n${H}\n- F9 (MAJOR): old\n## Rollback\nRevert it.`, limits), `Intro.\n\n## Rollback\nRevert it.\n\n${section}`);
+    const fenced = `Example:\n\n\`\`\`\n${H}\n- F9 (MAJOR): shown\n\`\`\``;
+    strictEqual(plan.withDeferredLimits(fenced, limits), `${fenced}\n\n${section}`);
+    strictEqual(plan.withDeferredLimits(`${H}\nprose after it`, limits), `prose after it\n\n${section}`);
+  });
+
+  it('delimits fences as CommonMark does: a longer fence, the other character, an unclosed fence (critique round 1, C1-F2)', () => {
+    const limits = [{ id: 'F2', severity: 'MAJOR', limit: 'two' }];
+    const section = `${H}\n- F2 (MAJOR): two`;
+    // A four-backtick example holding a three-backtick line: the inner line
+    // does not close it, so the example's section-shaped text is kept.
+    const four = `Example:\n\n\`\`\`\`md\n\`\`\`\n${H}\n- F9 (MAJOR): shown\n\`\`\`\n\`\`\`\``;
+    strictEqual(plan.withDeferredLimits(four, limits), `${four}\n\n${section}`);
+    // A tilde fence is not closed by backticks.
+    const tilde = `~~~\n\`\`\`\n${H}\n- F9 (MAJOR): shown\n~~~`;
+    strictEqual(plan.withDeferredLimits(tilde, limits), `${tilde}\n\n${section}`);
+    // An unclosed fence is closed before the section, which stays outside it
+    // and is found again: the result is its own fixed point.
+    const F4 = '`'.repeat(4);
+    const open = `Log:\n\n${F4}\nline`;
+    const once = plan.withDeferredLimits(open, limits);
+    strictEqual(once, `${open}\n${F4}\n\n${section}`);
+    strictEqual(plan.withDeferredLimits(once, limits), once);
+    strictEqual(plan.withDeferredLimits(once, [{ id: 'F3', severity: 'MINOR', limit: 'three' }]), `${open}\n${F4}\n\n${H}\n- F3 (MINOR): three`);
+  });
+
+  it('removes a stale section for a verified empty list, and leaves the body alone with no record', () => {
+    strictEqual(plan.withDeferredLimits(`A\n\n${H}\n- F9 (MAJOR): x\n`, []), 'A');
+    strictEqual(plan.withDeferredLimits(`A\n\n${H}\n- F9 (MAJOR): x\n`, null), `A\n\n${H}\n- F9 (MAJOR): x`);
+  });
+
+  it('passes the release text rules, whatever the limit says', () => {
+    const limits = [{ id: 'F1', severity: 'MAJOR', limit: 'BREAKING CHANGE: a phrase in the limit, not a footer' }, { id: 'F2', severity: 'MAJOR', limit: 'feat(x): not a headline here' }];
+    strictEqual(plan.bodyProblem(plan.withDeferredLimits('Body.', limits)), null);
+  });
+});
+
+describe('readDeferredLimits frontmatter probe (critique round 1, peer)', () => {
+  const write = (t, fm) => {
+    const dir = tmpDir(t, 'limits-probe-');
+    const file = join(dir, 'child.md');
+    writeFileSync(file, `---\n${fm}---\n\nbody mentions critique_outcome: too\n`);
+    return file;
+  };
+  const noEngine = { engineerRoot: null, node: () => { throw new Error('not asked'); }, repoRoot: '/' };
+
+  it('finds no record from a mention inside a value or in the body', (t) => {
+    const file = write(t, 'original_request: "read critique_outcome: from the child"\n');
+    deepStrictEqual(cli.readDeferredLimits({ childFile: file, ...noEngine }), { state: 'none', limits: [], reason: null });
+  });
+
+  it('reads no line break inside a value: U+2028 is not one (critique round 1, C1-F4)', (t) => {
+    const file = write(t, 'original_request: "a\u2028critique_outcome: b"\n');
+    deepStrictEqual(cli.readDeferredLimits({ childFile: file, ...noEngine }), { state: 'none', limits: [], reason: null });
+  });
+
+  it('finds the top-level key past a value that starts with dashes, and asks the reader', (t) => {
+    const file = write(t, 'note: "---metadata"\n---x: 1\ncritique_outcome: "{}"\n');
+    strictEqual(cli.readDeferredLimits({ childFile: file, ...noEngine }).state, 'unknown');
   });
 });
