@@ -72,6 +72,12 @@ if (args[0] === 'pr' && args[1] === 'edit') {
   out('');
 }
 if (args[0] === 'run' && args[1] === 'list') {
+  // stripLimits: an owner removes the known limits section from every pull
+  // request during the CI wait, once.
+  if (st.stripLimits) {
+    for (const p of st.prs) p.body = String(p.body).split('\\n\\nKnown limits deferred at the critique cap (ADR-0072):')[0];
+    st.stripLimits = false;
+  }
   const sha = opt('--commit');
   const pushed = Object.values(st.prs).some((p) => p.state === 'OPEN' && originHead(p.headRefName) === sha);
   if (st.ci === 'success' && pushed) out([{ databaseId: 1, headSha: sha, status: 'completed', conclusion: 'success', createdAt: '2026-01-01T00:00:00Z', attempt: 1, url: 'u', workflowName: opt('--workflow') }]);
@@ -93,6 +99,15 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 const args = process.argv.slice(2);
 const opt = (n) => args[args.indexOf(n) + 1];
+// 'critique-outcome': the child's record as the real reader decodes it (a
+// FAKE_OUTCOME_REPLY replaces the reply whole).
+if (args[0] === 'critique-outcome') {
+  fs.appendFileSync(process.env.FAKE_ENGINEER_LOG, JSON.stringify({ args, head: null }) + '\\n');
+  if (process.env.FAKE_OUTCOME_REPLY) { process.stdout.write(process.env.FAKE_OUTCOME_REPLY); process.exit(0); }
+  const m = /^critique_outcome: (.*)$/m.exec(fs.readFileSync(opt('--workflow-path'), 'utf8'));
+  process.stdout.write(JSON.stringify(m ? { state: 'ok', outcome: JSON.parse(JSON.parse(m[1])) } : { state: 'absent', outcome: null }) + '\\n');
+  process.exit(0);
+}
 const head = execFileSync('git', ['-C', opt('--repo-root'), 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 fs.appendFileSync(process.env.FAKE_ENGINEER_LOG, JSON.stringify({ args, head }) + '\\n');
 if (process.env.FAKE_ENGINEER_FAIL) {
@@ -116,7 +131,7 @@ process.stdout.write(JSON.stringify({ ok: recorded, recorded, commit: named, sta
 if (answer === 'exit-1') process.exit(1);
 `;
 
-async function fixture(t, { behind = true, conflict = false, trailer = true, realEngineer = false, upstreamCopy = false, withBody = true } = {}) {
+async function fixture(t, { behind = true, conflict = false, trailer = true, realEngineer = false, upstreamCopy = false, withBody = true, outcome = null } = {}) {
   const dir = tmpDir(t, 'land-prepare-');
   const env = baseEnv();
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
@@ -170,7 +185,10 @@ async function fixture(t, { behind = true, conflict = false, trailer = true, rea
   fs.writeFileSync(childFile, `---\nschema: "1.4"\nworkflow_id: "${CHILD}"\npersona: "engineer"\nverb: "compose"\nprofile: "code"\n` +
     `original_request: "fixture"\nstarted_at: "2020-01-01T00:00:00Z"\nupdated_at: "2020-01-01T00:00:00Z"\nrepo_root: ${JSON.stringify(work)}\n` +
     `parent_workflow: "${macroId}"\noriginating_subtask: "A"\ngit_baseline:\n  branch: "${BRANCH}"\n  head: "${'0'.repeat(40)}"\n  status_digest: ""\n` +
-    `current_phase: "commit-complete"\nnext_action: "done"\ntasks: []\nhost_history:\n  - host: "claude"\n    at: "2020-01-01T00:00:00Z"\n    event: "created"\n---\n\nbody\n`);
+    `current_phase: "commit-complete"\nnext_action: "done"\ntasks: []\nhost_history:\n  - host: "claude"\n    at: "2020-01-01T00:00:00Z"\n    event: "created"\n` +
+    // ADR-0072 — the critique outcome, as the persona stores it: the JSON
+    // text of the document in a double-quoted scalar.
+    `${outcome ? `critique_outcome: ${JSON.stringify(JSON.stringify(outcome))}\n` : ''}---\n\nbody\n`);
 
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
@@ -675,5 +693,201 @@ describe('land-prepare dry run', () => {
     strictEqual(f.worktrees(), 1);
     deepStrictEqual(f.engineerCalls(), []);
     ok(!f.gh().log.some((a) => ['create', 'edit'].includes(a[1])));
+  });
+});
+
+// ADR-0072 Decision 2, item 3 — the known limits deferred at the critique cap
+// travel in the landing pull request's body, once.
+describe('land-prepare known limits deferred at the critique cap', () => {
+  // A record as the persona writes it (lib/critique-outcome.mjs, v 1): one
+  // finding deferred at the cap, one deferred earlier by the rare-path rule.
+  const OUTCOME = {
+    v: 1, run: 4, attempt: null, round: 3, limit: 3, status: 'recorded', source: 'findings',
+    review_attempt: 'review-attempt-3', settled_run_id: 'review-20261201T000000Z-abc123', findings_digest: 'a'.repeat(64), open_critical: 0, open_major: 0,
+    deferred: [
+      { id: 'F2', severity: 'MAJOR', limit: 'A retry after a crash may list the run twice.', deferred_at_cap: true, deferred_round: 3 },
+      { id: 'F1', severity: 'MAJOR', limit: 'Rare path, deferred before the cap.', deferred_at_cap: false, deferred_round: 2 },
+    ],
+    tree: null, since: { after: null, truncated: 0, orphans: [], gaps: [] }, recorded_at: '2026-12-01T00:00:00Z',
+  };
+  const SECTION = 'Known limits deferred at the critique cap (ADR-0072):\n- F2 (MAJOR): A retry after a crash may list the run twice.';
+  const edits = (f) => f.gh().log.filter((a) => a[0] === 'pr' && a[1] === 'edit').length;
+
+  it('opens the pull request with the section, and a rerun leaves it as it is', async (t) => {
+    const f = await fixture(t, { behind: false, outcome: OUTCOME });
+    const r = f.run(['--execute']);
+    strictEqual(r.status, 0, r.stderr);
+    strictEqual(f.gh().prs[0].body, `The intended body.\n\n${SECTION}\n`);
+    deepStrictEqual(r.json.deferred_limits.limits.map((l) => l.id), ['F2']);
+    const again = f.run(['--execute']);
+    strictEqual(again.status, 0, again.stderr);
+    deepStrictEqual(again.json.actions, []);
+    strictEqual(edits(f), 0);
+    // The squash body is the pull request's, the section in it.
+    strictEqual(fs.readFileSync(path.join(f.work, '.agentic-plugins/runs/landing', f.macroId, 'A', 'squash-body.txt'), 'utf8'), `The intended body.\n\n${SECTION}\n`);
+  });
+
+  it('adds the section to a pull request without it, and replaces a stale one, keeping the rest of its body', async (t) => {
+    const f = await fixture(t, { behind: false, outcome: OUTCOME });
+    strictEqual(f.run(['--execute']).status, 0);
+    let prs = f.gh().prs;
+    prs[0] = { ...prs[0], body: 'Opened by hand, no section.' };
+    f.setGh({ prs });
+    const added = f.run(['--execute']);
+    strictEqual(added.status, 0, added.stderr);
+    strictEqual(f.gh().prs[0].body, `Opened by hand, no section.\n\n${SECTION}\n`);
+    prs = f.gh().prs;
+    prs[0] = { ...prs[0], body: 'Opened by hand.\n\nKnown limits deferred at the critique cap (ADR-0072):\n- F9 (MAJOR): stale\n\nTrailing note.' };
+    f.setGh({ prs });
+    const r = f.run(['--execute']);
+    strictEqual(r.status, 0, r.stderr);
+    strictEqual(f.gh().prs[0].body, `Opened by hand.\n\nTrailing note.\n\n${SECTION}\n`);
+    ok(r.json.actions.some((a) => /known limits/.test(a)), r.json.actions.join('; '));
+  });
+
+  it('puts the section right on an open pull request whose CI failed, before any ready stage', async (t) => {
+    // The edit of an open pull request's body does not wait for the ready
+    // stage: an owner reading a failed (or still running) pull request sees
+    // the known limits too.
+    const f = await fixture(t, { behind: false, outcome: OUTCOME });
+    f.setGh({ ci: 'failure' });
+    strictEqual(f.run(['--execute']).status, 4);
+    const prs = f.gh().prs;
+    prs[0] = { ...prs[0], body: 'Opened by hand, no section.' };
+    f.setGh({ prs });
+    const r = f.run(['--execute']);
+    strictEqual(r.status, 4, r.stderr);
+    strictEqual(r.json.stage, 'ci-failed');
+    strictEqual(f.gh().prs[0].body, `Opened by hand, no section.\n\n${SECTION}\n`);
+    ok(r.json.actions.some((a) => /known limits/.test(a)), r.json.actions.join('; '));
+  });
+
+  it("keeps the section once in the owner's --body-file, which may hold it already", async (t) => {
+    const f = await fixture(t, { behind: false, outcome: OUTCOME });
+    fs.writeFileSync(path.join(f.dir, 'body.txt'), `The owner's body.\n\n${SECTION}\n`);
+    const r = f.run(['--execute', '--body-file', path.join(f.dir, 'body.txt')]);
+    strictEqual(r.status, 0, r.stderr);
+    strictEqual(f.gh().prs[0].body, `The owner's body.\n\n${SECTION}\n`);
+  });
+
+  it('puts the section back when the owner removes it during the CI wait, before the merge commands', async (t) => {
+    const f = await fixture(t, { behind: false, outcome: OUTCOME });
+    strictEqual(f.run(['--execute']).status, 0);
+    f.setGh({ stripLimits: true });
+    const r = f.run(['--execute']);
+    strictEqual(r.status, 0, r.stderr);
+    strictEqual(f.gh().stripLimits, false, 'the owner edit happened');
+    strictEqual(f.gh().prs[0].body, `The intended body.\n\n${SECTION}\n`);
+    ok(r.json.actions.some((a) => /known limits/.test(a)), r.json.actions.join('; '));
+    strictEqual(r.json.merge_commands.length, 2);
+  });
+
+  it("puts the section back after the owner's --body-file too, when it is removed during the CI wait (critique round 1, C1-F1)", async (t) => {
+    const f = await fixture(t, { behind: false, outcome: OUTCOME });
+    fs.writeFileSync(path.join(f.dir, 'body.txt'), "The owner's body.\n");
+    const bodyArgs = ['--execute', '--body-file', path.join(f.dir, 'body.txt')];
+    strictEqual(f.run(bodyArgs).status, 0);
+    f.setGh({ stripLimits: true });
+    const r = f.run(bodyArgs);
+    strictEqual(r.status, 0, r.stderr);
+    strictEqual(f.gh().stripLimits, false, 'the owner edit happened');
+    strictEqual(f.gh().prs[0].body, `The owner's body.\n\n${SECTION}\n`);
+    strictEqual(r.json.deferred_limits.carried, true);
+    strictEqual(r.json.merge_commands.length, 2);
+  });
+
+  it('prints no merge command of either kind for a ready pull request whose body lacks the section (critique round 1, C1-F1)', async (t) => {
+    const f = await fixture(t, { behind: false, outcome: OUTCOME });
+    strictEqual(f.run(['--execute']).status, 0);
+    const prs = f.gh().prs;
+    prs[0] = { ...prs[0], body: 'Edited on GitHub, no section.' };
+    f.setGh({ prs });
+    // A dry run reads it and edits nothing: the report withholds both commands.
+    const dry = f.run([]);
+    strictEqual(dry.status, 0, dry.stderr);
+    strictEqual(dry.json.stage, 'ready');
+    strictEqual(dry.json.deferred_limits.carried, false);
+    deepStrictEqual(dry.json.merge_commands, []);
+    ok(dry.json.notes.some((n) => /no merge command: .*known limits/.test(n)), JSON.stringify(dry.json.notes));
+    strictEqual(f.gh().prs[0].body, 'Edited on GitHub, no section.');
+  });
+
+  it('prints no merge command in a dry run whose known limits cannot be read (refine-verify)', async (t) => {
+    const f = await fixture(t, { behind: false, outcome: OUTCOME });
+    strictEqual(f.run(['--execute']).status, 0);
+    const dry = f.run([], { FAKE_OUTCOME_REPLY: JSON.stringify({ state: 'ok', outcome: { ...OUTCOME, status: 'unrecorded' } }) });
+    strictEqual(dry.status, 0, dry.stderr);
+    strictEqual(dry.json.stage, 'ready');
+    strictEqual(dry.json.deferred_limits.state, 'unknown');
+    deepStrictEqual(dry.json.merge_commands, []);
+    ok(dry.json.notes.some((n) => /no merge command: the known limits .*cannot be read/.test(n)), JSON.stringify(dry.json.notes));
+  });
+
+  it('opens with the default line when the commit body held only a resolved section (refine-verify)', async (t) => {
+    const f = await fixture(t, { behind: false, withBody: false, outcome: { ...OUTCOME, deferred: [OUTCOME.deferred[1]] } });
+    // The commit body is only the section: amend the branch commit's message.
+    f.git(f.work, 'switch', '-q', BRANCH);
+    fs.writeFileSync(path.join(f.dir, 'msg2.txt'), `feat(plugin/orchestrator): add a\n\n${SECTION}\n\nWorkflow-ID: ${CHILD}\n`);
+    f.git(f.work, 'commit', '-q', '--amend', '--cleanup=verbatim', '-F', path.join(f.dir, 'msg2.txt'));
+    f.git(f.work, 'switch', '-q', 'main');
+    const r = f.run(['--execute']);
+    strictEqual(r.status, 0, r.stderr);
+    strictEqual(f.gh().prs[0].body, `Subtask A of ${f.macroId}.\n`);
+  });
+
+  it('leaves the default line, never a blank body, when only a resolved section was there (critique round 1, C1-F8)', async (t) => {
+    const f = await fixture(t, { behind: false, outcome: { ...OUTCOME, deferred: [OUTCOME.deferred[1]] } });
+    strictEqual(f.run(['--execute']).status, 0);
+    const prs = f.gh().prs;
+    prs[0] = { ...prs[0], body: SECTION };
+    f.setGh({ prs });
+    const r = f.run(['--execute']);
+    strictEqual(r.status, 0, r.stderr);
+    strictEqual(f.gh().prs[0].body, `Subtask A of ${f.macroId}.\n`);
+  });
+
+  it('removes a stale section once the record lists none deferred at the cap', async (t) => {
+    const f = await fixture(t, { behind: false, outcome: { ...OUTCOME, deferred: [OUTCOME.deferred[1]] } });
+    strictEqual(f.run(['--execute']).status, 0);
+    const prs = f.gh().prs;
+    prs[0] = { ...prs[0], body: `Body.\n\n${SECTION}` };
+    f.setGh({ prs });
+    const r = f.run(['--execute']);
+    strictEqual(r.status, 0, r.stderr);
+    strictEqual(f.gh().prs[0].body, 'Body.\n');
+  });
+
+  it("refuses an open pull request whose body the edit would refuse, before the branch moves", async (t) => {
+    const f = await fixture(t, { behind: true, outcome: OUTCOME });
+    const before = f.refs();
+    f.setGh({ prs: [{ number: 7, url: 'u', state: 'OPEN', baseRefName: 'main', headRefName: BRANCH, createdAt: new Date().toISOString(), isCrossRepository: false, title: 'T', body: 'Intro\n\nRelease-As: 9.9.9' }] });
+    const r = f.run(['--execute']);
+    strictEqual(r.status, 1);
+    strictEqual(r.json.refused, 'bad-body');
+    deepStrictEqual(f.refs(), before);
+    strictEqual(f.git(f.origin, 'branch', '--list', BRANCH), '');
+  });
+
+  it('refuses before any write when the record cannot be read, and a dry run says so', async (t) => {
+    const f = await fixture(t, { behind: false, outcome: OUTCOME });
+    const before = f.refs();
+    const reply = { FAKE_OUTCOME_REPLY: JSON.stringify({ state: 'later-version', outcome: null }) };
+    const r = f.run(['--execute'], reply);
+    strictEqual(r.status, 1);
+    strictEqual(r.json.refused, 'limits-unknown');
+    deepStrictEqual(f.refs(), before);
+    strictEqual(f.gh().prs.length, 0);
+    strictEqual(f.git(f.origin, 'branch', '--list', BRANCH), '');
+    const dry = f.run([], reply);
+    strictEqual(dry.status, 0, dry.stderr);
+    strictEqual(dry.json.deferred_limits.state, 'unknown');
+    ok(dry.json.notes.some((n) => /known limits .*--execute would refuse/.test(n)), JSON.stringify(dry.json.notes));
+  });
+
+  it('reads the record through the real engineer critique-outcome', async (t) => {
+    const f = await fixture(t, { behind: false, outcome: OUTCOME, realEngineer: true });
+    const r = f.run([]);
+    strictEqual(r.status, 0, r.stderr);
+    deepStrictEqual(r.json.deferred_limits, { state: 'listed', reason: null, limits: [{ id: 'F2', severity: 'MAJOR', limit: 'A retry after a crash may list the run twice.' }], carried: null });
   });
 });

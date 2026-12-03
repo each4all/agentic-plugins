@@ -334,6 +334,139 @@ export function defaultPullRequestBody(commits) {
   return parts.map((p) => (p.body ? `- ${p.subject}\n\n${p.body.split('\n').map((l) => (l ? `  ${l}` : l)).join('\n')}` : `- ${p.subject}`)).join('\n\n');
 }
 
+// ADR-0072 Decision 2, item 3 — the known limits a critique deferred at its
+// cap travel with the change: the landing pull request's body carries them, as
+// one section under this heading line, one finding per line. The heading
+// identifies the section, so a body that already holds one (the commit body's,
+// an earlier run's, or one left by an owner's edit) gets it replaced, never a
+// second. Neither line reads as a conventional headline or a footer
+// release-please routes (bodyProblem). A writer of the same list elsewhere (a
+// commit body that a single-commit pull request takes as its own) uses this
+// heading line and deferredLimitsLines' finding lines, so the section is
+// recognized and kept once; under another heading it would be appended beside.
+export const DEFERRED_LIMITS_HEADING = 'Known limits deferred at the critique cap (ADR-0072):';
+// A known limit as the persona records it (lib/critique-outcome.mjs): one
+// line of at most 2000 characters, with no control character.
+const LIMIT_MAX_CHARS = 2000;
+const LIMIT_ID_RE = /^[A-Za-z0-9._:-]{1,80}$/;
+const LIMIT_SEVERITIES = new Set(['CRITICAL', 'MAJOR', 'MINOR', 'SUGGESTION']);
+// The record version this helper knows (lib/critique-outcome.mjs
+// CRITIQUE_OUTCOME_VERSION).
+const LIMITS_RECORD_VERSION = 1;
+
+/**
+ * The known limits deferred at the critique cap, from the persona's own reader
+ * of the child's critique outcome (engineer `state.mjs critique-outcome`, its
+ * JSON reply parsed): `{ state, limits, reason }`. `listed` for a record it
+ * decoded at the version this helper knows with status `recorded`, with each
+ * deferred finding whose `deferred_at_cap` is true, in the record's order, an
+ * empty list included; `unknown` for anything else (a reader that found no
+ * record, a later version, a record of another status, a record it cannot
+ * read, a reply this helper does not know, an entry not shaped as a known
+ * limit), which a caller fails closed on. It is asked
+ * only of a child whose frontmatter names the record, so a reader that answers
+ * absent contradicts the frontmatter and is unknown too.
+ */
+export function deferredLimitsOf(reply) {
+  const unknown = (reason) => ({ state: 'unknown', limits: [], reason });
+  if (reply === null || typeof reply !== 'object' || Array.isArray(reply)) return unknown('no reply the helper can read');
+  if (reply.state !== 'ok') return unknown(typeof reply.state === 'string' && /^[a-z][a-z-]{0,39}$/.test(reply.state) ? `the reader answers ${reply.state}` : 'an unknown state');
+  const doc = reply.outcome;
+  if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) return unknown('a reply with no record');
+  if (doc.v !== LIMITS_RECORD_VERSION) return unknown(`a record of version ${JSON.stringify(doc.v ?? null)}, not ${LIMITS_RECORD_VERSION}`);
+  // Only a record whose findings were recorded holds the latest critique's
+  // deferrals: any other status (oversize, unrecorded, peer-failed,
+  // unreviewed) carries the earlier record's list forward, which may miss a
+  // finding the latest critique deferred at its cap.
+  if (doc.status !== 'recorded') return unknown(`a record whose status is ${typeof doc.status === 'string' && /^[a-z][a-z-]{0,39}$/.test(doc.status) ? doc.status : 'unknown'}, not recorded, so the latest critique's deferrals are not in it`);
+  if (!Array.isArray(doc.deferred)) return unknown('a record with no deferred list');
+  const limits = [];
+  const ids = new Set();
+  for (const d of doc.deferred) {
+    if (d === null || typeof d !== 'object' || typeof d.deferred_at_cap !== 'boolean') return unknown('a deferred finding not shaped as one');
+    if (!d.deferred_at_cap) continue;
+    if (typeof d.id !== 'string' || !LIMIT_ID_RE.test(d.id) || ids.has(d.id)) return unknown('a deferred finding with no usable id');
+    if (!LIMIT_SEVERITIES.has(d.severity)) return unknown(`deferred finding ${d.id} has no severity`);
+    if (typeof d.limit !== 'string' || d.limit.trim() === '' || d.limit.length > LIMIT_MAX_CHARS || /[\x00-\x1f\x7f]/.test(d.limit)) {
+      return unknown(`deferred finding ${d.id} has no one-line known limit`);
+    }
+    ids.add(d.id);
+    limits.push({ id: d.id, severity: d.severity, limit: d.limit.trim() });
+  }
+  return { state: 'listed', limits, reason: null };
+}
+
+/** The section's lines: the heading, then `- <id> (<severity>): <limit>` per finding. */
+export function deferredLimitsLines(limits) {
+  return [DEFERRED_LIMITS_HEADING, ...limits.map((d) => `- ${d.id} (${d.severity}): ${d.limit}`)];
+}
+
+// A line of the section after its heading: one finding, as deferredLimitsLines
+// writes it.
+const LIMIT_LINE_RE = /^- [A-Za-z0-9._:-]{1,80} \((?:CRITICAL|MAJOR|MINOR|SUGGESTION)\): \S/;
+// A fenced code block as CommonMark reads it: an opening fence of three or
+// more backticks or tildes, indented at most three spaces (a backtick fence's
+// info string holds no backtick), closed only by a fence of the same character
+// at least as long with nothing after it, or by the end of the text.
+const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const FENCE_CLOSE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+
+/**
+ * The body `text` with the known limits section reconciled to `limits`, once.
+ * `limits` null (the record says nothing: none, or unknown) leaves the text as
+ * it reads (normalized). An array removes every section already in it, outside
+ * a fenced block as CommonMark delimits it (its heading line, blank lines before its first finding line,
+ * its finding lines and one blank line after them, never a line of another
+ * shape, so the owner's text after it stays), and appends the current one after
+ * a blank line, or none for an empty list (a deferral since resolved). The
+ * result of a result is itself: a rerun, a retry or an edit of a body that
+ * holds the section writes the same body.
+ */
+export function withDeferredLimits(text, limits) {
+  const base = normalizeText(text ?? '');
+  if (!Array.isArray(limits)) return base;
+  const lines = base === '' ? [] : base.split('\n');
+  const kept = [];
+  // The open fence, { ch, len }, or null outside one.
+  let fence = null;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    if (fence !== null) {
+      const close = FENCE_CLOSE_RE.exec(lines[i]);
+      if (close && close[1][0] === fence.ch && close[1].length >= fence.len) fence = null;
+      kept.push(lines[i]);
+      continue;
+    }
+    const open = FENCE_OPEN_RE.exec(lines[i]);
+    if (open && !(open[1][0] === '`' && open[2].includes('`'))) {
+      fence = { ch: open[1][0], len: open[1].length };
+      kept.push(lines[i]);
+      continue;
+    }
+    if (line !== DEFERRED_LIMITS_HEADING) {
+      kept.push(lines[i]);
+      continue;
+    }
+    let j = i + 1;
+    while (j < lines.length && lines[j].trim() === '') j += 1;
+    if (j < lines.length && LIMIT_LINE_RE.test(lines[j].trim())) {
+      while (j < lines.length && LIMIT_LINE_RE.test(lines[j].trim())) j += 1;
+    } else {
+      j = i + 1;
+    }
+    if (j < lines.length && lines[j].trim() === '') j += 1;
+    i = j - 1;
+  }
+  let rest = kept.join('\n').trim();
+  if (limits.length === 0) return rest;
+  // A fence the text leaves open runs to its end: it is closed first, so the
+  // section is appended outside it (where the next reconciliation finds it)
+  // and the owner's block renders as it did.
+  if (fence !== null) rest = `${rest}\n${fence.ch.repeat(fence.len)}`;
+  const section = deferredLimitsLines(limits).join('\n');
+  return rest === '' ? section : `${rest}\n\n${section}`;
+}
+
 /**
  * The commands the owner runs to merge (ADR-0062: the merge is the owner's).
  * Both bind the head with --match-head-commit, so a push after the readiness
