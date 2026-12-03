@@ -48,10 +48,10 @@ export const MUTATIONS = [
   },
   {
     id: 'D5', file: `${AP}/policy.mjs`, tests: [T_DRV],
-    from: "      if (ns.confidence !== 'HIGH' && !ownerForced) {\n        return { kind: 'active', judgment: true, halt: halt('low-confidence', `subtask ${id}: ${label}: the requested checks are not run below HIGH`",
-    to: "      if (false) {\n        return { kind: 'active', judgment: true, halt: halt('low-confidence', `subtask ${id}: ${label}: the requested checks are not run below HIGH`",
-    why: 'a request below HIGH runs its checks, where ADR-0063 D4 halts it low-confidence',
-    killed_by: /a request below HIGH halts low-confidence and runs nothing/,
+    from: "      if (!checksRun(ns.confidence) && !ownerForced) {\n        return { kind: 'active', judgment: true, halt: halt('low-confidence', `subtask ${id}: ${label}: the requested checks are not run at LOW`",
+    to: "      if (false) {\n        return { kind: 'active', judgment: true, halt: halt('low-confidence', `subtask ${id}: ${label}: the requested checks are not run at LOW`",
+    why: 'a request at LOW runs its checks, where ADR-0063 D4 halts it low-confidence (ADR-0072 Decision 1 lets MEDIUM run, never LOW)',
+    killed_by: /a request at LOW halts low-confidence and runs nothing/,
   },
   {
     id: 'D6', file: `${AP}/policy.mjs`, tests: [T_DRV, T_REF],

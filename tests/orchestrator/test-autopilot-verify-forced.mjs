@@ -2,8 +2,9 @@
 //
 // C168 (ADR-0068 implementation note 2026-11-03) — the owner's forced
 // verification step (`--next verify`, or `--lane <subtask> --next verify`) on
-// a request below HIGH authorizes that request's checks and the resume of its
-// requesting verb; it is bound to the workflow, the request id and the
+// a request at LOW authorizes that request's checks and the resume of its
+// requesting verb (ADR-0072 Decision 1, item 1: a request at MEDIUM runs
+// its checks with no forced step); it is bound to the workflow, the request id and the
 // batches the driver's journal started for it, and a pass's on_pass keeps its
 // own confidence.
 //
@@ -15,14 +16,14 @@
 //     a restart ends it unless the owner's own rerun made it; another request,
 //     another subtask, a batch the journal never started, a loop of
 //     continuations: none;
-//   - the policy, serial and with lanes: an unforced request below HIGH halts
+//   - the policy, serial and with lanes: an unforced request at LOW halts
 //     low-confidence before anything runs; a forced one whose batch failed or
 //     gave no evidence resumes the requesting verb, one whose batch is open,
 //     cut short or passed unanswered takes the verification step; a
 //     replacement request never inherits it; a resume fact alone is no
 //     authorization; after a pass, the on_pass is judged on its own confidence;
 //   - the step: the forced step's start is journalled forced; a step that is
-//     not the owner's, on a request below HIGH no forced batch covers, runs
+//     not the owner's, on a request at LOW no forced batch covers, runs
 //     nothing; a forced batch that fails, or ends with no evidence, resumes
 //     the verb on the next look; one that passes dispatches a HIGH on_pass and
 //     halts on a MEDIUM one; an interruption before the batch starts leaves no
@@ -103,7 +104,7 @@ describe('verify-forced: the authorization the journal holds', () => {
 const MACRO = 'macro-plan-20261001T000000Z-abcdef';
 const ENG = (id) => `compose-20261001T000100Z-${id.toLowerCase().repeat(6)}`;
 const sub = (id, status = 'in_progress') => ({ id, label: id, verb: 'compose', profile: 'backend', branch: `feat/${id.toLowerCase()}`, blocked_by: [], status, engineer_workflow_id: ENG(id) });
-function child(id, { next = { kind: 'verify', verb: null, confidence: 'MEDIUM' }, verify = { request_id: 'r1', answered_by: null, last_end: 'failed', last_batch: 'b1' } } = {}) {
+function child(id, { next = { kind: 'verify', verb: null, confidence: 'LOW' }, verify = { request_id: 'r1', answered_by: null, last_end: 'failed', last_batch: 'b1' } } = {}) {
   return {
     location: 'active', path: `/r/.agentic-plugins/state/engineer/workflows/${ENG(id)}.md`, relPath: `.agentic-plugins/state/engineer/workflows/${ENG(id)}.md`,
     workflow_id: ENG(id), verb: 'compose', branch: `feat/${id.toLowerCase()}`, current_phase: 'phase-2-presented', terminal_marker: false, next_step: next,
@@ -128,12 +129,21 @@ const RESUME = { resume: { request_id: 'r1', batch_id: 'b1', end: 'failed', verb
 const stepOf = (d) => (d.outcome === 'step' ? [d.step.kind, d.step.verb ?? null, d.step.resume ?? null] : [d.outcome, d.reason]);
 
 describe('verify-forced: the policy (serial)', () => {
-  it('an unforced request below HIGH halts low-confidence before anything runs, a resume fact included', () => {
+  it('an unforced request at LOW halts low-confidence before anything runs, a resume fact included', () => {
     for (const facts of [{}, { A: RESUME }]) {
       const d = P.decide(view({ A: child('A') }), ctx(facts));
       deepStrictEqual(stepOf(d), ['halt', 'low-confidence'], JSON.stringify(facts));
-      match(d.detail, /verify @ MEDIUM: the requested checks are not run below HIGH/);
+      match(d.detail, /verify @ LOW: the requested checks are not run at LOW/);
     }
+  });
+
+  // ADR-0072 Decision 1, item 1 — MEDIUM needs no forced step.
+  it('an unforced request at MEDIUM takes the verification step, and a batch that did not pass resumes the requesting verb', () => {
+    const medium = { next: { kind: 'verify', verb: null, confidence: 'MEDIUM' } };
+    deepStrictEqual(stepOf(P.decide(view({ A: child('A', { ...medium, verify: { request_id: 'r1', answered_by: null, last_end: null, last_batch: null } }) }), ctx({}))), ['verify', null, null]);
+    deepStrictEqual(stepOf(P.decide(view({ A: child('A', medium) }), ctx({ A: RESUME }))), ['verb', 'compose', 'verify']);
+    // The rule is the same at both enforcement points (verify-run.mjs keeps a copy).
+    for (const c of ['HIGH', 'MEDIUM', 'LOW', null, 'medium']) strictEqual(VR.checksRunAt(c), P.checksRun(c), String(c));
   });
 
   it('a forced request whose batch failed or gave no evidence resumes the requesting verb, at MEDIUM and at LOW', () => {
@@ -168,11 +178,18 @@ describe('verify-forced: the policy (serial)', () => {
 describe('verify-forced: the policy (lanes)', () => {
   const lanesCtx = (facts) => ({ ...ctx(facts), inFlight: new Set(), parked: new Set(), lanes: new Map(), started: new Set(), forced: new Map() });
 
-  it('the forced lane resumes its verb while an unforced lane below HIGH halts, each on its own lane', () => {
+  it('the forced lane resumes its verb while an unforced lane at LOW halts, each on its own lane', () => {
     const v = view({ A: child('A'), B: child('B', { verify: { request_id: 'r9', answered_by: null, last_end: null, last_batch: null } }) }, 'main');
     const d = P.decideLanes(v, lanesCtx({ A: { ...FORCED, ...RESUME } }));
     strictEqual(d.outcome, 'lanes', JSON.stringify(d));
     deepStrictEqual(d.laneSteps.map((s) => [s.subtaskId, s.kind, s.verb ?? null, s.resume ?? null]), [['A', 'verb', 'compose', 'verify']]);
+    deepStrictEqual(d.laneHalts.map((h) => [h.subtaskId, h.reason]), [['B', 'low-confidence']]);
+  });
+
+  it('a lane at MEDIUM takes its verification step beside a lane at LOW that halts (ADR-0072 Decision 1)', () => {
+    const v = view({ A: child('A', { next: { kind: 'verify', verb: null, confidence: 'MEDIUM' }, verify: { request_id: 'r1', answered_by: null, last_end: null, last_batch: null } }), B: child('B') }, 'main');
+    const d = P.decideLanes(v, lanesCtx({}));
+    deepStrictEqual(d.laneSteps.map((s) => [s.subtaskId, s.kind]), [['A', 'verify']]);
     deepStrictEqual(d.laneHalts.map((h) => [h.subtaskId, h.reason]), [['B', 'low-confidence']]);
   });
 
@@ -187,7 +204,7 @@ describe('verify-forced: the policy (lanes)', () => {
 // ---------------------------------------------------------------------------
 // The step, on a real persona record and journal
 
-async function setUp(checks, { confidence = 'MEDIUM', onPass = { kind: 'commit', confidence: 'HIGH' } } = {}) {
+async function setUp(checks, { confidence = 'LOW', onPass = { kind: 'commit', confidence: 'HIGH' } } = {}) {
   const { dir, sha } = makeRepo();
   const logs = mkdtempSync(join(tmpdir(), 'verify-forced-log-'));
   dirs.push(dir, logs);
@@ -242,7 +259,7 @@ async function deadForcedBatch(t, { pass = false } = {}) {
 }
 
 describe('verify-forced: the verification step', () => {
-  it('a step that is not the owner\'s, on a request below HIGH no forced batch covers, runs nothing and writes nothing', BOUNDED, async () => {
+  it('a step that is not the owner\'s, on a request at LOW no forced batch covers, runs nothing and writes nothing', BOUNDED, async () => {
     const t = await setUp([{ kind: 'pass' }]);
     const r = await runStep(t.job());
     deepStrictEqual([r.outcome, r.halt?.reason, r.wrote], ['halt', 'low-confidence', false], JSON.stringify(r));
@@ -252,7 +269,17 @@ describe('verify-forced: the verification step', () => {
     deepStrictEqual(stepOf((await nextLook(t)).d), ['halt', 'low-confidence']);
   });
 
-  it('a forced MEDIUM batch that fails is journalled forced, and the next look resumes the requesting verb with no confidence halt', BOUNDED, async () => {
+  // ADR-0072 Decision 1, item 1 — the second enforcement point.
+  it('an unforced step on a request at MEDIUM runs its checks, and a batch that fails resumes the requesting verb', BOUNDED, async () => {
+    const t = await setUp([{ kind: 'pass' }, { kind: 'fail' }], { confidence: 'MEDIUM' });
+    const r = await runStep(t.job());
+    strictEqual(r.batch?.end, 'failed', JSON.stringify(r));
+    deepStrictEqual(ran(t.log), ['pass', 'fail']);
+    strictEqual(journalOf(t)[0].meta.forced, undefined, 'not the owner\'s');
+    deepStrictEqual(stepOf((await nextLook(t)).d), ['verb', 'compose', 'verify']);
+  });
+
+  it('a forced LOW batch that fails is journalled forced, and the next look resumes the requesting verb with no confidence halt', BOUNDED, async () => {
     const t = await setUp([{ kind: 'pass' }, { kind: 'fail' }]);
     const r = await runStep(t.job({ forced: true, forcedRerun: true }));
     strictEqual(r.batch.end, 'failed');
@@ -269,14 +296,14 @@ describe('verify-forced: the verification step', () => {
     deepStrictEqual(ran(t.log), ['pass', 'fail']);
   });
 
-  it('a forced MEDIUM batch that ends with no evidence resumes the verb by the existing rule, with no confidence halt', BOUNDED, async () => {
+  it('a forced LOW batch that ends with no evidence resumes the verb by the existing rule, with no confidence halt', BOUNDED, async () => {
     const t = await setUp([{ kind: 'hang' }]);
     const r = await runStep(t.job({ forced: true, forcedRerun: true }));
     deepStrictEqual([r.batch.end, r.batch.cause], ['no-evidence', 'timeout']);
     deepStrictEqual(stepOf((await nextLook(t)).d), ['verb', 'compose', 'verify']);
   });
 
-  it('a forced MEDIUM batch that passes dispatches a HIGH on_pass, and halts on a MEDIUM one', BOUNDED, async () => {
+  it('a forced LOW batch that passes dispatches a HIGH on_pass, and halts on a MEDIUM one', BOUNDED, async () => {
     const high = await setUp([{ kind: 'pass' }], { onPass: { kind: 'verb', verb: 'critique', confidence: 'HIGH' } });
     strictEqual((await runStep(high.job({ forced: true, forcedRerun: true }))).batch.end, 'passed');
     deepStrictEqual(stepOf((await nextLook(high)).d), ['verb', 'critique', null]);
@@ -346,7 +373,7 @@ describe('verify-forced: the verification step', () => {
     const t = await setUp([{ kind: 'pass' }], { onPass: { kind: 'verb', verb: 'critique', confidence: 'HIGH' } });
     await deadForcedBatch(t, { pass: true });
     const before = await readWorkflow(t.wf);
-    deepStrictEqual([before.next_step_kind, before.next_step_confidence, before.verify_request.answered_by ?? null], ['verify', 'MEDIUM', null]);
+    deepStrictEqual([before.next_step_kind, before.next_step_confidence, before.verify_request.answered_by ?? null], ['verify', 'LOW', null]);
     deepStrictEqual(stepOf((await nextLook(t)).d), ['verify', null, null]);
     const r = await runStep(t.job({ seq: 5 }));
     deepStrictEqual([r.outcome, r.follow], ['passed-before', { kind: 'on_pass' }]);
@@ -378,7 +405,7 @@ describe('verify-forced: the verification step', () => {
     deepStrictEqual(stepOf(d), ['verify', null, null], 'the authorization names the batch; the step judges the record');
     const r = await runStep(t.job({ seq: 5 }));
     deepStrictEqual([r.outcome, r.halt?.reason, r.wrote], ['halt', 'low-confidence', false], JSON.stringify(r));
-    match(r.halt.detail, /set aside .* ends the owner's authorization of it below HIGH; nothing ran/);
+    match(r.halt.detail, /set aside .* ends the owner's authorization of it at LOW; nothing ran/);
     deepStrictEqual(ran(t.log), ['fail']);
     const forced = await runStep(t.job({ seq: 6, forced: true, forcedRerun: true }));
     deepStrictEqual([forced.batch.restart, forced.batch.end], [true, 'failed']);
@@ -429,8 +456,8 @@ process.exit(r.status ?? 1);
   }
 
   for (const [mode, what, re] of [
-    ['cause', 'an edit that makes the record one the journal does not hold (a restart)', /set aside .* ends the owner's authorization of it below HIGH; nothing ran/],
-    ['batches', 'an edit that empties its batches (a new batch)', /a new batch of a request below HIGH starts only on the owner's forced step; nothing ran/],
+    ['cause', 'an edit that makes the record one the journal does not hold (a restart)', /set aside .* ends the owner's authorization of it at LOW; nothing ran/],
+    ['batches', 'an edit that empties its batches (a new batch)', /a new batch of a request at LOW starts only on the owner's forced step; nothing ran/],
   ]) {
     it(`after a dead driver's open forced batch is ended, ${what} runs nothing on an unforced step`, BOUNDED, async () => {
       const t = await setUp([{ kind: 'pass' }, { kind: 'pass2' }]);

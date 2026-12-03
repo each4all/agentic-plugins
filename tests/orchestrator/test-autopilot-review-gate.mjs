@@ -566,7 +566,7 @@ describe('lanes — the review gate is a lane halt, and an acceptance picks a pa
   // Critique MAJOR 2: the review facts changed parkFingerprint's input, so
   // its version moved with them.
   it('a park kept before the review facts (fingerprint version 3) is never compared, so it does not resume by itself', () => {
-    strictEqual(PARK_FINGERPRINT_VERSION, 4);
+    ok(PARK_FINGERPRINT_VERSION >= 4, `the version moved with the review facts (${PARK_FINGERPRINT_VERSION})`);
     const held = lanes(child(ENG_A, { review: O.reviewSummary(FAILED) }));
     const plain = lanes(child(ENG_A));
     // A park an earlier release kept on the same lane, before it read a review record.

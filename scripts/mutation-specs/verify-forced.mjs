@@ -1,16 +1,18 @@
-// Mutation spec — the owner's forced verification step below HIGH (C168;
-// ADR-0068 implementation note 2026-11-03).
+// Mutation spec — the owner's forced verification step at LOW (C168;
+// ADR-0068 implementation note 2026-11-03), and the MEDIUM boundary ADR-0072
+// Decision 1, item 1 drew (a request at MEDIUM runs with no forced step).
 //
 // Run: npm run mutate -- scripts/mutation-specs/verify-forced.mjs
 //
-// The owner's `--next verify` on a request below HIGH authorizes that
+// The owner's `--next verify` on a request at LOW authorizes that
 // request's checks and the resume of its requesting verb, bound to the
 // workflow, the request id and the batches the driver's journal started for
 // it. Each case below breaks one piece of that: the mark on the forced batch's
 // start, the fact the driver takes from its journal, the policy's use of it,
 // the binding to the request, the subtask and the chain of continuations, the
 // step's own refusal, the end a record set aside makes, and the binding to
-// the journal's last start that keeps a record put back from reviving it. Each names the
+// the journal's last start that keeps a record put back from reviving it, and
+// the boundary itself, at both enforcement points (F13 to F15). Each names the
 // test that must notice. The F cases run the step and policy file alone (well
 // under a minute); the G cases need the driver or the scheduler end to end.
 
@@ -21,15 +23,15 @@ const AP = 'plugins/orchestrator/adapters/claude/autopilot';
 
 export const TESTS = [T_FORCED, T_FDRV];
 
-const RESUMES = /a forced MEDIUM batch that fails is journalled forced, and the next look resumes the requesting verb/;
+const RESUMES = /a forced LOW batch that fails is journalled forced, and the next look resumes the requesting verb/;
 
 export const MUTATIONS = [
   // ---- F: the journal, the facts, the policy and the step -------------------
   {
     id: 'F1', file: `${AP}/policy.mjs`, tests: [T_FORCED],
-    from: "      if (ns.confidence !== 'HIGH' && !ownerForced) {",
-    to: "      if (ns.confidence !== 'HIGH') {",
-    why: 'the policy halts a forced request below HIGH low-confidence after its batch, as before C168: every batch needs another forced step',
+    from: '      if (!checksRun(ns.confidence) && !ownerForced) {',
+    to: '      if (!checksRun(ns.confidence)) {',
+    why: 'the policy halts a forced request at LOW low-confidence after its batch, as before C168: every batch needs another forced step',
     killed_by: [/a forced request whose batch failed or gave no evidence resumes the requesting verb/, RESUMES],
   },
   {
@@ -57,14 +59,14 @@ export const MUTATIONS = [
     id: 'F5', file: `${AP}/verify-run.mjs`, tests: [T_FORCED],
     from: '  if (below && !ownerForced) {',
     to: '  if (false) {',
-    why: 'a step that is not the owner\'s runs a request below HIGH that no forced batch covers',
-    killed_by: /a step that is not the owner's, on a request below HIGH no forced batch covers, runs nothing/,
+    why: 'a step that is not the owner\'s runs a request at LOW that no forced batch covers',
+    killed_by: /a step that is not the owner's, on a request at LOW no forced batch covers, runs nothing/,
   },
   {
     id: 'F6', file: `${AP}/verify-run.mjs`, tests: [T_FORCED],
     from: "    if (p.action === 'restart') {",
     to: '    if (false) {',
-    why: 'a record set aside keeps the authorization: an unforced step restarts a request below HIGH, on the first plan or on the one made after an open batch is ended',
+    why: 'a record set aside keeps the authorization: an unforced step restarts a request at LOW, on the first plan or on the one made after an open batch is ended',
     killed_by: [/a record set aside ends the authorization/, /an edit that makes the record one the journal does not hold \(a restart\) runs nothing/],
   },
   {
@@ -99,8 +101,30 @@ export const MUTATIONS = [
     id: 'F11', file: `${AP}/verify-run.mjs`, tests: [T_FORCED],
     from: "    if ((p.action === 'start' && !p.continues) || p.action === 'reuse') {",
     to: '    if (false) {',
-    why: 'an unforced step starts a new batch of a request below HIGH when an edit after the end of an open batch empties the record',
+    why: 'an unforced step starts a new batch of a request at LOW when an edit after the end of an open batch empties the record',
     killed_by: /an edit that empties its batches \(a new batch\) runs nothing/,
+  },
+  // ADR-0072 Decision 1, item 1 — the boundary: MEDIUM runs, LOW does not.
+  {
+    id: 'F13', file: `${AP}/policy.mjs`, tests: [T_FORCED],
+    from: "export const checksRun = (confidence) => confidence === 'HIGH' || confidence === 'MEDIUM';",
+    to: "export const checksRun = (confidence) => confidence === 'HIGH';",
+    why: 'the policy halts a request at MEDIUM low-confidence before anything runs, as before ADR-0072 (serial and with lanes)',
+    killed_by: [/an unforced request at MEDIUM takes the verification step/, /a lane at MEDIUM takes its verification step/],
+  },
+  {
+    id: 'F14', file: `${AP}/verify-run.mjs`, tests: [T_FORCED],
+    from: "export const checksRunAt = (confidence) => confidence === 'HIGH' || confidence === 'MEDIUM';",
+    to: "export const checksRunAt = (confidence) => confidence === 'HIGH';",
+    why: 'the verification step refuses a request at MEDIUM that the policy sent it: the second enforcement point disagrees with the first',
+    killed_by: [/an unforced step on a request at MEDIUM runs its checks/, /an unforced request at MEDIUM takes the verification step/],
+  },
+  {
+    id: 'F15', file: `${AP}/verify-run.mjs`, tests: [T_FORCED],
+    from: "export const checksRunAt = (confidence) => confidence === 'HIGH' || confidence === 'MEDIUM';",
+    to: "export const checksRunAt = (confidence) => confidence !== null;",
+    why: 'the verification step runs a request at LOW that no forced batch covers',
+    killed_by: [/a step that is not the owner's, on a request at LOW no forced batch covers, runs nothing/, /an unforced request at MEDIUM takes the verification step/],
   },
   {
     id: 'F12', file: `${AP}/verify-journal.mjs`, tests: [T_FORCED],
@@ -115,20 +139,20 @@ export const MUTATIONS = [
     from: '        forced: s.forced === true,\n        requestKnown',
     to: '        forced: false,\n        requestKnown',
     why: 'the serial driver does not tell the step it is the owner\'s: the forced batch never runs',
-    killed_by: /the owner's --next verify on a MEDIUM request whose batch fails resumes the requesting verb/,
+    killed_by: /the owner's --next verify on a LOW request whose batch fails resumes the requesting verb/,
   },
   {
     id: 'G2', file: `${AP}/scheduler.mjs`, tests: [T_FDRV],
     from: '      forced: s.forced === true,\n      requestKnown',
     to: '      forced: false,\n      requestKnown',
     why: 'the scheduler does not tell the step it is the owner\'s: a lane\'s forced batch never runs',
-    killed_by: /`--lane A --next verify` on a MEDIUM request whose batch fails resumes the requesting verb in the lane/,
+    killed_by: /`--lane A --next verify` on a LOW request whose batch fails resumes the requesting verb in the lane/,
   },
   {
     id: 'G3', file: `${AP}/policy.mjs`, tests: [T_FDRV],
-    from: "      if (ns.confidence !== 'HIGH' && !ownerForced) {",
-    to: "      if (ns.confidence !== 'HIGH') {",
+    from: '      if (!checksRun(ns.confidence) && !ownerForced) {',
+    to: '      if (!checksRun(ns.confidence)) {',
     why: 'C168 as found: after the owner\'s forced batch fails, the run halts low-confidence again instead of resuming the verb, serial and with lanes',
-    killed_by: [/the owner's --next verify on a MEDIUM request whose batch fails resumes the requesting verb/, /a forced MEDIUM batch that ends with no evidence resumes/, /`--lane A --next verify` on a MEDIUM request whose batch fails resumes/],
+    killed_by: [/the owner's --next verify on a LOW request whose batch fails resumes the requesting verb/, /a forced LOW batch that ends with no evidence resumes/, /`--lane A --next verify` on a LOW request whose batch fails resumes/],
   },
 ];
