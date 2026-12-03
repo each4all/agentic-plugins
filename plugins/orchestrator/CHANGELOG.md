@@ -18,6 +18,14 @@
 - `VALID_HOOK_EVENTS` extended with `archived` for the macro auto-archive host_history event and `checkpointed` for macro checkpoints.
 - `tests/orchestrator/test-stop-archive.mjs`, `test-finalize.mjs`, `test-abort.mjs` new test files; `test-state.mjs`, `test-discover-engineer.mjs`, `test-hooks.mjs`, `tests/plugin-shape/test-orchestrator-plugin.mjs` extended.
 
+## [0.45.0](https://github.com/each4all/agentic-plugins/compare/plugin-orchestrator-v0.44.3...plugin-orchestrator-v0.45.0) (2026-12-03)
+
+
+### Features
+
+* **orchestrator:** carry the critique's deferred known limits in the landing pull request body ([#1119](https://github.com/each4all/agentic-plugins/issues/1119)) ([8b24dbc](https://github.com/each4all/agentic-plugins/commit/8b24dbc470452549be0d3b9c76f27d25c7ac9eea))
+* **orchestrator:** let autopilot proceed at MEDIUM confidence on settled evidence ([#1117](https://github.com/each4all/agentic-plugins/issues/1117)) ([e85f93e](https://github.com/each4all/agentic-plugins/commit/e85f93e1c2fd07916cd9757d230416ee542171a5))
+
 ## [0.44.3](https://github.com/each4all/agentic-plugins/compare/plugin-orchestrator-v0.44.2...plugin-orchestrator-v0.44.3) (2026-12-02)
 
 
