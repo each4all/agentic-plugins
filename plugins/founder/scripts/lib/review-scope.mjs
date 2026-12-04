@@ -589,6 +589,7 @@ export function validateLedger(ledger, workflowId) {
       || !DISPOSITIONS.includes(x.disposition) || !isList(x.targeted_by) || !Array.isArray(x.history)
       || (x.defer_reason !== undefined && typeof x.defer_reason !== 'string')
       || (x.veto !== undefined && typeof x.veto !== 'boolean') || (x.conflict !== undefined && typeof x.conflict !== 'boolean')
+      || (x.deferred_at_cap !== undefined && x.deferred_at_cap !== true)
       || !x.history.every((h) => isObject(h) && Number.isInteger(h.generation) && typeof h.verdict === 'string')) throw bad(`findings[${i}] is malformed`);
   });
   ledger.refines.forEach((r, i) => {
@@ -626,7 +627,10 @@ export function generationRound(ledger, id) {
 
 /** The round the next critique of `ledger` opens in. */
 export function nextRound(ledger) {
-  return closedGenerations(ledger).length + 1;
+  // One past the last closed critique's round: a critique that closed two
+  // generations (a review dispatched again, C2-F2) is one round. A ledger an
+  // earlier release wrote, with no stored rounds, counts its closed ones.
+  return closedGenerations(ledger).reduce((m, g) => Math.max(m, generationRound(ledger, g.id)), 0) + 1;
 }
 
 /**
@@ -650,9 +654,23 @@ function higher(a, b) {
  * did not report it, or none yet) is not recurring.
  */
 export function recurringFindings(ledger) {
+  const recurred = new Set(recurredFindings(ledger));
+  return ledger.findings.filter((f) => isBlocking(f) && recurred.has(f.id)).map((f) => f.id);
+}
+
+/**
+ * ADR-0072 Decision 2, item 2 — every finding that recurred, whatever its
+ * severity and disposition now: a refine attempt targeted it, and a critique
+ * closed after that attempt judged it unresolved. The cap never defers such a
+ * finding, nor lets the loop end past it, though a later critique reported it
+ * at a lower severity or outside its passages (left open): only the owner's
+ * critique-cap gate ends it. recurringFindings is the blocking subset, the
+ * refine's gate.
+ */
+export function recurredFindings(ledger) {
   const after = new Map(ledger.refines.map((r) => [r.attempt, r.after_generation ?? 0]));
   const judgedAfter = (f, attempt) => f.history.some((h) => h.verdict === 'unresolved' && h.generation > (after.get(attempt) ?? Infinity));
-  return ledger.findings.filter((f) => isBlocking(f) && f.targeted_by.some((a) => judgedAfter(f, a))).map((f) => f.id);
+  return ledger.findings.filter((f) => f.targeted_by.some((a) => judgedAfter(f, a))).map((f) => f.id);
 }
 
 // The verdicts that judge a target: a critique's resolution or rejection, or
@@ -725,7 +743,12 @@ export function openGeneration(ledger, fields, now) {
   const next = structuredClone(ledger);
   for (const g of next.generations) if (g.state === 'open') g.state = 'abandoned';
   const id = next.generations.reduce((m, g) => Math.max(m, g.id), 0) + 1;
-  const round = nextRound(next);
+  // C2-F2 — a generation opened again in the same critique run (a review
+  // dispatched again after its peer failed: the same critique entries as the
+  // last closed generation) is that critique's, in its round, never the next.
+  const lastClosed = closedGenerations(next).at(-1);
+  const sameRun = lastClosed !== undefined && lastClosed.critique_entries === (fields.critiqueEntries ?? 0) && (fields.critiqueEntries ?? 0) > 0;
+  const round = sameRun ? generationRound(next, lastClosed.id) : nextRound(next);
   next.generations.push({
     id,
     mode: fields.mode,
@@ -809,13 +832,15 @@ function checkFindingsInput(input, ledger) {
  * a missing, duplicated or contradictory one leaves it open, and a prior open
  * finding it neither targeted nor judged stays open, and so does one it judged
  * resolved that lies in no passage (it did not read that text). A full critique reviews
- * the whole deliverable: a prior finding it does not report again is resolved.
- * A partial one (another profile) judges what it reports and resolves nothing
+ * the whole deliverable: a prior finding it does not report again is resolved,
+ * except at the cap a CRITICAL, a vetoed or contested finding and one that
+ * recurred, which stay as they were, and there a CRITICAL is never lowered
+ * (C4-F1). A partial one (another profile) judges what it reports and resolves nothing
  * else. A finding's severity follows the latest judgment, except that a
  * critique narrower than full never lowers a CRITICAL or MAJOR, and an
  * ambiguous judgment (references that disagree) takes the highest.
  */
-export function closeGeneration(ledger, id, input, now) {
+export function closeGeneration(ledger, id, input, now, { atCap = false } = {}) {
   const next = structuredClone(ledger);
   const gen = next.generations.find((g) => g.id === id);
   if (!gen || gen.state !== 'open') {
@@ -865,7 +890,10 @@ export function closeGeneration(ledger, id, input, now) {
     const reported = references.map((r) => r.severity).filter((s) => s !== undefined);
     if (reported.length > 0) {
       const ambiguous = references.length > 1 && (verdicts.size > 1 || new Set(reported).size > 1);
-      const keep = ambiguous || (gen.mode !== 'full' && BLOCKING_SEVERITIES.includes(finding.severity));
+      // At the cap (C4-F1) a CRITICAL is never lowered: reported as a MAJOR it
+      // would be swept into the known limits below, past the owner gate.
+      const keep = ambiguous || (gen.mode !== 'full' && BLOCKING_SEVERITIES.includes(finding.severity))
+        || (atCap && finding.severity === 'CRITICAL');
       finding.severity = keep ? reported.reduce(higher, finding.severity) : reported.at(-1);
     }
     if (typeof last.location === 'string') finding.location = last.location;
@@ -891,6 +919,14 @@ export function closeGeneration(ledger, id, input, now) {
   };
 
   const targets = new Set(gen.targets);
+  // C4-F1 — at the cap a full critique resolves nothing the gate protects by
+  // leaving it out: a CRITICAL, a finding flagged veto or conflict, or one
+  // that recurred stays as it was (open, or left open) until a critique judges
+  // it resolved, so the owner gate still sees it. Judged before this close
+  // adds any verdict.
+  const recurredPrior = atCap ? new Set(recurredFindings(next)) : new Set();
+  const gated = (f) => (f.disposition === 'open' || f.disposition === 'left-open')
+    && (f.severity === 'CRITICAL' || f.veto === true || f.conflict === true || recurredPrior.has(f.id));
   // `mustBeSingle` marks a target: one the refine aimed at, so the scoped
   // critique reads it whatever its place.
   for (const finding of next.findings) {
@@ -898,6 +934,8 @@ export function closeGeneration(ledger, id, input, now) {
     if (references) {
       flag(finding, references);
       judge(finding, references, { mustBeSingle: targets.has(finding.id) });
+    } else if (gen.mode === 'full' && atCap && gated(finding)) {
+      finding.history.push({ generation: id, verdict: 'not-reported-protected' });
     } else if (gen.mode === 'full' && finding.disposition !== 'resolved' && finding.disposition !== 'deferred') {
       // A deferred finding a critique does not report stays the known limit
       // it was deferred as (C176): not reporting it is no evidence it is gone.
@@ -957,6 +995,9 @@ export function closeGeneration(ledger, id, input, now) {
     if (finding !== undefined && finding.disposition === 'deferred') finding.disposition = 'open';
   }
   const recurringBefore = new Set(recurringFindings(next));
+  // At the cap a recurred finding is never swept, left open or reported at a
+  // lower severity included (recurredFindings).
+  const recurredBefore = new Set(recurredFindings(next));
   const deferredNow = [];
   const refused = [];
   for (const [fid, references] of refs) {
@@ -966,23 +1007,27 @@ export function closeGeneration(ledger, id, input, now) {
       if (finding !== undefined && finding.disposition !== 'deferred') {
         delete finding.defer_reason;
         delete finding.deferred_in;
+        delete finding.deferred_at_cap;
       }
       continue;
     }
     if (finding === undefined || finding.disposition !== 'open') continue;
     const severities = new Set(references.map((r) => r.severity ?? finding.severity));
     let reason = null;
-    if (round < DEFERRAL_ROUND) reason = 'round';
+    // At the cap (ADR-0072 Decision 2, item 1) neither the round nor an
+    // ambiguous judgment holds a MAJOR back: the sweep below defers it.
+    if (round < DEFERRAL_ROUND && !atCap) reason = 'round';
     else if (finding.severity === 'CRITICAL') reason = 'critical';
     else if (finding.severity !== 'MAJOR') reason = 'not-major';
     else if (recurringBefore.has(fid)) reason = 'recurring';
     else if (finding.veto === true) reason = 'veto';
     else if (finding.conflict === true) reason = 'conflict';
-    else if (asked.length !== references.length || references.some((r) => r.verdict === 'resolved') || severities.size > 1) reason = 'ambiguous';
+    else if (!atCap && (asked.length !== references.length || references.some((r) => r.verdict === 'resolved') || severities.size > 1)) reason = 'ambiguous';
     if (reason !== null) {
       refused.push({ id: fid, reason });
       delete finding.defer_reason;
       delete finding.deferred_in;
+      delete finding.deferred_at_cap;
       continue;
     }
     finding.disposition = 'deferred';
@@ -990,6 +1035,35 @@ export function closeGeneration(ledger, id, input, now) {
     finding.deferred_in = id;
     deferredNow.push(fid);
   }
+
+  // ADR-0072 Decision 2, item 1 — a critique at its cap (under an autopilot
+  // run, the workflow's round count with the owner's grants: the caller
+  // judges it) defers every MAJOR still open, whatever its path: one carried
+  // from an earlier close that this one did not report, one judged
+  // ambiguously, one left open outside a scoped critique's passages. Its
+  // severity is kept, and its known limit is the deferral a reference asked
+  // for, else one drawn from the finding. A CRITICAL, a recurring finding and
+  // one flagged veto or conflict are never deferred: they stay open, and the
+  // critique ends on the owner gate critique-cap.
+  const deferredAtCap = [];
+  if (atCap) {
+    for (const finding of next.findings) {
+      if (finding.disposition !== 'open' && finding.disposition !== 'left-open') continue;
+      if (finding.severity !== 'MAJOR' || recurredBefore.has(finding.id) || finding.veto === true || finding.conflict === true) continue;
+      const asked = (refs.get(finding.id) ?? []).filter((r) => r.defer !== undefined).at(-1);
+      finding.disposition = 'deferred';
+      finding.defer_reason = asked !== undefined ? asked.defer.trim() : capLimit(finding);
+      finding.deferred_in = id;
+      if (!deferredNow.includes(finding.id)) deferredNow.push(finding.id);
+    }
+    // Every deferral this close made is one made at the cap. The ledger keeps
+    // that fact on the finding (`deferred_at_cap`), so a critique run whose
+    // outcome was never recorded (its peer failed after this close) still
+    // reads it as deferred at the cap when a later close carries it.
+    deferredAtCap.push(...deferredNow);
+    for (const fid of deferredNow) byId.get(fid).deferred_at_cap = true;
+  }
+  const refusedNow = refused.filter((r) => !deferredAtCap.includes(r.id));
 
   gen.state = 'closed';
   gen.closed_at = now;
@@ -1003,16 +1077,35 @@ export function closeGeneration(ledger, id, input, now) {
       converged: carry.length === 0,
       carry,
       left_open: next.findings.filter((f) => f.disposition === 'left-open').map((f) => f.id),
-      left_open_now: leftOpen,
+      left_open_now: leftOpen.filter((fid) => byId.get(fid)?.disposition === 'left-open'),
       recurring: recurringFindings(next),
       resolved,
       new: added,
       round,
       deferred: next.findings.filter((f) => f.disposition === 'deferred').map((f) => f.id),
       deferred_now: deferredNow,
-      deferral_refused: refused,
+      deferral_refused: refusedNow,
+      at_cap: atCap,
+      deferred_at_cap: deferredAtCap,
     },
   };
+}
+
+// A known limit holds one line of at most 2000 characters (the critique
+// outcome's rule, lib/critique-outcome.mjs).
+const CAP_LIMIT_MAX = 2000;
+
+/**
+ * The known limit of a MAJOR the cap defers with no deferral asked for: the
+ * finding's location and text on one line, control characters and runs of
+ * blanks collapsed, cut to the outcome's 2000 characters.
+ */
+export function capLimit(finding) {
+  const oneLine = (t) => String(t ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const where = oneLine(finding.location);
+  const text = oneLine(finding.text) || `finding ${finding.id}`;
+  const line = `Deferred at the critique cap: ${where === '' ? '' : `${where}: `}${text}`;
+  return line.length <= CAP_LIMIT_MAX ? line : `${line.slice(0, CAP_LIMIT_MAX - 1)}…`;
 }
 
 /**
