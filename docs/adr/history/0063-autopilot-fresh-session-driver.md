@@ -1909,3 +1909,122 @@ enums and reason codes from; it wins on any drift until this ADR is Accepted.
 Citations are `path:line` at agentic-plugins 68438b9e (re-verified 2026-09-29;
 the draft was written at 1346e36).
 -->
+
+## Amendment 2026-12-04 — confidence below HIGH and the critique cap (ADR-0072)
+
+[ADR-0072](../0072-engineer-gate-rescoping.md) (Accepted 2026-12-02)
+changed when two of D4's halts fire, and its Decisions 1 and 2 shipped in
+the orchestrator (#1117, #1119) and the three personas (2026-12-04). This
+folds them into D4; the gates, their enum and the owner's exits keep their
+shape. The status of each decision is unchanged.
+
+**Decision 1, confidence below HIGH.** The halt table's `low-confidence` row
+read:
+
+> | `low-confidence` | `next_step.confidence` is MEDIUM or LOW |
+
+It now names the two `MEDIUM` cases that durable evidence settles, and a new
+paragraph after the table, **Confidence below HIGH**, states them: a
+`verify` request at `MEDIUM` runs its checks (the driver's own, with no LLM,
+writing nothing to the tree), its `on_pass` judged at its own confidence
+after the batch; and a `commit`, or a `done` over a changed tree, at
+`MEDIUM` is dispatched when the commit gate holds affirmatively and the
+subtask's current critique outcome reviewed the tree the suite passed on and
+left nothing CRITICAL or MAJOR open. `LOW` still halts (unless the owner's
+forced `verify` authorized its request, the C168 continuation), and `MEDIUM`
+still halts for a verb; an owner decision halts on its own code first. The reason is ADR-0072's Context: in
+the C184 run, interventions 5 and 6 asked the owner to confirm what a clean
+critique and a passing whole-suite batch had already settled. The parts the
+implementation made binding (the critique outcome must be current and name
+its reviewed tree, which must equal the tree the suite passed on; a run with
+lanes carries the outcome to the commit's admission and decides again if it
+changed) are stated in the paragraph. D3's step table, whose
+`/engineer:commit` row read `next_step.kind ∈ {commit, done}`,
+`confidence=HIGH`, adds `MEDIUM` when evidence already settled it. The `decide` (R4) rule, `next_step.confidence < HIGH → halt`, is unchanged:
+decide's next step is a verb.
+
+**Decision 2, the critique cap.** § Critique convergence's opening paragraph
+read, after its deferral rule:
+
+> A subtask also gets a cap of critique rounds, 3 by default: a
+> critique at the cap with nothing CRITICAL or MAJOR open proceeds to the
+> commit; one that is not clean parks only its lane on the owner gate
+> `critique-cap`, and the owner decides.
+
+It now defers every MAJOR still open at the cap, whatever its path, its
+severity kept, and proceeds as a clean critique does; only a CRITICAL, a
+recurring, a peer-contested or a veto finding open at the cap parks the lane
+on `critique-cap`, and so may a review at the cap that vouches for nothing
+(its peer failed, or it launched no peer for a reason other than local-only),
+unless it is dispatched again. The deferred findings travel with the change, in the
+commit body (one line each, written by the Phase 7 driver from the durable
+record) and in the landing pull request's body (`land-prepare`). The reason
+is ADR-0072's Context: interventions 3 and 4 each granted a round that found
+an edge case the previous fix had made, and the owner rule of 2026-10-25
+already says a rare finding past that point is a limit to document.
+
+In *The limit*, the sentence that `finish-verb` "refuses a next step that
+goes on past the critique (any verb, or a verify request whose `on_pass` is
+one), naming `OWNER_GATE=critique-cap`" now judges the findings: at the cap a
+next step that starts another round is refused, and one that ends the loop
+is refused while a protected finding is open (naming the gate), while a
+MAJOR is open and not deferred, or when no findings can be read, so a commit,
+or a request whose `on_pass` is commit, cannot pass a protected finding.
+`finish-verb`'s check before any write judges only the next step (it is
+given no findings, `assertCritiqueCap`); the findings are judged in its
+locked write and, before settle, by the finalize's `critique-cap-check`,
+given the findings and, in the verify form, the request. Each refusal names
+its way out, and not every one is the gate: a run not yet ended or unreadable
+is collected and the block run again, and a review that vouches for nothing
+may be dispatched again (`critiqueCapRefusal`). The C176 known limit that a
+critique at the cap whose peer failed "ends on `critique-cap` (the owner
+grants a round)" now adds "or dispatches the review again".
+The replaced text also called settle the finalize's first write and said a
+refusal writes nothing; the outcome preflight before the cap check
+(`critique-outcome-check`) may already have registered a never-launched
+run's attempt and kept the marks a findings file submits, so the amended
+text says a cap refusal leaves the run unsettled and no next step recorded,
+and names that preflight's writes.
+*The deferral round* gains the stable ids a code deliverable's note lists at
+the cap; *Deferral in the ledger* gains the cap's sweep (carried, ambiguous
+and left-open MAJORs deferred, protected findings left as they were, a
+CRITICAL never lowered); *The owner's exits* notes that the owner now meets
+`critique-cap` for findings deferral never takes and for a review at the
+cap that vouches for nothing (which may instead be dispatched again). The count, the limit
+of 3, the deferral rule before the cap and the owner's exits are unchanged.
+
+The replaced sentences of *The limit* read:
+
+> Only an
+> autopilot run enforces it: `finish-verb` refuses a next step that goes on
+> past the critique (any verb, or a verify request whose `on_pass` is one),
+> naming `OWNER_GATE=critique-cap`, before any write and again in its locked
+> write, and the critique's finalize asks the same before settle, its first
+> write (`state.mjs critique-cap-check` for the verb form,
+> `verify-request-check` for a request's `on_pass`), both read-only, so a
+> critique at the cap stops with nothing written and ends on its gate;
+
+and the end of *The deferral round* read:
+
+> and the deferral is applied
+> in the critique's note (`### Known limits (deferred)`) by the runbook, not
+> by code; the cap still bounds the loop in code.
+
+The fold also states, where a reader of D4 would otherwise miss them, what
+the implementation made binding around the two decisions: in **The commit
+gate** (D3), that its resume of the last verb is for a commit at `HIGH`,
+since one at `MEDIUM` without the suite's evidence halts `low-confidence`;
+in **Confidence below HIGH**, that the rule judges a fresh decision only (an
+interrupted commit first admitted at `MEDIUM` is recovered on the commit
+gate's rules, a known limit of #1117), and that an `owner-decision` step and
+a `verify` request in a run offering no verification halt on their own codes
+first; in D3a, how the deferred list reaches the landing pull request and the
+refusals `land-prepare` holds (#1119); in § Document deliverables, that at
+the cap a full critique does not resolve a CRITICAL, recurring, `veto` or
+`conflict` finding it leaves out (its sentence read "a prior finding it does
+not report again is resolved (a deferred one excepted, § Critique
+convergence)"); and in § Critique convergence, that a review at the cap that
+vouches for nothing also ends on `critique-cap` (or is dispatched again), and
+that an owner gate already set ends the critique first. ADR-0072's own text
+(its Context and Consequences, which describe the rules before it) is left
+as accepted.
