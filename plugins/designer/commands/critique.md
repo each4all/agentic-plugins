@@ -775,6 +775,7 @@ CLOSE_RC=1
 if [ -n "$ACTIVE" ]; then
   node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" critique-close \
     --workflow-path "$ACTIVE" --repo-root "$REPO_ROOT" \
+    --host "${AGENTIC_HOST:-claude}" \
     --ledger '<ledger from critique-scope>' \
     --generation '<generation from critique-scope>' \
     --findings-file "$TEXT_DIR/findings.json" \
