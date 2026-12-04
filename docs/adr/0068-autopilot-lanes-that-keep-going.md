@@ -15,8 +15,10 @@ amendments of 2026-10-27 (impl-hold's critique rounds), and the owner's
 decisions C178 (verification policy) and C175 (temporary files and run
 retention), both 2026-11-10, and the cascade of ADR-0059 Decisions 9 and 10
 into Decision 2, item 12 and Decision 5, item 13 (2026-11-27, the persona
-runbooks release their directories); each item an amendment changed carries
-its dated marker. Decision 3's stall detector ships log-only: switching it on is the
+runbooks release their directories), and by
+[ADR-0072](0072-engineer-gate-rescoping.md) Decision 1 (2026-12-04, a
+verification request at `MEDIUM` runs its checks); each item an amendment
+changed carries its dated marker. Decision 3's stall detector ships log-only: switching it on is the
 owner's review, not yet recorded (Decision 3, item 8).
 
 Decision 3, item 6, its clause that both macOS fingerprint readers compare a
@@ -2256,8 +2258,12 @@ on Claude (ADR-0063 D9), once the driver offers it (item 11).
    data (test file paths, mutation spec paths, case ids), each checked
    against the tested tree or its alphabet; the step that follows a batch
    that passed (`on_pass`, a next step as today); and a confidence, to which
-   ADR-0063 D4's rules apply: below `HIGH` it halts `low-confidence` before
-   anything runs. No argument is a shell word, and no text a peer, a person
+   ADR-0063 D4's rules apply: at `LOW` it halts `low-confidence` before
+   anything runs, unless the owner's forced `verify` authorized its batch
+   (the C168 continuation of this item); at `MEDIUM` its checks run as at `HIGH`, since they are the
+   driver's own and decide nothing the owner would, and `on_pass` keeps its
+   own confidence, judged after the batch by the same rules (ADR-0072
+   Decision 1, item 1). *Amended 2026-12-04 (ADR-0072 Decision 1): [history](history/0068-autopilot-lanes-that-keep-going.md#amendment-2026-12-04--a-request-at-medium-runs-its-checks-adr-0072).* No argument is a shell word, and no text a peer, a person
    or the model wrote becomes one: a check never runs peer or user text. An
    argument that is not a path in the tree, is not in its alphabet or begins
    with `-` is refused at the write. *Amended 2026-10-20 (left to the
@@ -2274,13 +2280,15 @@ on Claude (ADR-0063 D9), once the driver offers it (item 11).
    request-time cap: the driver's refusal of the batch is what it meets.
    *Amended 2026-11-10 (C178): [history](history/0068-autopilot-lanes-that-keep-going.md#amendment-2026-11-10--verification-policy-c178).*
 
-   **The owner's forced step below `HIGH`.** The owner's forced `verify`
-   step authorizes running that request's checks and resuming its requesting
+   **The owner's forced step below `HIGH`.** Since a request at `MEDIUM`
+   runs its checks unforced (above), the authorization this gives matters
+   only for a request at `LOW`; the owner's own rerun of a pending request
+   stays available at any confidence. The owner's forced `verify` step authorizes running that request's checks and resuming its requesting
    verb. The authorization is bound to the workflow, to the request id, and
    to the batches the driver's own verification journal started for it
    (driver metadata, never the persona's record, which a worker can write): a
    batch the forced step starts, restarts or continues is marked forced, and
-   a later look below `HIGH` takes the resume rule for that request (item 6)
+   a later look at `LOW` takes the resume rule for that request (item 6)
    when the journal's walk back from the last batch it started for the
    request, which the record must name, reaches a forced start through
    continuations of that request and subtask. A restart continues nothing,
@@ -2290,13 +2298,16 @@ on Claude (ADR-0063 D9), once the driver offers it (item 11).
    same way: the owner forces the request again. Short of the resume rule,
    such a look goes on as at `HIGH`, to the verification step, which ends an
    open batch, continues one cut short, or answers a pass the driver
-   journalled before the record took it; a request below `HIGH` that the
+   journalled before the record took it; a request at `LOW` that the
    owner has not forced still halts before anything runs. The authorization ends when the request is
    replaced, answered (its `on_pass` the next step) or set aside (a
    `verify-batch-restart` of a record the journal does not hold whole); a
    replacement request, an instruction's step and another lane never inherit
-   it, and `on_pass` keeps its own confidence: after a pass, a `MEDIUM`
-   `on_pass` still halts and a `HIGH` one is dispatched. A step below `HIGH` that is not
+   it, and `on_pass` keeps its own confidence: once the driver has validated
+   the pass, `on_pass` goes through ADR-0063 D4's next-step rules as any
+   next step does. A `HIGH` one is dispatched and a `LOW` one halts; a
+   `MEDIUM` one is dispatched only when it is a `commit`, or a `done` over a
+   changed tree, that evidence already settled, and halts otherwise. A step at `LOW` that is not
    the owner's runs nothing unless the authorization covers the record's
    latest batch; it halts `low-confidence`, writing nothing. Every plan such a step makes is held to the
    authorization's end, the plan made after it ends an open batch, when it
@@ -2305,7 +2316,7 @@ on Claude (ADR-0063 D9), once the driver offers it (item 11).
    that yields before its batch starts journals nothing, so a relaunch halts
    again, and a journal written before this rule marks no batch. A worker
    that forges journal lines is outside this model (item 14).
-   *Amended 2026-11-03 (C168): [history](history/0068-autopilot-lanes-that-keep-going.md#implementation-note-2026-11-03--c168-the-owners-forced-verification-step-below-high).*
+   *Amended 2026-11-03 (C168): [history](history/0068-autopilot-lanes-that-keep-going.md#implementation-note-2026-11-03--c168-the-owners-forced-verification-step-below-high).* *Amended 2026-12-04 (ADR-0072 Decision 1, a request at `MEDIUM` needs no forcing): [history](history/0068-autopilot-lanes-that-keep-going.md#amendment-2026-12-04--a-request-at-medium-runs-its-checks-adr-0072).*
 
 3. **The allow-list is the repository's declaration, read from the run's
    baseline.** A file committed to the repository declares each check kind:
@@ -2639,7 +2650,12 @@ on Claude (ADR-0063 D9), once the driver offers it (item 11).
       sentence after its command that tells it to end with the verify form,
       the suite named, `on_pass` commit; a second such resume on the same
       tree halts the lane `no-progress`. `done` over a tree with no change
-      only closes the workflow and needs none;
+      only closes the workflow and needs none. That resume is for a step
+      recorded at `HIGH`: one recorded at `MEDIUM` runs only on the suite's
+      evidence and a clean critique of the same tree, so without them it
+      halts `low-confidence` before this gate (ADR-0063 D4, Confidence below
+      HIGH), and a `done` at `MEDIUM` over a tree with no change halts there
+      too;
     - *the owner's forced `--next /engineer:commit`:* refused, naming the way
       out (force the verb); with lanes it is judged at each decision, on the
       lane's own tree; the check made as the run starts cannot judge it,
@@ -2679,6 +2695,7 @@ on Claude (ADR-0063 D9), once the driver offers it (item 11).
     commit, and the run decides); the resumed
     verb, usually a critique, counts as a critique round of ADR-0063's cap.
     *Amended 2026-11-10 (C178, the commit gate): [history](history/0068-autopilot-lanes-that-keep-going.md#amendment-2026-11-10--verification-policy-c178).*
+    *Amended 2026-12-04 (ADR-0072 Decision 1, a step at `MEDIUM` halts before the gate's resume): [history](history/0068-autopilot-lanes-that-keep-going.md#amendment-2026-12-04--a-request-at-medium-runs-its-checks-adr-0072).*
 
 13. **Temporary files and run retention.** A runbook's directories are
     bounded by where they are made, the step's or the check's `TMPDIR`
@@ -4407,3 +4424,4 @@ The records behind this decision, in [the history file](history/0068-autopilot-l
 - 2026-11-10, amendment: [Amendment 2026-11-10 — temporary files and run retention (C175)](history/0068-autopilot-lanes-that-keep-going.md#amendment-2026-11-10--temporary-files-and-run-retention-c175)
 - 2026-11-17, superseded text: [Superseded text 2026-11-17 — the Status section before the ADR-0070 migration](history/0068-autopilot-lanes-that-keep-going.md#superseded-text-2026-11-17--the-status-section-before-the-adr-0070-migration)
 - 2026-11-27, amendment: [Amendment 2026-11-27 — the persona runbooks release their directories](history/0068-autopilot-lanes-that-keep-going.md#amendment-2026-11-27--the-persona-runbooks-release-their-directories)
+- 2026-12-04, amendment: [Amendment 2026-12-04 — a request at MEDIUM runs its checks (ADR-0072)](history/0068-autopilot-lanes-that-keep-going.md#amendment-2026-12-04--a-request-at-medium-runs-its-checks-adr-0072)

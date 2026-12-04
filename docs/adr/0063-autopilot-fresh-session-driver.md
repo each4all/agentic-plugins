@@ -7,8 +7,9 @@ Accepted (2026-09-29, owner decision). Amended since by
 [ADR-0068](0068-autopilot-lanes-that-keep-going.md) (2026-10-19 and
 2026-10-20, accepted 2026-10-20) and the owner's review decisions C105,
 C136, C127 and C123 (2026-10-13), C120 and C123 (2026-10-14), C176
-(2026-11-09) and C178 (2026-11-10); each item an amendment changed carries
-its dated marker. Two clauses rest on Proposed decisions and say so where
+(2026-11-09) and C178 (2026-11-10), and by
+[ADR-0072](0072-engineer-gate-rescoping.md) Decisions 1 and 2 (2026-12-04);
+each item an amendment changed carries its dated marker. Two clauses rest on Proposed decisions and say so where
 they stand: D4's review binding (ADR-0069 Decisions 3 and 4) and D5's model
 plan (ADR-0071).
 
@@ -283,7 +284,7 @@ One **step** = one command executed in one fresh `claude` process.
 |---|---|---|
 | `/orchestrator:next` | macro approved, a subtask is ready, no active engineer child (with lanes, [ADR-0067](0067-autopilot-worktree-lanes-and-proposals.md) Decision 6: none on that subtask, which gets its own lane; *Amended 2026-10-08 (ADR-0067): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-10-08--worktree-lanes-adr-0067).*) | dispatch + the subtask's first verb in the same process (ADR-0019 §1 requires the exports + Phase 0 + Phase 4 in one process) |
 | `/engineer:<verb>` | active engineer child with `next_step.kind=verb`, `confidence=HIGH` | reattaches (append-on-resume) |
-| `/engineer:commit` | `next_step.kind ∈ {commit, done}`, `confidence=HIGH` | New verb-chain commit surface (Q1, D2; plugin change spec §1.8). `done` routes here too: with nothing staged it archives the workflow instead of committing (the no-changes close). It lands together with "autopilot verbs skip `set-terminal`". |
+| `/engineer:commit` | `next_step.kind ∈ {commit, done}`, `confidence=HIGH`, or `MEDIUM` when evidence already settled it (D4, Confidence below HIGH; *Amended 2026-12-04 (ADR-0072 Decision 1): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072).*) | New verb-chain commit surface (Q1, D2; plugin change spec §1.8). `done` routes here too: with nothing staged it archives the workflow instead of committing (the no-changes close). It lands together with "autopilot verbs skip `set-terminal`". |
 | `/orchestrator:done <id>` | a committed subtask whose PR has merged (`state.mjs resolve-landing` ok), or `--no-commit` after a no-changes close | records completion (ADR-0062); successors unblock (D3a) |
 | `/orchestrator:finalize` | every subtask `completed` (none deferred/abandoned) | terminal close |
 
@@ -362,6 +363,9 @@ forced commit is refused the same way, and an interrupted commit is taken up
 only on the content it was admitted on. The rule, its routes, its records
 and its limits are ADR-0068's (Amendment 2026-11-10, rule 4). The resumed
 verb is usually a critique, and counts as a round of the critique cap (D4). *Amended 2026-11-10 (C178, the commit gate): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-11-10--the-commit-gate-c178).*
+That resume is for a commit recorded at `HIGH`: one recorded at `MEDIUM`
+without the suite's evidence never reaches it, and halts `low-confidence`
+(D4, Confidence below HIGH). *Amended 2026-12-04 (ADR-0072 Decision 1): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072).*
 
 **Postconditions.** Each step has one beyond "something changed": a dispatch
 leaves the subtask in progress with an active child; a commit archives,
@@ -419,6 +423,12 @@ halt. *Amended 2026-11-04 (C163, a verb step's evidence): [history](history/0063
 
 The owner lands the work, and the driver records the landing and waits for it.
 ADR-0062 is unchanged.
+The landing pull request carries the findings a critique deferred at its cap
+(§ Critique convergence), read only through the persona's own reader
+(`state.mjs critique-outcome`): `land-prepare` reconciles that one section in
+the body it opens, is given or reuses, refuses `--execute` before any write
+when the record cannot be read, and prints no merge command for a pull
+request whose body does not carry the recorded list. *Amended 2026-12-04 (ADR-0072 Decision 2, item 3): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072).*
 - **Landing check.**
   - For every `in_progress` subtask whose engineer workflow is archived with its
     terminal marker set, the observer runs `git fetch origin <integration branch>`
@@ -534,7 +544,7 @@ view is:
 |---|---|
 | `owner-choice` | entry-brief `owner-choice-required`, `indeterminate` or `no-branch-context`, or a lead command outside the allowlist (e.g. `/orchestrator:plan`, `/runtime:context status --slot` when nothing else leads) |
 | `awaiting-owner:<gate>` | `awaiting_owner.gate` is set |
-| `low-confidence` | `next_step.confidence` is MEDIUM or LOW |
+| `low-confidence` | `next_step.confidence` is LOW, except a `verify` request whose batch the owner's forced `verify` authorized; or MEDIUM, except a `verify` request and a `commit` (or `done` over a changed tree) that evidence already settled (§ Confidence below HIGH, below). *Amended 2026-12-04 (ADR-0072 Decision 1): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072).* |
 | `owner-decision` | `next_step.kind=owner-decision` |
 | `plan-unapproved` | `plan_approval` missing, pending, or hash mismatch |
 | `awaiting-landing` | committed subtasks wait for their PRs to merge, and nothing else is dispatchable (D3a) |
@@ -547,6 +557,45 @@ view is:
 | `budget` | the iteration or cost cap reached, or a rate-limit window that throttles new lanes with no reset time while nothing runs to refresh it ([ADR-0067](0067-autopilot-worktree-lanes-and-proposals.md) Decision 6); there is no time cap and no deadline. *Amended 2026-10-13 (C105): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-10-13--bounds-and-the-report-close-c105-c136-c127-c123).* |
 | `version-drift` | installed plugin versions changed since the run started, or the content of a loaded plugin or a pinned script root did ([ADR-0067](0067-autopilot-worktree-lanes-and-proposals.md) Decision 8) *Amended 2026-10-08 (ADR-0067): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-10-08--worktree-lanes-adr-0067).* |
 | `interrupted` | SIGINT/SIGTERM from the owner |
+
+**Confidence below HIGH.** After the halts that come first (below), `LOW`
+halts `low-confidence`, except for a request whose batch the owner's forced
+`verify` authorized. `MEDIUM` halts it for a verb, and is dispatched without the halt
+in exactly two cases, each judged from durable state the driver already
+reads, never from the worker's report or its prose:
+
+1. *A verification request.* A `verify` request at `MEDIUM` runs its checks
+   as one at `HIGH` does: they are the driver's own, run with no LLM and
+   writing nothing to the tree (ADR-0068 Decision 5), so running them decides
+   nothing the owner would. A pass makes the request's `on_pass` the next
+   step, judged at its own confidence by these same rules; a batch stopped
+   by `stop`, a hold, a drain or the driver's end leaves the request to run
+   when it is next taken up; any other end resumes the requesting verb
+   (ADR-0068 Decision 5, items 6 and 7).
+2. *A commit evidence already settled.* `commit`, or `done` over a tree with
+   a change, at `MEDIUM` is dispatched only when the commit gate holds
+   affirmatively (a run that offers verification over a declared
+   `test-suite` kind, and a batch that passed the whole suite on the lane's
+   tree as it is) and the subtask's critique outcome is current, names the
+   tree it reviewed, that tree is the one the suite passed on, and it left
+   nothing CRITICAL or MAJOR open (a deferred finding is not open). Any part
+   missing (no verification offered, no declared suite, no outcome, one an
+   older persona carries unread, one not current) keeps the halt, naming the
+   part. The review gate and the commit gate apply after it as at `HIGH`.
+   With lanes the commit carries the outcome it was decided on to its
+   admission, which decides again when the lane's fresh look shows that
+   outcome changed, stale or no longer clean. A `done` over a tree with no
+   change is not in this case, and keeps the halt. The rule judges a fresh
+   decision only: an interrupted commit first admitted at `MEDIUM` is taken
+   up on the commit gate's recovery rules, without judging the critique
+   outcome again (a known limit of #1117).
+
+Other halts come first, whatever the confidence: an `owner-decision` next
+step halts `owner-decision`, and a `verify` request in a run that offers no
+verification halts `owner-choice`, run-wide (ADR-0068 Decision 5). At `LOW`
+the owner's forced `verify` authorizes that request's batch (ADR-0068
+Decision 5, item 2, the C168 continuation). Every owner gate, the review gate, `no-progress` and the landing refusals
+stand, and the owner's forced step keeps its grammar and reach. *Amended 2026-12-04 (ADR-0072 Decision 1): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072).*
 
 **Halt scope.** With lanes each halt has a scope, set by its cause, not by
 its code or by whether it names a subtask. The run-wide causes are a closed
@@ -888,7 +937,8 @@ reviewed still readable (it is unreferenced, so `git gc` may prune it, and a
 lost file is not an absent one). A full critique never takes the left-open
 route: every CRITICAL and MAJOR it finds is carried, and a prior finding it
 does not report again is resolved (a deferred one excepted, § Critique
-convergence). A *partial* critique (a profile other than the default, such
+convergence; at the critique cap a CRITICAL, a recurring finding and one
+flagged `veto` or `conflict` are excepted too, and stay as they were). *Amended 2026-12-04 (ADR-0072 Decision 2): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072).* A *partial* critique (a profile other than the default, such
 as a single lens) judges only what it reports: it resolves no finding it
 does not, leaves nothing open by scope, and is never the full critique a
 scoped one starts from. A refine's targets stay targets until a critique
@@ -959,10 +1009,21 @@ recorded, a special layout) is *deferred*: recorded as a known limit, its
 severity kept. This is the owner rule of 2026-10-25 applied by the loop
 itself. A recurring finding, one a peer contested and one a persona veto
 gate raised (designer accessibility, founder regulatory or safety) are never
-deferred. A subtask also gets a cap of critique rounds, 3 by default: a
-critique at the cap with nothing CRITICAL or MAJOR open proceeds to the
-commit; one that is not clean parks only its lane on the owner gate
-`critique-cap`, and the owner decides.
+deferred. A subtask also gets a cap of critique rounds, 3 by default (the
+owner's grants included). At the cap every MAJOR still open that is not
+recurring, contested or vetoed is deferred too, whatever its path, its severity kept: in the review ledger, or for a
+code deliverable under `### Known limits (deferred)` in the critique's note.
+The critique then proceeds as a clean one does, to the commit (through the
+commit gate's verification). A critique at the cap with a CRITICAL, a
+recurring finding, one a peer contested or one a persona veto gate raised
+still open parks its lane on the owner gate `critique-cap`, and the owner
+decides; so may one whose review vouches for nothing (an attempt that
+reviewed nothing), which ends on `critique-cap` or dispatches the review
+again. An owner gate already set, `peer-conflict` included, ends the
+critique on its own gate first. The findings deferred at the cap travel with the change: the
+commit body lists each in one line, and the landing pull request's body
+carries the same list (D3a), so the owner reads them at review; a deferred
+finding opens no gate of its own. *Amended 2026-12-04 (ADR-0072 Decision 2): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072).*
 
 - *The gate.* `critique-cap` is a stored engineer owner gate (heading
   `### Critique cap reached`, anchor `critique-cap`), settable only with
@@ -987,14 +1048,31 @@ commit; one that is not clean parks only its lane on the owner gate
   frontmatter's tail.
 - *The limit.* `critique_round_limit` is absolute, 3 when absent. A critique
   is at the cap when the rounds, this one counted, reach the limit. Only an
-  autopilot run enforces it: `finish-verb` refuses a next step that goes on
-  past the critique (any verb, or a verify request whose `on_pass` is one),
-  naming `OWNER_GATE=critique-cap`, before any write and again in its locked
-  write, and the critique's finalize asks the same before settle, its first
-  write (`state.mjs critique-cap-check` for the verb form,
-  `verify-request-check` for a request's `on_pass`), both read-only, so a
-  critique at the cap stops with nothing written and ends on its gate; run
-  before the settle, they take the run as counted. At the cap only commit, done and an owner gate end a critique.
+  autopilot run enforces it, on the findings themselves: at the cap
+  `finish-verb` refuses a next step that starts another round (any verb, or
+  a verify request whose `on_pass` is one), and refuses one that ends the
+  loop (commit, done, or a request whose `on_pass` is one) while a CRITICAL
+  or a recurring, peer-contested or veto finding is open, naming
+  `OWNER_GATE=critique-cap`, while a MAJOR is open and not deferred, or when
+  no findings can be read. Its check before any write judges only the next
+  step; the findings it judges in its locked write, on the outcome it
+  records there. The critique's finalize asks the whole question before
+  settle (`state.mjs critique-cap-check`, given the findings the last write
+  reads and, in the verify form, the request; `verify-request-check` judges
+  the request's `on_pass` too), read-only, so a refusal there leaves the run
+  unsettled and no next step recorded; run before the settle, the checks
+  take the run as counted. Only the outcome preflight before it
+  (`critique-outcome-check`) may already have written, by design: under an
+  autopilot run it registers the attempt of a run that never launched and
+  keeps the marks a findings file submits (a veto, a contested or recurring
+  finding, an open CRITICAL), so a review dispatched again still accounts
+  for them. A refusal names its way out: findings a deferral can take
+  are deferred and the critique ends with commit; a CRITICAL or a protected
+  finding ends it on `critique-cap`; a review that vouches for nothing (its
+  peer failed, or it launched no peer for a reason other than local-only)
+  ends on `critique-cap` or dispatches the review again; a run not yet
+  ended, or one whose handle cannot be read, is collected and the block run
+  again. At the cap only commit, done and an owner gate end a critique. *Amended 2026-12-04 (ADR-0072 Decision 2): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072).*
 - *The deferral round.* A review ledger generation stores its `round`, 1
   plus the closed generations of the current ledger; `critique-scope`
   prints it, with the cap's `rounds` and `limit`. A `/<persona>:start`
@@ -1002,8 +1080,12 @@ commit; one that is not clean parks only its lane on the owner gate
   ledger that replaced another starts again at round 1, so a finding
   recurring in the old one cannot come back deferrable. With no ledger (a code deliverable) the
   round is the cap's count with this run in it, and the deferral is applied
-  in the critique's note (`### Known limits (deferred)`) by the runbook, not
-  by code; the cap still bounds the loop in code.
+  in the critique's note (`### Known limits (deferred)`) by the runbook; at
+  the cap the note lists each deferred finding by a stable id, which
+  `critique-findings.json`, the machine record the last write reads, holds
+  with the same limit, and the
+  recurring, contested and veto findings the gate protects are identified
+  without a ledger, so the cap's decision is code's. *Amended 2026-12-04 (ADR-0072 Decision 2): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072).*
 - *Deferral in the ledger.* `closeGeneration` alone decides it. A reference
   may carry `defer` (its known limit, one line), `veto: true` and
   `conflict: true`. A deferral is taken only from round 2, for a finding
@@ -1013,7 +1095,18 @@ commit; one that is not clean parks only its lane on the owner gate
   reference to it in this close carries `defer`, with no `resolved` verdict
   and one severity. Otherwise it stays open and the result names the refusal
   (`deferral_refused`: round, critical, not-major, recurring, veto, conflict
-  or ambiguous). The
+  or ambiguous). At the cap neither the round nor an ambiguous judgment
+  holds a MAJOR back. The close first judges, as at any round: a full
+  critique resolves an ordinary finding it did not report. It then defers
+  every MAJOR still open that is not protected (below), such as one a scoped critique carried from an
+  earlier close and did not report, one judged ambiguously, or one left open
+  outside a scoped critique's passages, its known limit the deferral a
+  reference asked for or else one drawn from the finding, and marks it
+  deferred at the cap. A CRITICAL, a recurring finding (one a refine
+  targeted and a later close judged unresolved, whatever its severity now)
+  and one flagged `veto` or `conflict` are never deferred, and at the cap a
+  full critique that does not report them leaves them as they were, a
+  CRITICAL never lowered. *Amended 2026-12-04 (ADR-0072 Decision 2): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072).* The
   disposition `deferred` keeps the severity, stores `defer_reason`, and does
   not block convergence. A later critique that does not report it, a full
   one included, leaves it deferred; one that reports it with no `defer`
@@ -1026,7 +1119,11 @@ commit; one that is not clean parks only its lane on the owner gate
   is. Clearing `critique-cap` or `peer-conflict` with another round while
   the rounds have reached the limit, without a sufficient grant, is refused;
   a grant on any other gate is refused; every clear stays refused under
-  autopilot (Q2). A `peer-conflict` at the cap ends on its own gate.
+  autopilot (Q2). A `peer-conflict` at the cap ends on its own gate. The
+  owner meets `critique-cap` for the findings deferral never takes
+  (ADR-0072 Decision 2, item 2) and for a review at the cap that vouches for
+  nothing; an open MAJOR the close did not defer is no owner's matter, but
+  a finding record to correct before the finalize is run again. *Amended 2026-12-04 (ADR-0072 Decision 2): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072).*
 
 The budget is per workflow: a replacement attempt of a subtask starts its
 count again. Engineer and orchestrator ship this in one release: an older
@@ -1043,13 +1140,14 @@ marker (or an older release's resume heading) on a line of its own, appended
 again by a rerun of its finalize, counts as another round (only a hand-made
 note does that); the finalize's checks before settle take the run as
 counted, so a critique at the cap whose peer failed ends on `critique-cap`
-(the owner grants a round), though finish-verb would have counted nothing;
+(the owner grants a round) or dispatches the review again, though
+finish-verb would have counted nothing;
 the binding of a failed attempt to the run is the critique attempt closed
 last (`recorded_at`, to the second; a tie goes to the later entry), so a run
 settled by hand outside the finalize, or two finalizes in one second, can
 leave another run's attempt the one closed last; and a peer that fails on
 every critique counts no round, so the cap does not bound that loop (the
-driver's other halts do). *Amended 2026-11-09 (C176, critique convergence): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-11-09--critique-convergence-c176).*
+driver's other halts do). *Amended 2026-11-09 (C176, critique convergence): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-11-09--critique-convergence-c176).* *Amended 2026-12-04 (ADR-0072 Decision 2, a failed peer at the cap may dispatch the review again): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072).*
 
 ### D5. Worker contract
 
@@ -1790,3 +1888,4 @@ The records behind this decision, in [the history file](history/0063-autopilot-f
 - 2026-11-10, amendment: [the commit gate (C178)](history/0063-autopilot-fresh-session-driver.md#amendment-2026-11-10--the-commit-gate-c178)
 - 2026-11-12, observation: [per-step model settings proposed (ADR-0071)](history/0063-autopilot-fresh-session-driver.md#observation-2026-11-12--per-step-model-settings-proposed-adr-0071)
 - 2026-11-14, superseded text: [the Status section before the ADR-0070 migration](history/0063-autopilot-fresh-session-driver.md#superseded-text-2026-11-14--the-status-section-before-the-adr-0070-migration)
+- 2026-12-04, amendment: [confidence below HIGH and the critique cap (ADR-0072)](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072)

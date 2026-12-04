@@ -3523,3 +3523,58 @@ states the CLI's rule (`closingDirMissing` in the persona `state.mjs`): the
 directory may have been released after the write ran, and the write is run
 again with no directory only once the workflow's record shows it did not
 land.
+
+## Amendment 2026-12-04 — a request at MEDIUM runs its checks (ADR-0072)
+
+[ADR-0072](../0072-engineer-gate-rescoping.md) Decision 1 (Accepted
+2026-12-02, shipped in the orchestrator by #1117) replaced, for `MEDIUM`
+only, Decision 5, item 2's halt before anything runs. The status of each
+decision is unchanged.
+
+Decision 5, item 2 read:
+
+> and a confidence, to which
+> ADR-0063 D4's rules apply: below `HIGH` it halts `low-confidence` before
+> anything runs.
+
+It now halts before anything runs only at `LOW`, and there, as before,
+unless the owner's forced `verify` authorized the batch (the C168
+continuation); at `MEDIUM` the checks run
+as at `HIGH`, since they are the driver's own, run with no LLM and writing
+nothing to the tree, so running them decides nothing the owner would, and
+`on_pass` keeps its own confidence, judged after the batch. The reason is
+ADR-0072's Context: in the C184 run the owner had to force `--next verify`
+on a request recorded at `MEDIUM` after a clean critique (intervention 5).
+
+The C168 continuation, **The owner's forced step below `HIGH`**, keeps its
+label (the 2026-11-03 implementation note above is cited by it) and gains
+one sentence saying that the authorization it gives matters only for a
+request at `LOW`, since one at `MEDIUM` runs unforced (the owner's own rerun
+of a pending request stays available at any confidence); "below `HIGH`" becomes "at `LOW`" in its three
+present-tense rules (the later look that takes the resume rule, the request
+the owner has not forced, the step that is not the owner's). The three clauses read "a later look below `HIGH` takes the resume rule", "a
+request below `HIGH` that the owner has not forced still halts before
+anything runs" and "A step below `HIGH` that is not the owner's runs nothing
+unless the authorization covers the record's latest batch". Its sentence on
+`on_pass` read:
+
+> and `on_pass` keeps its own confidence: after a pass, a `MEDIUM`
+> `on_pass` still halts and a `HIGH` one is dispatched.
+
+An `on_pass` is `verb`, `commit` or `done`, never a request, so a `MEDIUM`
+`on_pass` is now dispatched only when it is a `commit`, or a `done` over a
+changed tree, that the commit gate admits with a current critique outcome that reviewed the
+tree the suite passed on and left nothing CRITICAL or MAJOR open, and halts
+otherwise; a `LOW` one halts. Those cases are stated once, in ADR-0063 D4's
+paragraph **Confidence below HIGH**, which its 2026-12-04 amendment adds.
+
+Decision 5, item 12, **The commit gate**, kept its first route's text, "a
+`commit`, or `done` over a tree with a change", without the suite's evidence
+resumes the workflow's last verb, and gains one sentence: that resume is for
+a step recorded at `HIGH`. Since #1117 one recorded at `MEDIUM` fails the
+settled-evidence check first (`settledCommit` in the orchestrator's
+`policy.mjs`, which the next-step branch runs before the commit gate) and
+halts `low-confidence`, as does a `done` at `MEDIUM` over a tree with no
+change, which that check never settles. ADR-0063's own summary of the commit
+gate said so from this amendment's first draft; item 12, the rule's home,
+did not, and the critique of the fold found the two disagreeing.
