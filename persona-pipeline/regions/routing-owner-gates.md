@@ -20,7 +20,7 @@ the session handoff names the gate's resolving surface as the next action.
 {{/capability}}
 {{#capability dispatch_target}}
 | `pr-handling` | under autopilot, the task itself needs an outward action: a push, a pull request, a release or an issue | `Outward action needed` · `pr-handling` | the owner takes or declines the action, then `awaiting-owner-clear` with the next step |
-| `critique-cap` | `/{{persona}}:critique` under autopilot ends at the subtask's critique cap (3 rounds by default) with a CRITICAL or MAJOR finding still open (C176) | `Critique cap reached` · `critique-cap` | the owner grants further rounds (`awaiting-owner-clear --gate critique-cap --grant-critique-rounds <n>` with the next step refine) or accepts the open findings as known limits (`--resolution-file` naming them, the next step commit) |
+| `critique-cap` | `/{{persona}}:critique` under autopilot ends at the subtask's critique cap (3 rounds by default, the owner's grants included) with a CRITICAL, recurring, peer-contested or veto finding still open (C176, ADR-0072 Decision 2: an open MAJOR of any other kind is deferred as a known limit at the cap instead) | `Critique cap reached` · `critique-cap` | the owner grants further rounds (`awaiting-owner-clear --gate critique-cap --grant-critique-rounds <n>` with the next step refine) or accepts the open findings as known limits (`--resolution-file` naming them, the next step commit) |
 {{/capability}}
 
 `state.mjs awaiting-owner-clear --gate <gate> --resolution-file <the decision's

@@ -200,7 +200,12 @@ for (const persona of personasFor('scripts/lib/critique-outcome.mjs')) {
       const other = { deferred: [{ id: 'G1-F1', severity: 'MAJOR', limit: 'old', deferred_at_cap: false, deferred_round: 1, ledger: 'fedcba9876543210' }] };
       deepStrictEqual(CO.projectLedger(two.ledger, { entries: 2, prior: other, round: 3, atCap: true }).deferred[0].deferred_round, 3);
       const same = { deferred: [{ ...other.deferred[0], ledger: '0123456789abcdef' }] };
-      deepStrictEqual(CO.projectLedger(two.ledger, { entries: 2, prior: same, round: 3, atCap: true }).deferred[0].deferred_round, 1);
+      // Off the cap a carried deferral keeps its provenance; at the cap, this
+      // close deferring it again (deferred_in is this generation) makes it a
+      // deferral at the cap, of this round (C1-F7).
+      deepStrictEqual(CO.projectLedger(two.ledger, { entries: 2, prior: same, round: 3, atCap: false }).deferred[0].deferred_round, 1);
+      const reswept = CO.projectLedger(two.ledger, { entries: 2, prior: same, round: 3, atCap: true }).deferred[0];
+      deepStrictEqual([reswept.deferred_round, reswept.deferred_at_cap, reswept.limit], [3, true, 'a hand-made file only']);
       const leftOpen = structuredClone(two.ledger);
       leftOpen.findings.push({ id: 'G2-F9', severity: 'MAJOR', disposition: 'left-open', targeted_by: [], history: [] });
       strictEqual(CO.projectLedger(leftOpen, { entries: 2, round: 3, atCap: true }).open_major, 1, 'a left-open MAJOR is unresolved');
@@ -583,14 +588,17 @@ for (const persona of personasFor('scripts/state.mjs')) {
       const { wf } = await workflow(t);
       await resume(wf);
       let run = await settled(wf, 'concerns');
-      await finish(wf, REFINE, { critiqueFindingsBytes: findings([{ id: 'C1-F1', severity: 'MAJOR', state: 'open' }]), settledRunId: run });
+      // Round 1 records C1-F2 open, which round 2 resolves: C1-F1, deferred in
+      // round 2, is a finding round 2 found (one round 1 left open would have
+      // recurred after the refine, and is never deferred, C4-F2).
+      await finish(wf, REFINE, { critiqueFindingsBytes: findings([{ id: 'C1-F2', severity: 'MAJOR', state: 'open' }]), settledRunId: run });
       await resume(wf, 'refine');
       await finish(wf, { kind: 'verb', verb: 'critique', confidence: 'HIGH' });
       deepStrictEqual([(await S.readCritiqueOutcome({ workflowPath: wf })).current, (await S.readCritiqueOutcome({ workflowPath: wf })).reason], [false, 'not-critique']);
       await resume(wf);
       deepStrictEqual([(await S.readCritiqueOutcome({ workflowPath: wf })).current, (await S.readCritiqueOutcome({ workflowPath: wf })).reason], [false, 'unrecorded'], 'an interrupted critique never leaves the earlier record current');
       run = await settled(wf, 'concerns');
-      await finish(wf, REFINE, { critiqueFindingsBytes: findings([{ id: 'C1-F1', severity: 'MAJOR', state: 'deferred', limit: 'a special layout' }]), settledRunId: run });
+      await finish(wf, REFINE, { critiqueFindingsBytes: findings([{ id: 'C1-F2', severity: 'MAJOR', state: 'resolved' }, { id: 'C1-F1', severity: 'MAJOR', state: 'deferred', limit: 'a special layout' }]), settledRunId: run });
       deepStrictEqual((await outcomeOf(wf)).deferred, [{ id: 'C1-F1', severity: 'MAJOR', limit: 'a special layout', deferred_at_cap: false, deferred_round: 2 }]);
       await resume(wf, 'refine');
       await finish(wf, { kind: 'verb', verb: 'critique', confidence: 'HIGH' });
@@ -816,7 +824,9 @@ for (const persona of personasFor('scripts/state.mjs')) {
       await writeFile(file, JSON.stringify({ findings: [{ id: 'A', severity: 'MAJOR', state: 'open' }] }));
       r = cli(['critique-outcome-check', '--workflow-path', wf, '--host', 'claude', '--findings-file', file, '--settled-run-id', ''], AUTO);
       strictEqual(r.status, 0, r.stderr);
-      deepStrictEqual([JSON.parse(r.stdout).status, JSON.parse(r.stdout).open_major], ['recorded', 1]);
+      // A finalize that names no attempt (no key) binds none, before settle as
+      // in finish-verb's write (C1-F1): nothing it would record vouches.
+      deepStrictEqual([JSON.parse(r.stdout).status, JSON.parse(r.stdout).open_major], ['unrecorded', null]);
       strictEqual(await readFile(wf, 'utf8'), before);
       // Interactively it checks the file and enforces nothing.
       r = cli(['critique-outcome-check', '--workflow-path', wf, '--host', 'claude', '--findings-file', '', '--settled-run-id', '']);
@@ -1022,12 +1032,15 @@ for (const persona of personasFor('scripts/state.mjs')) {
       const { wf } = await workflow(t);
       await resume(wf);
       let run = await settled(wf, 'concerns');
-      await finish(wf, REFINE, { critiqueFindingsBytes: findings([{ id: 'C1-F1', severity: 'MAJOR', state: 'open' }]), settledRunId: run });
+      // Round 1 records C1-F2 open, which round 2 resolves: C1-F1, deferred in
+      // round 2, is a finding round 2 found (one round 1 left open would have
+      // recurred after the refine, and is never deferred, C4-F2).
+      await finish(wf, REFINE, { critiqueFindingsBytes: findings([{ id: 'C1-F2', severity: 'MAJOR', state: 'open' }]), settledRunId: run });
       await resume(wf, 'refine');
       await finish(wf, { kind: 'verb', verb: 'critique', confidence: 'HIGH' });
       await resume(wf);
       run = await settled(wf, 'concerns');
-      await finish(wf, REFINE, { critiqueFindingsBytes: findings([{ id: 'C1-F1', severity: 'MAJOR', state: 'deferred', limit: 'a special layout' }]), settledRunId: run });
+      await finish(wf, REFINE, { critiqueFindingsBytes: findings([{ id: 'C1-F2', severity: 'MAJOR', state: 'resolved' }, { id: 'C1-F1', severity: 'MAJOR', state: 'deferred', limit: 'a special layout' }]), settledRunId: run });
       // A retry in the same run, its file listing nothing.
       run = await settled(wf, 'concerns');
       await finish(wf, COMMIT, { critiqueFindingsBytes: findings([]), settledRunId: run });

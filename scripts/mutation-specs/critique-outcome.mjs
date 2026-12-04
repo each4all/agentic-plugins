@@ -42,15 +42,15 @@ export const MUTATIONS = [
   // ---- B: the binding to the settled attempt ----------------------------------
   {
     id: 'B1', file: STATE, tests: [T],
-    from: "  } else if (!attempt.placeholder && !critiqueAttemptVouches(attempt)) {\n",
-    to: "  } else if (!attempt.placeholder && typeof attempt.run_id !== 'string' && !critiqueAttemptVouches(attempt)) {\n",
+    from: "  } else if (attempt.placeholder ? (attempt.noRun === true || attempt.judged === true) && !critiqueAttemptVouches(attempt) : !critiqueAttemptVouches(attempt)) {\n",
+    to: "  } else if (attempt.placeholder ? (attempt.noRun === true || attempt.judged === true) && !critiqueAttemptVouches(attempt) : typeof attempt.run_id !== 'string' && !critiqueAttemptVouches(attempt)) {\n",
     why: 'a critique whose launched peer attempt failed records its findings as a clean outcome',
   },
   // ---- E: which attempts vouch (C2-F1) ----------------------------------------
   {
     id: 'E1', file: STATE, tests: [T],
-    from: "  } else if (!attempt.placeholder && !critiqueAttemptVouches(attempt)) {\n",
-    to: "  } else if (!attempt.placeholder && typeof attempt.run_id === 'string' && !critiqueAttemptVouches(attempt)) {\n",
+    from: "  } else if (attempt.placeholder ? (attempt.noRun === true || attempt.judged === true) && !critiqueAttemptVouches(attempt) : !critiqueAttemptVouches(attempt)) {\n",
+    to: "  } else if (attempt.placeholder ? (attempt.noRun === true || attempt.judged === true) && !critiqueAttemptVouches(attempt) : typeof attempt.run_id === 'string' && !critiqueAttemptVouches(attempt)) {\n",
     why: 'a critique whose peer was unavailable (a no-run attempt other than local-only) records its findings as a clean outcome',
   },
   // ---- R: a no-run attempt registered at its preflight (C2-F2) ---------------

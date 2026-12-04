@@ -446,6 +446,15 @@ for (const persona of personasFor('scripts/state.mjs')) {
         strictEqual((await check(COMMIT)).ok, true);
         await rejects(verify(REFINE), /OWNER_GATE=critique-cap/);
         strictEqual((await fmOf(wf)).critique_rounds, 2, 'a refusal counts nothing');
+        // ADR-0072 Decision 2 — at the cap, a request whose on_pass ends the
+        // loop is judged on the critique's findings in the locked write: none
+        // is recorded here, so it is refused too, counting nothing.
+        await rejects(verify(COMMIT), /no findings it can read/);
+        strictEqual((await fmOf(wf)).critique_rounds, 2, 'a refusal counts nothing');
+        // Below the cap (a limit of 4), the request is counted once, a retry included.
+        const text = await readFile(wf, 'utf8');
+        const end = text.indexOf('\n---\n');
+        await writeFile(wf, `${text.slice(0, end)}\ncritique_round_limit: 4${text.slice(end)}`);
         await verify(COMMIT);
         await verify(COMMIT);
         deepStrictEqual([(await fmOf(wf)).critique_rounds, (await fmOf(wf)).next_step_kind], [3, 'verify']);

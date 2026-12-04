@@ -91,6 +91,10 @@ import {
   parseCritiqueFindings,
   projectFindings,
   projectLedger,
+  capFindings,
+  carriedProtected,
+  carryPriorMarks,
+  guardedIds,
 } from './lib/critique-outcome.mjs';
 import {
   REVIEW_ACCEPTANCE_KEY,
@@ -110,6 +114,7 @@ import {
   newBindingAcceptance,
   newReviewAcceptance,
   observeReviewGaps,
+  outcomeOf,
   projectReviewOutcomes,
   reviewGate,
   reviewRecordRepairText,
@@ -584,38 +589,207 @@ function continuesCritiqueLoop(nextStep, verifyRequest) {
   return step?.kind === 'verb';
 }
 
+const CAP_EXITS = 'End it with the owner gate critique-cap (OWNER_GATE=critique-cap, the next step owner-decision), ' +
+  'or, when no CRITICAL, recurring, peer-contested or veto finding is open, defer every open MAJOR as a known limit at the cap ' +
+  'and end with commit (ADR-0072 Decision 2, C176)';
+
 /**
- * C176 — the refusal a critique at its cap meets when it would start another
- * round under an autopilot run, or null. A clean critique (commit, done) and
- * an owner gate proceed; interactively the cap is never enforced.
+ * C176, ADR-0072 Decision 2 — the refusal a critique at its cap meets under an
+ * autopilot run, or null. Interactively the cap is never enforced, and an
+ * owner gate always ends the loop (the gate takes precedence).
+ *
+ * - A next step that would start another round (a verb, or a verify request
+ *   whose `on_pass` is one) is refused.
+ * - A next step that ends the loop (commit, done, or a verify request whose
+ *   `on_pass` is one of them) is judged on `findings` (lib/critique-outcome.mjs
+ *   capFindings): refused when they are not known, when a CRITICAL or a
+ *   protected finding (recurring, peer-contested, veto) is open, which only
+ *   the owner's critique-cap gate ends, or when a MAJOR is still open, which
+ *   the critique defers at the cap first. `findings` undefined skips this
+ *   part: a check that runs before the findings can be read (finish-verb's
+ *   early check) leaves it to the locked write, which judges it.
+ *
  * `assumeCounted`: a check made before the run is settled (critiqueRounds).
  */
-export function critiqueCapRefusal(frontmatter, body, { nextStep, verifyRequest, autopilot, assumeCounted = false }) {
+export function critiqueCapRefusal(frontmatter, body, { nextStep, verifyRequest, autopilot, assumeCounted = false, findings }) {
   if (!autopilot || !capabilityOn('dispatch_target')) return null;
   const r = critiqueRounds(frontmatter, body, { assumeCounted });
-  if (!r.at_cap || !continuesCritiqueLoop(nextStep, verifyRequest)) return null;
-  const step = nextStep.kind === 'verify' ? `verify, then ${verifyRequest.on_pass.verb}` : nextStep.verb;
-  return `refused under autopilot: this critique is round ${r.rounds_after} of the subtask's critique cap ${r.limit}, ` +
-    `and its next step (${step}) would start another round. End it with the owner gate critique-cap ` +
-    '(OWNER_GATE=critique-cap, the next step owner-decision), or with commit when no CRITICAL or MAJOR finding is open ' +
-    '(C176, ADR-0063 amendment of 2026-11-09)';
+  if (!r.at_cap || nextStep === undefined || nextStep.kind === 'owner-decision') return null;
+  const where = `this critique is round ${r.rounds_after} of the subtask's critique cap ${r.limit}`;
+  if (continuesCritiqueLoop(nextStep, verifyRequest)) {
+    const step = nextStep.kind === 'verify' ? `verify, then ${verifyRequest.on_pass.verb}` : nextStep.verb;
+    return `refused under autopilot: ${where}, and its next step (${step}) would start another round. ${CAP_EXITS}`;
+  }
+  if (findings === undefined) return null;
+  const step = nextStep.kind === 'verify' ? `verify, then ${verifyRequest?.on_pass?.kind}` : nextStep.kind;
+  if (!findings.known && (findings.reason === 'outcome-unreviewed' || findings.reason === 'outcome-peer-failed')) {
+    // C2-F2 — no deferral makes such an attempt end the loop: it reviewed
+    // nothing a record vouches for, whatever the findings file says.
+    const failed = findings.reason === 'outcome-peer-failed';
+    const what = failed
+      ? 'its peer run failed (or its answer was empty)'
+      : 'it launched no peer run for a reason other than local-only (an unavailable peer, a privacy gate, a skip)';
+    return `refused under autopilot: ${where}, and its next step (${step}) ends the loop on a review that vouches for nothing (${findings.reason}): ${what}. ` +
+      'Deferring findings does not change that. End it with the owner gate critique-cap (OWNER_GATE=critique-cap, the next step ' +
+      'owner-decision, the findings under ### Critique cap reached in the note), or, when the peer can review now, dispatch the review ' +
+      `again${failed ? ' once this run is settled (peer-runner.mjs settle --run-id)' : ''} and finalize the new run from a fresh TEXT_DIR ` +
+      '(for a document, run critique-scope again before the dispatch and critique-close on the new generation after it) ' +
+      '(ADR-0072 Decision 2, C176)';
+  }
+  if (!findings.known && (findings.reason === 'run-not-ended' || findings.reason === 'run-unreadable')) {
+    return `refused under autopilot: ${where}, and the peer run this block settles ${findings.reason === 'run-not-ended' ? 'has not ended' : 'has a handle that cannot be read as its own'} ` +
+      `(${findings.reason}), so its outcome is not known yet: collect the run first (its notification, or peer-runner.mjs status), then run this block again (ADR-0072 Decision 2, C176)`;
+  }
+  if (!findings.known) {
+    return `refused under autopilot: ${where}, and its next step (${step}) ends the loop with no findings it can read ` +
+      `(${findings.reason}: the critique-findings.json a code deliverable's finalize writes, or the review ledger this critique closed). ` +
+      `At the cap a critique ends the loop only on recorded findings. ${CAP_EXITS}`;
+  }
+  if (findings.open_critical > 0 || findings.protected.length > 0) {
+    const what = [
+      ...(findings.open_critical > 0 ? [`${findings.open_critical} CRITICAL`] : []),
+      ...(findings.protected.length > 0 ? [`protected ${findings.protected.join(', ')} (recurring, peer-contested or veto)`] : []),
+    ].join(' and ');
+    return `refused under autopilot: ${where}, and it leaves open ${what}, which is never deferred: ` +
+      'end it with the owner gate critique-cap (OWNER_GATE=critique-cap, the next step owner-decision), whose exits are the owner\'s ' +
+      '(--grant-critique-rounds, or acceptance as known limits) (ADR-0072 Decision 2, item 2)';
+  }
+  if (findings.open_major > 0) {
+    return `refused under autopilot: ${where}, and ${findings.open_major} MAJOR finding(s) are still open: at the cap every open MAJOR ` +
+      'is deferred as a known limit, whatever its path, with its severity kept (state deferred with its one-line limit in ' +
+      'critique-findings.json and under ### Known limits (deferred) in the note; for a document, critique-close at the cap defers them ' +
+      'in the review ledger), then the critique ends with commit (ADR-0072 Decision 2, item 1)';
+  }
+  return null;
+}
+
+/**
+ * ADR-0072 Decision 2 — the findings the cap decision reads in a locked
+ * write, after the outcome was recorded: the stored outcome, when it is this
+ * critique run's and recorded, for the counts; the staged findings file (a
+ * code deliverable) or the review ledger (a document) for the protected
+ * findings. Anything else is not known, which the decision fails closed on.
+ */
+function capFindingsOf(frontmatter, body, { input, ledger, outcome }) {
+  const unknown = (reason) => ({ known: false, reason, open_critical: null, open_major: null, protected: [] });
+  // `outcome`: the document the preflight projects (critiqueCapCheck), which
+  // stands for the one the last write will record; else the stored one.
+  let doc = outcome;
+  if (doc === undefined) {
+    const decoded = decodeCritiqueOutcome(frontmatter[CRITIQUE_OUTCOME_KEY]);
+    if (decoded.state !== 'ok') return unknown(`outcome-${decoded.state}`);
+    doc = decoded.doc;
+  }
+  if (doc === null) return unknown('outcome-none');
+  if (doc.run !== critiqueRunIdentity(frontmatter, body)) return unknown('outcome-stale');
+  if (doc.status !== 'recorded') return unknown(`outcome-${doc.status}`);
+  // The ids the record protects (C2-F1): those the findings file flagged, and
+  // those an earlier critique did, still protected while open.
+  const from = doc.source === 'findings'
+    ? (input?.findings ? capFindings({ findings: input.findings, protectedIds: guardedIds(doc.protected) }) : unknown('findings-not-given'))
+    : capFindings({ ledger: ledger?.state === 'ok' ? ledger.ledger : null, entries: critiqueEntries(body) });
+  if (!from.known) return from;
+  // The counts are the record's, the one the driver and the landing read, and
+  // never fewer than the source shows now: a replay that kept an older record
+  // cannot hide a finding the source holds open.
+  return {
+    ...from,
+    open_critical: Math.max(doc.open_critical, from.open_critical),
+    open_major: Math.max(doc.open_major, from.open_major),
+  };
+}
+
+// In the caller's locked write, after recordCritiqueOutcome: the cap decided
+// on the outcome just recorded (ADR-0072 Decision 2). A refusal throws, so
+// the write is never made. A next step that ends the loop is judged with the
+// run taken as counted, as in the checks before settle (critiqueRounds
+// `assumeCounted`): a critique at its cap whose peer failed counts no round,
+// but its outcome is not recorded, so it cannot end the loop on a commit, and
+// its close may already have deferred findings at the cap that no record
+// holds (C1-F3). Once counted in this write, a run is not pending, so the flag
+// changes nothing else.
+async function assertCapFindings(workflowPath, frontmatter, body, { env, host, nextStep, verifyRequest, input }) {
+  if (!autopilotMode({ env, host }).active || !capabilityOn('dispatch_target')) return;
+  if (!critiqueRounds(frontmatter, body).critique) return;
+  const ledger = await critiqueOutcomeLedger(workflowPath, frontmatter);
+  const findings = capFindingsOf(frontmatter, body, { input, ledger });
+  // A next step that goes on past the critique is judged on the count as it
+  // stands (countCritiqueRound did): a round whose peer failed is no round
+  // (C176), so another critique of it may follow.
+  const loopEnds = !continuesCritiqueLoop(nextStep, verifyRequest);
+  const refusal = critiqueCapRefusal(frontmatter, body, { nextStep, verifyRequest, autopilot: true, assumeCounted: loopEnds, findings });
+  if (refusal !== null) throw new Error(refusal);
 }
 
 /**
  * Read-only: the cap check a critique's finalize runs before its first write,
  * settle. The run is not settled yet, so it is taken as counted
- * (critiqueRounds `assumeCounted`): a critique at the cap whose peer failed is
- * held to the cap here, though its finish-verb would count nothing.
+ * (critiqueRounds `assumeCounted`), as the locked write takes it.
+ *
+ * With `settle` (the run id the finalize settles, '' for none, with the no-run
+ * attempt's key, type and reason), the findings are judged as the last write
+ * will judge them, from one projection: the outcome projectCritiqueOutcome
+ * records for that attempt, its status and its binding to the review ledger
+ * included, with the findings file (`findingsBytes`, a code deliverable) or
+ * the ledger this critique closed (a document) for the protected findings
+ * (capFindingsOf, C1-F1). Without it (an older runbook) the file or the
+ * ledger alone. `findingsBytes` undefined (no `--findings-file`) judges only
+ * whether the next step starts another round.
  */
-export async function critiqueCapCheck({ workflowPath, host = 'claude', nextStep, verifyRequest, env = process.env }) {
+export async function critiqueCapCheck({ workflowPath, host = 'claude', nextStep, verifyRequest, findingsBytes, settle, env = process.env }) {
   validateHost(host);
   const { frontmatter, body } = await readWorkflow(workflowPath);
   const autopilot = autopilotMode({ env, host }).active;
   const r = critiqueRounds(frontmatter, body, { assumeCounted: true });
-  const refusal = nextStep === undefined ? null : critiqueCapRefusal(frontmatter, body, { nextStep, verifyRequest, autopilot, assumeCounted: true });
+  let findings;
+  // The findings are read only where the decision reads them: under an
+  // enforced autopilot run, at the cap, for a next step that ends the loop.
+  // Elsewhere a findings file is critique-outcome-check's to judge, after that
+  // check registered the attempt (C2-F2), so this check never refuses it.
+  const judged = autopilot && capabilityOn('dispatch_target') && r.at_cap && nextStep !== undefined
+    && nextStep.kind !== 'owner-decision' && !continuesCritiqueLoop(nextStep, verifyRequest);
+  if (findingsBytes !== undefined && judged) {
+    const ledger = await critiqueOutcomeLedger(workflowPath, frontmatter);
+    if (settle !== undefined && r.critique) {
+      let settledAttemptId;
+      if (settle.runId === '' && typeof settle.attemptKey === 'string' && settle.attemptKey !== '') {
+        if (!isReviewType(settle.attemptType)) throw new Error(`--settled-attempt-type ${JSON.stringify(settle.attemptType)} is not a review type`);
+        settledAttemptId = noRunAttemptId(workflowPath, 'critique', settle.attemptType, settle.attemptKey);
+      }
+      const input = await critiqueOutcomeInput(workflowPath, {
+        findingsBytes, settledRunId: settle.runId, settledAttemptId,
+        noRunReason: settle.runId === '' ? settle.noRunReason : undefined,
+      }) ?? {};
+      // A launched run's outcome as settle will record it, from its ledger
+      // (C1-F1): a run that failed is refused here, before settle, and so is
+      // one settle cannot record as it is (not ended, or unreadable), which
+      // ends the loop on nothing known.
+      const runOutcome = typeof settle.runId === 'string' && settle.runId !== ''
+        ? await settledRunOutcome(workflowPath, settle.runId, settle.verdict) : null;
+      if (runOutcome?.pending !== undefined) {
+        findings = { known: false, reason: runOutcome.pending, open_critical: null, open_major: null, protected: [] };
+      } else {
+        if (runOutcome !== null) input.runOutcome = runOutcome;
+        const out = projectCritiqueOutcome(frontmatter, body, { input, ledger, env, assumeSettled: true });
+        // A rerun the projection leaves as it is (unchanged, kept) is judged on
+        // the stored record, as the last write judges it.
+        findings = capFindingsOf(frontmatter, body, { input, ledger, outcome: out.doc ?? undefined });
+      }
+    } else if (findingsBytes !== null) {
+      const stored = decodeCritiqueOutcome(frontmatter[CRITIQUE_OUTCOME_KEY]);
+      // An `open` mark of an earlier critique run's record reads `was-open`
+      // (C4-F2): that finding listed open again recurred.
+      const storedSameRun = stored.state === 'ok' && r.critique && stored.doc.run === critiqueRunIdentity(frontmatter, body);
+      findings = capFindings({ findings: parseCritiqueFindings(findingsBytes), protectedIds: stored.state === 'ok' ? guardedIds(carryPriorMarks(stored.doc.protected, storedSameRun)) : [] });
+    } else {
+      findings = capFindings({ ledger: ledger.state === 'ok' ? ledger.ledger : null, entries: critiqueEntries(body) });
+    }
+  }
+  const refusal = nextStep === undefined ? null : critiqueCapRefusal(frontmatter, body, { nextStep, verifyRequest, autopilot, assumeCounted: true, findings });
   return {
     rounds: r.rounds, rounds_after: r.rounds_after, limit: r.limit, at_cap: r.at_cap,
     enforced: autopilot && capabilityOn('dispatch_target'), refusal,
+    ...(findings === undefined ? {} : { findings }),
   };
 }
 
@@ -690,6 +864,10 @@ function beginCritiqueOutcome(frontmatter, body, { env, host, now }) {
     open_critical: null,
     open_major: null,
     deferred: existing.state === 'ok' ? existing.doc.deferred : [],
+    // C4-F2 — a new critique run carries the last run's `open` marks as
+    // `was-open`: one its findings file lists open again recurred.
+    ...(existing.state === 'ok' && existing.doc.protected !== undefined
+      ? { protected: carryPriorMarks(existing.doc.protected, existing.doc.run === r.identity) } : {}),
     tree: null,
     since: critiqueRunSince(frontmatter),
     recorded_at: isoUtc(now),
@@ -723,9 +901,12 @@ function critiqueRunAttempts(frontmatter, since) {
  * settle derived from the finalize's key; anything else binds none). An earlier attempt (a finish replayed after a retry was
  * registered) binds nothing. `preflight`, the check before settle: the
  * attempt the run id names may still be open, and stands for its settlement;
- * a no-run attempt is not registered yet, and a placeholder stands for it.
+ * a no-run attempt is not registered yet, and a placeholder stands for it:
+ * one that settle will record skipped for `noRunReason` when the finalize
+ * names it (NO_RUN_REASON), so the preflight judges the attempt as the last
+ * write will (critiqueAttemptVouches: only local-only vouches, C1-F1).
  */
-function settledCritiqueAttempt(runAttempts, settledRunId, { preflight = false, attemptId } = {}) {
+function settledCritiqueAttempt(runAttempts, settledRunId, { preflight = false, attemptId, noRunReason, runOutcome = null } = {}) {
   if (runAttempts === null) return null;
   const latest = runAttempts.at(-1) ?? null;
   const launched = typeof settledRunId === 'string' && settledRunId !== '';
@@ -734,10 +915,22 @@ function settledCritiqueAttempt(runAttempts, settledRunId, { preflight = false, 
       // A no-run attempt whose id the finalize derived (its attempt key):
       // already settled, a rerun, it is taken as it is.
       if (attemptId !== undefined && latest?.id === attemptId && latest.state === 'closed') return latest;
+      // Named but empty, settle records the reason unspecified, which vouches
+      // for nothing either.
+      if (typeof noRunReason === 'string') {
+        return { id: attemptId ?? 'pending-settle', state: 'closed', outcome: 'skipped', reason: noRunReason || 'unspecified', tree: null, placeholder: true, noRun: true };
+      }
       return { id: attemptId ?? 'pending-settle', outcome: 'passed', tree: null, placeholder: true };
     }
     if (latest === null || latest.run_id !== settledRunId) return null;
-    return latest.state === 'closed' ? latest : { ...latest, state: 'closed', outcome: 'passed', tree: null, placeholder: true };
+    if (latest.state === 'closed') return latest;
+    // An open launched attempt stands for the outcome settle will record from
+    // the run's ledger (`runOutcome`, settledRunOutcome), judged as the last
+    // write judges it: a run that failed, or whose answer is empty, vouches
+    // for nothing (C1-F1). With no ledger outcome read (an older runbook, a
+    // run settle would refuse) it stands as a review.
+    if (runOutcome !== null) return { ...latest, state: 'closed', outcome: runOutcome.outcome, reason: runOutcome.reason, tree: null, placeholder: true, judged: true };
+    return { ...latest, state: 'closed', outcome: 'passed', tree: null, placeholder: true };
   }
   if (latest === null || latest.state !== 'closed') return null;
   // A launched attempt is registered at dispatch, before `since` for an
@@ -764,6 +957,69 @@ function noRunAttemptId(workflowPath, phase, ensembleType, attemptKey) {
   };
   const digest = createHash('sha256').update([physical(workflowPath), phase, ensembleType, physical(attemptKey)].join('\0')).digest('hex').slice(0, 16);
   return `${ensembleType}-norun-${digest}`;
+}
+
+// The run states peer-runner.mjs settle commits (its TERMINAL_STATUSES).
+const SETTLED_RUN_STATUSES = new Set(['completed', 'failed', 'cancelled', 'orphaned', 'pruned']);
+
+/**
+ * C1-F1 — the outcome peer-runner.mjs settle will record for the launched run
+ * `runId` of this workflow (`{ outcome, reason }`, lib/review-attempts.mjs
+ * outcomeOf), read from the run's ledger where settle (settleEnsemble) finds
+ * it (peer-runner.mjs settleLedgerPaths, its own resolver), as settle reads
+ * it: a run that ended other than completed records its status; a completed
+ * run whose answer is empty or unreadable records `degraded`; any other
+ * completed run, the synthesis `verdict` the finalize settles with (a review,
+ * when none is given). No ledger in any home settle reads: `failed` (settle records `ledger_missing`
+ * for a run with a pending row, and refuses one without, writing nothing).
+ * `{ pending: reason }` when settle cannot record the run yet, or as it is
+ * read here: a run not ended (settle reconciles it first: still live, it is
+ * refused; abandoned, it is recorded `orphaned`), or a handle that cannot be
+ * read as this run's, or a ledger settle would refuse to read. Null only for
+ * a workflow under no state home or a run id no attempt can carry.
+ */
+async function settledRunOutcome(workflowPath, runId, verdict) {
+  const storage = workflowStorage(workflowPath);
+  if (storage === null || !isReviewAttemptId(runId)) return null;
+  // The ledger settle reads, resolved by settle's own resolver (C1-F1): every
+  // home of the read roots, the workflow's own first, a legacy home included.
+  // One settle would refuse (a run id in two homes, one a prune claimed) is
+  // not recordable as it is read here.
+  let dir;
+  try {
+    const { settleLedgerPaths } = await import('./peer-runner.mjs');
+    // Settle's read roots are the checkout's (its --repo-root, the top level
+    // of the checkout the finalize runs in), never a subdirectory of it.
+    const repoRoot = gitOut(process.cwd(), ['rev-parse', '--show-toplevel'])?.trim() || process.cwd();
+    const paths = await settleLedgerPaths({ repoRoot, runId, workflowPath });
+    if (paths.missing) return outcomeOf({ status: 'failed', error_kind: 'ledger_missing' });
+    dir = paths.dir;
+  } catch {
+    return { pending: 'run-unreadable' };
+  }
+  let handle;
+  try {
+    handle = JSON.parse(await readFile(join(dir, 'handle.json'), 'utf8'));
+  } catch (err) {
+    if (err?.code === 'ENOENT') return outcomeOf({ status: 'failed', error_kind: 'ledger_missing' });
+    return { pending: 'run-unreadable' };
+  }
+  if (handle === null || typeof handle !== 'object' || handle.run_id !== runId || typeof handle.status !== 'string') return { pending: 'run-unreadable' };
+  if (!SETTLED_RUN_STATUSES.has(handle.status)) return { pending: 'run-not-ended' };
+  if (handle.status !== 'completed') return outcomeOf({ status: handle.status, error_kind: handle.error_kind ?? null });
+  let answer = null;
+  try {
+    if (handle.output_format === 'json') {
+      const envelope = JSON.parse(await readFile(join(dir, 'envelope.json'), 'utf8'));
+      answer = typeof envelope?.stdout === 'string' ? envelope.stdout : null;
+    } else {
+      answer = await readFile(join(dir, 'stdout.log'), 'utf8');
+    }
+  } catch {
+    answer = null;
+  }
+  if (answer === null || answer.trim() === '') return outcomeOf({ status: 'completed', answer: answer === null ? 'unreadable' : 'empty' });
+  return outcomeOf({ status: 'completed', verdict: typeof verdict === 'string' && verdict !== '' ? verdict : 'pass' });
 }
 
 // Whether the review ledger's generation `gen` holds the findings of
@@ -918,7 +1174,7 @@ export function projectCritiqueOutcome(frontmatter, body, { input = {}, ledger =
         'a later attempt was registered since, and this finish is stale; nothing was written',
     );
   }
-  let attempt = settledCritiqueAttempt(runAttempts, input.settledRunId, { preflight: assumeSettled, attemptId: input.settledAttemptId });
+  let attempt = settledCritiqueAttempt(runAttempts, input.settledRunId, { preflight: assumeSettled, attemptId: input.settledAttemptId, noRunReason: input.noRunReason, runOutcome: assumeSettled ? input.runOutcome ?? null : null });
   // A no-run attempt binds only once its finalize's preflight registered it
   // (critique-outcome-check: the record's `pending`), or as the attempt the
   // record already names (a rerun of its finish): one settled with no
@@ -927,8 +1183,11 @@ export function projectCritiqueOutcome(frontmatter, body, { input = {}, ledger =
   // While a no-run attempt is registered, a launched one binds only when it
   // was registered after that registration (listed after its `after`): a
   // delayed finish of an attempt settled before it never vouches over it.
+  // The preflight applies the same rule (C1-F1): its critique-outcome-check
+  // registered the no-run attempt it names before any cap check, so a replay
+  // of an older finalize binds nothing there either, as under the lock.
   const pend = sameRun ? old.pending : undefined;
-  if (!assumeSettled && attempt !== null) {
+  if (attempt !== null) {
     if (typeof attempt.run_id !== 'string') {
       if (!(pend?.id === attempt.id || (sameRun && old.review_attempt === attempt.id))) attempt = null;
     } else if (pend !== undefined && !listedAfter(frontmatter, attempt.id, pend.after)) {
@@ -964,6 +1223,10 @@ export function projectCritiqueOutcome(frontmatter, body, { input = {}, ledger =
     open_critical: null,
     open_major: null,
     deferred: prior?.deferred ?? [],
+    // C2-F1 — the protected findings carried as the deferrals are; a findings
+    // file records its own below.
+    // An earlier run's `open` marks are carried as `was-open` (C4-F2).
+    ...(prior?.protected === undefined ? {} : { protected: carryPriorMarks(prior.protected, sameRun) }),
     tree: attempt?.tree && typeof attempt.tree.worktree_tree === 'string'
       ? { head: attempt.tree.head ?? null, worktree_tree: attempt.tree.worktree_tree } : null,
     since,
@@ -972,10 +1235,12 @@ export function projectCritiqueOutcome(frontmatter, body, { input = {}, ledger =
   let doc;
   if (attempt === null) {
     doc = { ...base, status: 'unrecorded', source: null };
-  } else if (!attempt.placeholder && !critiqueAttemptVouches(attempt)) {
+  } else if (attempt.placeholder ? (attempt.noRun === true || attempt.judged === true) && !critiqueAttemptVouches(attempt) : !critiqueAttemptVouches(attempt)) {
     // The rule the reader applies too (critiqueAttemptVouches): a launched
     // attempt with no synthesis failed; a no-run one other than local-only
     // (an unavailable peer, a privacy gate, a skip) reviewed nothing (C2-F1).
+    // A preflight placeholder is judged so when its outcome is known: a no-run
+    // attempt's reason, or the launched run's ledger (C1-F1).
     doc = { ...base, status: typeof attempt.run_id === 'string' ? 'peer-failed' : 'unreviewed', source: null };
   } else if (ledger.state === 'unreadable') {
     // A review ledger that is there but cannot be read may be this
@@ -1004,7 +1269,9 @@ export function projectCritiqueOutcome(frontmatter, body, { input = {}, ledger =
       }
     }
   } else if (findings !== null) {
-    doc = { ...base, ...projectFindings(findings, { prior, round, atCap }), status: 'recorded', source: 'findings', findings_digest: findings.digest };
+    const { protected: guarded, ...projected } = projectFindings(findings, { prior, round, atCap, sameRun });
+    const { protected: _carried, ...rest } = base;
+    doc = { ...rest, ...projected, ...(guarded === undefined ? {} : { protected: guarded }), status: 'recorded', source: 'findings', findings_digest: findings.digest };
     // The preflight binds a placeholder attempt and no tree; the margin keeps
     // room for the real attempt id and tree the last write adds, so a file
     // the check passes is never refused after settle.
@@ -1014,6 +1281,15 @@ export function projectCritiqueOutcome(frontmatter, body, { input = {}, ledger =
     }
   } else {
     doc = { ...base, status: 'unrecorded', source: null };
+  }
+  // C2-F1 — a findings file not recorded as the outcome (a run that reviewed
+  // nothing, a peer that failed, an attempt not bound) still adds the marks it
+  // submits (veto, contested, recurring, an open CRITICAL) to the protected
+  // findings, never dropping one: a later critique must account for them.
+  if (doc.status !== 'recorded' && findings !== null) {
+    const { protected: _kept, ...rest } = doc;
+    const guarded = carriedProtected(findings, prior, sameRun);
+    doc = guarded === undefined ? rest : { ...rest, protected: guarded };
   }
   // A registered no-run attempt this finish does not bind stays registered
   // while nothing is recorded, so its own finish still binds it.
@@ -1045,7 +1321,7 @@ async function recordCritiqueOutcome(workflowPath, frontmatter, body, { env, hos
 // parsed (null when none is named, or the path is empty), the settled run id
 // as given. A finding file or run id for a workflow whose verb is not
 // critique is refused.
-async function critiqueOutcomeInput(workflowPath, { findingsBytes, settledRunId, stagedRun, settledAttemptId, stagedLedger }) {
+async function critiqueOutcomeInput(workflowPath, { findingsBytes, settledRunId, stagedRun, settledAttemptId, stagedLedger, noRunReason }) {
   if (findingsBytes === undefined && settledRunId === undefined) return undefined;
   const { frontmatter } = await readWorkflow(workflowPath);
   if (frontmatter.verb !== 'critique') {
@@ -1060,6 +1336,7 @@ async function critiqueOutcomeInput(workflowPath, { findingsBytes, settledRunId,
     ...(stagedRun === undefined ? {} : { stagedRun }),
     ...(settledAttemptId === undefined ? {} : { settledAttemptId }),
     ...(stagedLedger === undefined ? {} : { stagedLedger }),
+    ...(noRunReason === undefined ? {} : { noRunReason }),
   };
 }
 
@@ -1195,6 +1472,23 @@ function parseStagedOutcome(text, operationDir, workflowPath) {
 // `pending`, the only no-run attempt a finish of this run then binds. A record
 // of another run, unreadable, absent or of a later version is left as it is:
 // none of them vouches now, and a finish binds nothing from it.
+// C2-F1 — join the marks a findings file submits into the protected list of
+// the critique run's record (carriedProtected), under the lock, when the
+// record is this run's and not recorded yet; nothing else of it changes.
+async function keepSubmittedMarks(workflowPath, findings, { host, env }) {
+  return withFileLock(workflowPath, async (ownership) => {
+    const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+    if (frontmatter.verb !== 'critique') return false;
+    const existing = decodeCritiqueOutcome(frontmatter[CRITIQUE_OUTCOME_KEY]);
+    if (existing.state !== 'ok' || existing.doc.run !== critiqueRunIdentity(frontmatter, body) || existing.doc.status === 'recorded') return false;
+    const guarded = carriedProtected(findings, existing.doc);
+    if (guarded === undefined || canonicalJson(guarded) === canonicalJson(existing.doc.protected ?? null)) return false;
+    frontmatter[CRITIQUE_OUTCOME_KEY] = encodeCritiqueOutcome({ ...existing.doc, protected: guarded });
+    await writeWorkflow(workflowPath, frontmatter, body, ownership);
+    return true;
+  }, { env, host, writer: LANE_WRITERS.plain });
+}
+
 async function registerNoRunCritiqueAttempt(workflowPath, { attemptId, host, env, now = new Date() }) {
   return withFileLock(workflowPath, async (ownership) => {
     const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
@@ -1248,10 +1542,12 @@ async function registerNoRunCritiqueAttempt(workflowPath, { attemptId, host, env
  * would record, with the run taken as settled and counted. Throws the message
  * finish-verb would give. With `stageDir` (the command's operation
  * directory), the input that passed is staged there for finish-verb, with the
- * review ledger as it read it. Its one workflow write is a no-run attempt's
- * registration (registerNoRunCritiqueAttempt), under an autopilot run.
+ * review ledger as it read it. Its workflow writes, under an autopilot run,
+ * are a no-run attempt's registration (registerNoRunCritiqueAttempt) and the
+ * marks a findings file submits, kept in the run's record before any check can
+ * refuse (keepSubmittedMarks, C2-F1).
  */
-export async function critiqueOutcomeCheck({ workflowPath, host = 'claude', findingsBytes, findingsError, settledRunId, stageDir = '', findingsSha256, attemptKey, attemptType, env = process.env }) {
+export async function critiqueOutcomeCheck({ workflowPath, host = 'claude', findingsBytes, findingsError, settledRunId, stageDir = '', findingsSha256, attemptKey, attemptType, noRunReason, settledVerdict, env = process.env }) {
   validateHost(host);
   const enforced = autopilotMode({ env, host }).active && capabilityOn('dispatch_target');
   // A finalize settling a run that never launched registers its attempt
@@ -1281,7 +1577,20 @@ export async function critiqueOutcomeCheck({ workflowPath, host = 'claude', find
     if (!isReviewType(attemptType)) throw new Error(`--settled-attempt-type ${JSON.stringify(attemptType)} is not a review type`);
     settledAttemptId = noRunAttemptId(workflowPath, 'critique', attemptType, attemptKey);
   }
-  const input = await critiqueOutcomeInput(workflowPath, { findingsBytes, settledRunId, settledAttemptId }) ?? {};
+  const input = await critiqueOutcomeInput(workflowPath, { findingsBytes, settledRunId, settledAttemptId, noRunReason: settledRunId === '' ? noRunReason : undefined }) ?? {};
+  // C2-F1 — the marks the submitted file carries (a veto, a contested, a
+  // recurring finding, an open CRITICAL) are kept in the record now, before
+  // any check below can refuse: a finalize the cap check stops, then the
+  // review dispatched again with a fresh findings file, still has to account
+  // for them.
+  if (enforced && input.findings) await keepSubmittedMarks(workflowPath, input.findings, { host, env });
+  // A launched run judged as settle will record it, as the cap check judges
+  // it (C1-F1): a findings file is never refused for a run whose outcome
+  // records no findings (a failed peer, which ends on the owner gate).
+  if (enforced && settledVerdict !== undefined && typeof settledRunId === 'string' && settledRunId !== '') {
+    const runOutcome = await settledRunOutcome(workflowPath, settledRunId, settledVerdict);
+    if (runOutcome !== null && runOutcome.pending === undefined) input.runOutcome = runOutcome;
+  }
   const { frontmatter, body } = await readWorkflow(workflowPath);
   if (!enforced) return { enforced: false, status: null, findings: input.findings?.findings.length ?? null };
   const ledger = await critiqueOutcomeLedger(workflowPath, frontmatter);
@@ -1318,6 +1627,9 @@ export async function readCritiqueOutcome({ workflowPath }) {
     identity,
     outcome: read.doc,
     prior_deferred: (read.doc?.deferred ?? []).map((d) => d.id),
+    // C2-F1 — the ids a next critique's findings file must list (never
+    // deferred), whatever their severity.
+    prior_protected: (read.doc?.protected ?? []).map((p) => p.id),
   };
 }
 
@@ -4230,6 +4542,8 @@ export async function appendPhase({
     if (countCritique) {
       countCritiqueRound(frontmatter, body, { env, host, nextStep });
       await recordCritiqueOutcome(workflowPath, frontmatter, body, { env, host, input: critiqueOutcome, now });
+      // ADR-0072 Decision 2 — the cap decided on the findings just recorded.
+      await assertCapFindings(workflowPath, frontmatter, body, { env, host, nextStep, input: critiqueOutcome });
     }
     frontmatter.updated_at = nowIso;
     frontmatter.host_history = [
@@ -5272,6 +5586,8 @@ export async function setTerminal({
     if (countCritique) {
       countCritiqueRound(frontmatter, body, { env, host, nextStep });
       await recordCritiqueOutcome(workflowPath, frontmatter, body, { env, host, input: critiqueOutcome, now });
+      // ADR-0072 Decision 2 — the cap decided on the findings just recorded.
+      await assertCapFindings(workflowPath, frontmatter, body, { env, host, nextStep, input: critiqueOutcome });
     }
     frontmatter.updated_at = nowIso;
     frontmatter.host_history = [
@@ -5772,7 +6088,7 @@ export async function openCritiqueScope({ workflowPath, repoRoot, profile = '', 
  */
 export async function closeCritiqueScope({ workflowPath, repoRoot, ledgerId, generation, input, now = isoUtc(), env = process.env, host }) {
   return withFileLock(workflowPath, async (ownership) => {
-    const { frontmatter, paths } = await reviewContext(workflowPath, 'critique-close');
+    const { frontmatter, paths, cap } = await reviewContext(workflowPath, 'critique-close');
     const ledger = await readReviewLedger(paths, frontmatter.workflow_id);
     if (ledger === null) throw new ReviewScopeError('critique-close: this workflow has no review ledger; critique-scope opens one');
     // Generation and finding ids restart in a ledger that replaced another, so
@@ -5795,7 +6111,18 @@ export async function closeCritiqueScope({ workflowPath, repoRoot, ledgerId, gen
           'run critique-scope again and review what is there now',
       );
     }
-    const closed = closeGeneration(ledger, generation, input, now);
+    // ADR-0072 Decision 2, item 1 — under an autopilot run, a critique at the
+    // subtask's effective cap (the workflow's round count with the owner's
+    // grants, never the ledger's generation count) defers every open MAJOR it
+    // may. The run is taken as counted, as finish-verb counts it: a crash
+    // between this close and finish-verb leaves the deferrals in the ledger,
+    // and a rerun of the finalize reads them from there (the generation is
+    // closed, so no close runs twice); a finish-verb that counts no round (a
+    // failed peer) records no recorded outcome, and the next critique of the
+    // same round is at the cap again.
+    const atCap = cap.at_cap && autopilotMode({ env, host: host === undefined ? 'claude' : validHost(host) }).active
+      && capabilityOn('dispatch_target');
+    const closed = closeGeneration(ledger, generation, input, now, { atCap });
     await markBeside(workflowPath, ownership);
     await writeReviewLedger(paths, closed.ledger, ownership);
     return closed.result;
@@ -6171,8 +6498,9 @@ const AUTOPILOT_RULES =
   'proceed with the recommended option instead of asking; carry only CRITICAL and ' +
   'MAJOR findings into refine, and from a subtask\'s second critique only CRITICAL ' +
   'and frequent-path MAJOR ones (a rare-path MAJOR is deferred as a known limit); ' +
-  'a critique at the critique cap that is not clean ends at the critique-cap owner ' +
-  'gate; end the verb with finish-verb, which records ' +
+  'a critique at the critique cap defers every MAJOR left open as a known limit and ' +
+  'proceeds, and ends at the critique-cap owner gate only with a CRITICAL, recurring, ' +
+  'peer-contested or veto finding open; end the verb with finish-verb, which records ' +
   'next_step and leaves the terminal marker unset; never run git commit, push, or ' +
   'open a pull request; when a genuine owner judgment is needed, record the owner ' +
   'gate and stop. Rules: core/skills/_shared/references/autopilot-mode.md.';
@@ -7719,6 +8047,8 @@ export async function recordVerifyRequest({
     if (countCritique) {
       countCritiqueRound(frontmatter, body, { env, host, nextStep, verifyRequest: parsed });
       await recordCritiqueOutcome(workflowPath, frontmatter, body, { env, host, input: critiqueOutcome, now });
+      // ADR-0072 Decision 2 — the cap decided on the findings just recorded.
+      await assertCapFindings(workflowPath, frontmatter, body, { env, host, nextStep, verifyRequest: parsed, input: critiqueOutcome });
     }
     historyUpdated(frontmatter, host, isoUtc(now));
     // The record is checked whole, the mark it moves on included.
@@ -9444,11 +9774,17 @@ function cliPrintHelp() {
         ? [
           '  critique-cap-check --workflow-path <p> --host <h>',
           '                     [--next-step-kind <k> [--next-step-verb <v>] --next-step-confidence <c>',
-          '                      | --request-file <path>]',
+          '                      | --request-file <path>] [--findings-file <path or empty>]',
+          '                     [--settled-run-id <id> [--settled-verdict <v>] | --settled-run-id \'\'',
+          '                      --settled-attempt-key <k> --settled-attempt-type <t> --no-run-reason <r>]',
           '    C176 — print {rounds, rounds_after, limit, at_cap, enforced, refusal}',
           '    for the critique run in progress; exit 1 under an autopilot run when',
           '    the next step (or the request\'s on_pass) would start another round at',
-          '    the critique cap, with the message finish-verb would give.',
+          '    the critique cap, with the message finish-verb would give. With',
+          '    --findings-file (empty: the review ledger), ADR-0072 Decision 2 — a',
+          '    commit or done at the cap is refused too while a CRITICAL, a',
+          '    protected (recurring, peer-contested, veto) or an undeferred MAJOR',
+          '    finding is open, or the findings cannot be read.',
           '',
           '  finish-verb ... [--critique-findings-file <path or empty>] [--settled-run-id <id or empty>]',
           '                [--staged-run-id <id or empty> [--staged-attempt-key <dir> --staged-attempt-type <type>]]',
@@ -10483,7 +10819,21 @@ async function cliRun(subcommand, flags) {
         const nextStep = verifyRequest !== undefined
           ? { kind: 'verify', confidence: flags['next-step-confidence'] ?? 'HIGH' }
           : 'next-step-kind' in flags ? cliNextStep(flags) : undefined;
-        const checked = await critiqueCapCheck({ workflowPath: flags['workflow-path'], host: flags.host, nextStep, verifyRequest });
+        // ADR-0072 Decision 2 — the findings the decision reads: the file a
+        // code deliverable's finalize wrote, or, given empty, the review
+        // ledger; with no flag only another round is judged.
+        const findingsBytes = 'findings-file' in flags ? readCritiqueFindingsFile(flags['findings-file'], '--findings-file') : undefined;
+        // C1-F1 — the settle target, so the findings are judged on the outcome
+        // the last write will record for it (critiqueCapCheck).
+        const settle = 'settled-run-id' in flags ? {
+          runId: flags['settled-run-id'],
+          attemptKey: flags['settled-attempt-key'],
+          attemptType: flags['settled-attempt-type'],
+          noRunReason: flags['no-run-reason'],
+          // The synthesis verdict settle records for a completed run.
+          verdict: flags['settled-verdict'],
+        } : undefined;
+        const checked = await critiqueCapCheck({ workflowPath: flags['workflow-path'], host: flags.host, nextStep, verifyRequest, findingsBytes, settle });
         process.stdout.write(`${JSON.stringify(checked)}\n`);
         if (checked.refusal !== null) throw new Error(checked.refusal);
         return 0;
@@ -10514,6 +10864,9 @@ async function cliRun(subcommand, flags) {
           findingsSha256: flags['findings-sha256'],
           attemptKey: flags['settled-attempt-key'],
           attemptType: flags['settled-attempt-type'],
+          noRunReason: flags['no-run-reason'],
+          // The synthesis verdict settle records for a completed run (C1-F1).
+          settledVerdict: flags['settled-verdict'],
         });
         process.stdout.write(`${JSON.stringify(checked)}\n`);
         return 0;

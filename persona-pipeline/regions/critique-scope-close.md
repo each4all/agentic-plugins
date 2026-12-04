@@ -59,6 +59,7 @@ CLOSE_RC=1
 if [ -n "$ACTIVE" ]; then
   node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" critique-close \
     --workflow-path "$ACTIVE" --repo-root "$REPO_ROOT" \
+    --host "${AGENTIC_HOST:-claude}" \
     --ledger '<ledger from critique-scope>' \
     --generation '<generation from critique-scope>' \
     --findings-file "$TEXT_DIR/findings.json" \
@@ -85,6 +86,16 @@ It prints the disposition, which Phase 2 follows:
   `recurring`, `veto`, `conflict` or `ambiguous`): that finding stays open,
   refine's work. A later critique that does not report a deferred finding
   leaves it deferred; one that reports it with no `defer` opens it again.
+{{#capability dispatch_target}}
+- `at_cap: true` (under an autopilot run, the subtask's critique cap reached,
+  ADR-0072 Decision 2): the close deferred every MAJOR it could, whatever its
+  path, carried, ambiguous and left-open ones included, each with the
+  deferral asked for or a limit drawn from the finding, listed in
+  `deferred_at_cap` (and in `deferred_now`). Each goes under `### Known
+  limits (deferred)` too. What stays open at the cap is a CRITICAL or a
+  recurring, contested or veto finding, which ends the critique on
+  `critique-cap`; with nothing open it ends with `commit`.
+{{/capability}}
 - `converged: true` (no CRITICAL or MAJOR open in the ledger) puts the
   proposal on the commit route only when nothing else this runbook names
   stands in the way: a `conflict` verdict still ends on its gate first, and a

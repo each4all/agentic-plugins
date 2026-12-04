@@ -6307,6 +6307,10 @@
             "$REPO_ROOT"
           ],
           [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
             "--ledger",
             "<ledger from critique-scope>"
           ],
@@ -6320,7 +6324,7 @@
           ]
         ]
       },
-      "why": "C120 (ADR-0063, amendment of 2026-10-14): after the synthesis, the critique closes its generation with the findings, and the ledger computes the disposition Phase 2 follows (converged, carry, left open, recurring)"
+      "why": "C120 (ADR-0063, amendment of 2026-10-14): after the synthesis, the critique closes its generation with the findings, and the ledger computes the disposition Phase 2 follows (converged, carry, left open, recurring); it passes the host (ADR-0072 Decision 2), since the close defers at the cap only under an autopilot run, which is Claude only"
     },
     {
       "runbooks": [
@@ -9058,6 +9062,47 @@
       "from": "peer-runner.mjs settle",
       "to": {
         "script": "state.mjs",
+        "sub": "critique-outcome-check",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--findings-file",
+            ""
+          ],
+          [
+            "--findings-sha256",
+            "$FINDINGS_SHA"
+          ],
+          [
+            "--settled-run-id",
+            "$RUN_ID"
+          ],
+          [
+            null,
+            "$@"
+          ]
+        ]
+      },
+      "runbooks": [
+        "engineer/critique",
+        "engineer/decide",
+        "engineer/investigate"
+      ],
+      "why": "ADR-0072 groundwork: with dispatch_target on, the consensus finalize checks a critique's findings file before settle, staging nothing yet; the check runs in critique only (its guard names the verb), and names a run that never launched by its attempt key and type (\"$@\"). It runs before the critique cap check, which judges the outcome the last write records for the attempt this check registered."
+    },
+    {
+      "op": "insert-call",
+      "where": "call:state.mjs critique-outcome-check",
+      "from": "peer-runner.mjs settle",
+      "to": {
+        "script": "state.mjs",
         "sub": "critique-cap-check",
         "args": [
           [
@@ -9069,27 +9114,31 @@
             "${AGENTIC_HOST:-claude}"
           ],
           [
-            "--next-step-kind",
-            "verb"
-          ],
-          [
-            "--next-step-verb",
-            "refine"
+            null,
+            "$@"
           ],
           [
             "--next-step-confidence",
             "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--findings-file",
+            ""
+          ],
+          [
+            "--settled-run-id",
+            "$RUN_ID"
           ]
         ]
       },
       "runbooks": [
         "engineer/critique"
       ],
-      "why": "C176 (ADR-0063 amendment of 2026-11-09): with dispatch_target on, the consensus finalize checks the critique cap before settle, for the verb form's next step (refine); the check runs in critique only (its guard names the verb), and refuses only under an autopilot run."
+      "why": "C176 (ADR-0063 amendment of 2026-11-09), ADR-0072 Decision 2: with dispatch_target on, the consensus finalize checks the critique cap before settle, right after the outcome check, for every form that is not an owner gate or a conflict: the next step as positional parameters (the verb form's verb, refine, NEXT_STEP_KIND, or the verify request's file), the findings the last write reads (critique-findings.json, or empty for the review ledger) and the run it settles (--settled-run-id, or a no-run attempt's key, type and reason in the positional parameters); the check runs in critique only (its guard names the verb), and refuses only under an autopilot run."
     },
     {
       "op": "insert-call",
-      "where": "call:state.mjs read#1",
+      "where": "call:state.mjs critique-outcome-check",
       "from": "peer-runner.mjs settle",
       "to": {
         "script": "state.mjs",
@@ -9104,27 +9153,31 @@
             "${AGENTIC_HOST:-claude}"
           ],
           [
-            "--next-step-kind",
-            "verb"
-          ],
-          [
-            "--next-step-verb",
-            "compose"
+            null,
+            "$@"
           ],
           [
             "--next-step-confidence",
             "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--findings-file",
+            ""
+          ],
+          [
+            "--settled-run-id",
+            "$RUN_ID"
           ]
         ]
       },
       "runbooks": [
         "engineer/decide"
       ],
-      "why": "C176 (ADR-0063 amendment of 2026-11-09): with dispatch_target on, the consensus finalize checks the critique cap before settle, for the verb form's next step (compose); the check runs in critique only (its guard names the verb), and refuses only under an autopilot run."
+      "why": "C176 (ADR-0063 amendment of 2026-11-09), ADR-0072 Decision 2: with dispatch_target on, the consensus finalize checks the critique cap before settle, right after the outcome check, for every form that is not an owner gate or a conflict: the next step as positional parameters (the verb form's verb, compose, NEXT_STEP_KIND, or the verify request's file), the findings the last write reads (critique-findings.json, or empty for the review ledger) and the run it settles (--settled-run-id, or a no-run attempt's key, type and reason in the positional parameters); the check runs in critique only (its guard names the verb), and refuses only under an autopilot run."
     },
     {
       "op": "insert-call",
-      "where": "call:state.mjs read#1",
+      "where": "call:state.mjs critique-outcome-check",
       "from": "peer-runner.mjs settle",
       "to": {
         "script": "state.mjs",
@@ -9139,23 +9192,72 @@
             "${AGENTIC_HOST:-claude}"
           ],
           [
-            "--next-step-kind",
-            "verb"
-          ],
-          [
-            "--next-step-verb",
-            "frame"
+            null,
+            "$@"
           ],
           [
             "--next-step-confidence",
             "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--findings-file",
+            ""
+          ],
+          [
+            "--settled-run-id",
+            "$RUN_ID"
           ]
         ]
       },
       "runbooks": [
         "engineer/investigate"
       ],
-      "why": "C176 (ADR-0063 amendment of 2026-11-09): with dispatch_target on, the consensus finalize checks the critique cap before settle, for the verb form's next step (frame); the check runs in critique only (its guard names the verb), and refuses only under an autopilot run."
+      "why": "C176 (ADR-0063 amendment of 2026-11-09), ADR-0072 Decision 2: with dispatch_target on, the consensus finalize checks the critique cap before settle, right after the outcome check, for every form that is not an owner gate or a conflict: the next step as positional parameters (the verb form's verb, frame, NEXT_STEP_KIND, or the verify request's file), the findings the last write reads (critique-findings.json, or empty for the review ledger) and the run it settles (--settled-run-id, or a no-run attempt's key, type and reason in the positional parameters); the check runs in critique only (its guard names the verb), and refuses only under an autopilot run."
+    },
+    {
+      "op": "insert-call",
+      "where": "call:state.mjs critique-cap-check",
+      "from": "peer-runner.mjs settle",
+      "to": {
+        "script": "state.mjs",
+        "sub": "critique-outcome-check",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--findings-file",
+            ""
+          ],
+          [
+            "--findings-sha256",
+            "$FINDINGS_SHA"
+          ],
+          [
+            "--settled-run-id",
+            "$RUN_ID"
+          ],
+          [
+            "--stage-dir",
+            "<the operation directory the Phase 0 block printed as OP_DIR; empty when it printed none>"
+          ],
+          [
+            null,
+            "$@"
+          ]
+        ]
+      },
+      "runbooks": [
+        "engineer/critique",
+        "engineer/decide",
+        "engineer/investigate"
+      ],
+      "why": "ADR-0072 groundwork: once the outcome check and the critique cap check both passed, the consensus finalize runs the outcome check again at the same digest with --stage-dir, staging the findings file with the settled run in the operation directory, where finish-verb records the outcome; staging only after the cap check lets a findings file the cap refused be fixed in place and the block run again (refine-verify P2)."
     },
     {
       "runbooks": [
@@ -9262,51 +9364,6 @@
         ]
       },
       "why": "C73 the resolve call now runs right after Phase 0's read (find-active, autopilot-preflight) and before the bootstrap create and the resume append."
-    },
-    {
-      "op": "insert-call",
-      "where": "call:state.mjs critique-cap-check",
-      "from": "peer-runner.mjs settle",
-      "to": {
-        "script": "state.mjs",
-        "sub": "critique-outcome-check",
-        "args": [
-          [
-            "--workflow-path",
-            "$ACTIVE"
-          ],
-          [
-            "--host",
-            "${AGENTIC_HOST:-claude}"
-          ],
-          [
-            "--findings-file",
-            ""
-          ],
-          [
-            "--findings-sha256",
-            "$FINDINGS_SHA"
-          ],
-          [
-            "--settled-run-id",
-            "$RUN_ID"
-          ],
-          [
-            "--stage-dir",
-            "<the operation directory the Phase 0 block printed as OP_DIR; empty when it printed none>"
-          ],
-          [
-            null,
-            "$@"
-          ]
-        ]
-      },
-      "runbooks": [
-        "engineer/critique",
-        "engineer/decide",
-        "engineer/investigate"
-      ],
-      "why": "ADR-0072 groundwork: with dispatch_target on, the consensus finalize checks a critique's findings file before settle and stages it with the settled run in the operation directory, where finish-verb records the outcome; the check runs in critique only (its guard names the verb), and names a run that never launched by its attempt key and type (\"$@\")."
     },
     {
       "runbooks": [

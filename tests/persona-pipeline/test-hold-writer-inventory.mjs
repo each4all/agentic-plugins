@@ -420,6 +420,7 @@ const LOCK_SITES = {
   // ADR-0072 groundwork (C2-F2) — a critique preflight's registration of its
   // no-run attempt: plain, inside the verb's open operation.
   registerNoRunCritiqueAttempt: { calls: 1, writers: ['LANE_WRITERS.plain'] },
+  keepSubmittedMarks: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   // C163 A1b — the owner's acceptance of a review outcome: plain, so a lane
   // the owner holds refuses it until released (no operation is open).
   acceptReviewAttempt: { calls: 1, writers: ['LANE_WRITERS.plain'] },
@@ -479,7 +480,7 @@ const READER_SUBCOMMANDS = [
 const IMPORTS = {
   'scripts/dispatch-peer.mjs': ['LANE_WRITER_REFUSED', 'recordPendingEnsemble'],
   'scripts/peer-runner.mjs': ['ENSEMBLE_RESULTS_RETENTION_CAP', 'LANE_WRITER_REFUSED', 'assertWorkflowWritable', 'commitEnsemble', 'parseWorkflowFile', 'readTextArgumentFile', 'recordPendingEnsemble', 'recordReviewAttempt', 'resolveWorkflowStorage', 'workflowStorage'],
-  'scripts/phase7-commit.mjs': ['appendPhase', 'archiveWorkflow', 'autopilotMode', 'beginCommit', 'clearParentWritebackMarker', 'endChildOperation', 'manifestPathsOf', 'noActiveChildrenCheck', 'noPendingEnsembleCheck', 'parseWorkflowFile', 'readTextArgumentFile', 'recordCommittedComparison', 'reviewBindingCheck', 'reviewBindingHoldText', 'reviewGateCheck', 'reviewHoldText', 'setParentWritebackMarker', 'setTerminal'],
+  'scripts/phase7-commit.mjs': ['appendPhase', 'archiveWorkflow', 'autopilotMode', 'beginCommit', 'clearParentWritebackMarker', 'endChildOperation', 'manifestPathsOf', 'noActiveChildrenCheck', 'noPendingEnsembleCheck', 'parseWorkflowFile', 'readCritiqueOutcome', 'readTextArgumentFile', 'recordCommittedComparison', 'reviewBindingCheck', 'reviewBindingHoldText', 'reviewGateCheck', 'reviewHoldText', 'setParentWritebackMarker', 'setTerminal'],
   'scripts/session-handoff.mjs': ['branchTip', 'checkedOutBranch', 'currentGitBranch', 'findActiveWorkflowByBranch', 'legacyStateDirRel', 'readWorkflow', 'terminalPhases', 'workflowDir', 'workflowStateRoot'],
   'scripts/stop-archive.mjs': ['archiveWorkflow', 'branchRefState', 'branchTip', 'checkedOutBranch', 'closeArchivedCommit', 'descendsFrom', 'laneWriterRefusal', 'listWorkflowFilesAllHomes', 'noActiveChildrenCheck', 'parseWorkflowFile', 'snapshot', 'sweepLeavesChild', 'terminalMarkerCheck', 'terminalPhaseCheck'],
   'adapters/claude/hooks/pre-compact.mjs': ['findActiveWorkflow', 'snapshot'],
@@ -492,7 +493,7 @@ const IMPORTS = {
 
 // Every mention of withFileLock in state.mjs: its definition, the calls above
 // and the comments and messages that name it.
-const WITH_FILE_LOCK_MENTIONS = 62;
+const WITH_FILE_LOCK_MENTIONS = 63;
 
 const FUNCTION_RE = /^(?:export )?(?:async )?function (\w+)/gm;
 
