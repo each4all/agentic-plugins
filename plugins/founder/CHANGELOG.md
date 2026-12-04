@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.20.0...plugin-founder-v0.21.0) (2026-12-04)
+
+
+### Features
+
+* **founder:** defer open MAJOR findings at the autopilot critique cap ([cb41e00](https://github.com/each4all/agentic-plugins/commit/cb41e009c61f9ee31832f9d49be94e7d64291e1a))
+
 ## [0.20.0](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.19.3...plugin-founder-v0.20.0) (2026-12-02)
 
 

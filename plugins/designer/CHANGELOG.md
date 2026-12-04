@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.19.0...plugin-designer-v0.20.0) (2026-12-04)
+
+
+### Features
+
+* **designer:** defer open MAJOR findings at the autopilot critique cap ([2f0c7ac](https://github.com/each4all/agentic-plugins/commit/2f0c7acc510a60310783a266f1d9625eecba8f87))
+
 ## [0.19.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.18.3...plugin-designer-v0.19.0) (2026-12-02)
 
 
