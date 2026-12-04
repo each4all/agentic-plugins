@@ -996,10 +996,50 @@ pending, or an earlier conflict of this phase has no ruling), its message says
 what to set, and the reference's § A conflict says why.
 
 In a critique under an autopilot run, the block also checks the critique cap
-(C176) before settle: a critique at its cap whose verb form would start
-another round (`NEXT_STEP_KIND` `verb`), or whose request's `on_pass` is a
-verb, stops it with nothing written. Such a critique ends on the owner gate
-`critique-cap`, or with `commit` when no CRITICAL or MAJOR finding is open.
+(C176, ADR-0072 Decision 2) before settle. At its cap (the subtask's round
+count with the owner's grants, `state.mjs critique-cap-check` prints it):
+
+- a next step that would start another round (`NEXT_STEP_KIND` `verb`, or a
+  request whose `on_pass` is a verb) stops the block with nothing written;
+- every MAJOR finding still open is deferred as a known limit, whatever its
+  path, with its severity kept: for a code deliverable, `state` `deferred`
+  with its one-line `limit` in `critique-findings.json`, and the same finding
+  ids under `### Known limits (deferred)` in the note; for a document,
+  `critique-close` at the cap has already deferred them in the review ledger
+  (carried, ambiguous and left-open ones included). The critique then ends as
+  a clean one does, with `commit` (through a verify request whose `on_pass`
+  is `commit` when the repository declares the whole suite);
+- a CRITICAL, a recurring finding (one a refine already addressed: mark it
+  `recurring`), one a peer contested (`conflict`) and one a persona veto gate
+  raised (`veto`) are never deferred: with any of them open the critique ends
+  on the owner gate `critique-cap`, whose exits stay the owner's
+  (`--grant-critique-rounds`, or acceptance as known limits).
+
+The check reads the same findings the last write does, and judges them on the
+outcome the last write will record for the attempt this block settles (a
+launched run's from its ledger, as settle reads it, with `VERDICT`), so a
+commit, a `done` or a request ending the loop with such a finding open, with
+an undeferred MAJOR, or with no findings it can read stops the block before
+settle; the last write judges it again under the lock. An attempt that
+reviewed nothing (a peer run that failed or answered nothing, `VERDICT`
+`degraded`, or `NO_RUN_REASON` other than `local-only`) never ends the loop
+at the cap, whatever the findings file defers: end the critique on
+`critique-cap` (run the block again with the same `TEXT_DIR`, `OWNER_GATE`
+set to `critique-cap` and the findings under `### Critique cap reached` in
+`note.md`, the reference's § Running the block again; after a verify form,
+which an owner gate takes no request for, from a fresh `TEXT_DIR` with no
+`verify-request.json`), or, when the peer can review now, dispatch the review
+again (a failed run settled first, `peer-runner.mjs settle --run-id`) and
+finalize the new run from a fresh `TEXT_DIR`. For a document (critique-scope
+recorded the review ledger), the new review needs a ledger generation of its
+own, opened after the failed run was settled and before the new dispatch: run
+the critique-scope block again first (it opens the next generation, full, in
+the same round), dispatch, and run the critique-close block on the new
+review's findings with the `ledger` and `generation` that run printed; a
+review dispatched with no generation of its own binds none, and its outcome
+reads `unrecorded`. An owner gate always ends the
+loop. Before the cap the rule is unchanged: only a rare-path MAJOR is
+deferred, from the second round.
 
 In a critique under an autopilot run, finish-verb also records the critique's
 outcome (ADR-0072 groundwork), in the same write as the round count and the
@@ -1012,17 +1052,30 @@ directory with your file-writing tool:
 `{"findings": [{"id", "severity", "state", "limit"?, "conflict"?, "veto"?, "recurring"?}]}`,
 one entry per CRITICAL or MAJOR finding this critique judged (`state` `open`,
 `deferred` with its one-line known `limit`, or `resolved`); MINOR and
-SUGGESTION ones may be left out, and an empty list says none is open. Keep a
+SUGGESTION ones may be left out, except one flagged `conflict`, `veto` or
+`recurring`, which is listed whatever its severity: the cap never lets the
+loop end past it. An empty list says none is open. Keep a
 finding's id across rounds: `state.mjs critique-outcome --workflow-path
-"$ACTIVE"` lists the ids an earlier critique deferred (`prior_deferred`), and a
-new finding takes `C<round>-F<n>`. A deferred finding the file leaves out stays
+"$ACTIVE"` lists the ids an earlier critique deferred (`prior_deferred`) and
+the ids an earlier findings file flagged, listed open as a CRITICAL, or
+listed open as a MAJOR and no later file resolved (`prior_protected`, the
+flags kept even from an attempt that reviewed nothing), and a new finding
+takes `C<round>-F<n>`. List each `prior_protected` finding in every later
+file, whatever its severity, `open` or `resolved` (a file that leaves it out
+is refused). A flagged one or a CRITICAL is never `deferred`, and while open
+it is protected at the cap, flagged again or not; a MAJOR an earlier critique
+run left open that this file lists open again came back after the refine
+between them, so it is recurring, marked so whether or not you flag it, and
+never `deferred` either (C4-F2). A deferred finding the file leaves out stays
 deferred; only a MAJOR is deferred, and only from the subtask's second
-critique, never one a peer contested, a veto gate raised or a refine already
-addressed. The block checks the file before settle (`critique-outcome-check`),
-refusing one finish-verb would refuse (fix it and run the block again), stages
-it with the settled run and the review ledger as it read it in the operation
-directory (`OP_DIR`), where finish-verb reads it, and then keeps its sha256 in
-the text directory (`finalize-outcome.json`) so a rerun takes the same file.
+critique (at the cap, every open MAJOR, as above), never one a peer
+contested, a veto gate raised or a refine already addressed. The block checks the file before settle (`critique-outcome-check`),
+refusing one finish-verb would refuse (fix it and run the block again). Only
+once the critique cap check after it passed too does the block stage the file
+with the settled run and the review ledger as it read it in the operation
+directory (`OP_DIR`), where finish-verb reads it, and then keep its sha256 in
+the text directory (`finalize-outcome.json`), so a file either check refused
+is fixed in place, and a rerun after that takes the same file.
 For a run that never launched, the check first registers its attempt, so an
 earlier attempt's outcome stops vouching even when the check refuses. With no
 file and no ledger the outcome is recorded `unrecorded`, and with a run that
@@ -1304,29 +1357,19 @@ esac
 # beside it would be dropped by the conflict branch.
 [ -z "$OWNER_GATE" ] || [ "$VERDICT" != conflict ] \
   || { echo "✗ OWNER_GATE is $OWNER_GATE, but VERDICT is conflict: a conflict ends on its own gate, bound to its run. Leave OWNER_GATE empty; nothing was written." >&2; exit 1; }
-# C176 — the critique cap, before settle, the first write: under an autopilot
-# run, a critique at its cap whose verb form would start another round stops
-# here with nothing written. The check refuses nothing interactively, nor in
-# any other verb.
-if [ 'investigate' = critique ] && [ -z "$OWNER_GATE" ] && [ "$VERDICT" != conflict ] && [ -z "$VERIFY_FORM" ] && [ "$NEXT_STEP_KIND" = verb ]; then
-  node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" critique-cap-check \
-    --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
-    --next-step-kind verb --next-step-verb 'frame' \
-    --next-step-confidence "$CONFIDENCE" > /dev/null \
-    || { echo "✗ The last write would refuse another critique round, for the reason above; nothing was written. Set OWNER_GATE to critique-cap, with the open findings under ### Critique cap reached in note.md, or NEXT_STEP_KIND to commit when no CRITICAL or MAJOR finding is open, and run this block again." >&2; exit 1; }
-fi
 # ADR-0072 groundwork — a critique's outcome, checked before settle, the first
 # write, by a state.mjs that names the check. The findings file the agent
 # wrote (critique-findings.json; none for a document, whose review ledger
 # records it) is read once for its sha256, which the check takes, so the bytes
-# it checks and stages are those; it refuses a file finish-verb would refuse,
-# and stages it with this critique run and the run this block settles in
-# OP_DIR, where finish-verb, the last write, whatever form it takes, reads the
-# input staged for the run this block names (--staged-*), no other.
-# Only once the check passed is the digest kept in TEXT_DIR
-# (finalize-outcome.json, null for no file), so a file it refused can be fixed
-# in the same TEXT_DIR, and a rerun after a write takes the same file: one
-# added, removed or changed since (exit 3) stops it.
+# it checks and stages are those; it refuses a file finish-verb would refuse.
+# Only after the critique cap check below passed is the file staged, with this
+# critique run and the run this block settles, in OP_DIR, where finish-verb,
+# the last write, whatever form it takes, reads the input staged for the run
+# this block names (--staged-*), no other, and its digest kept in TEXT_DIR
+# (finalize-outcome.json, null for no file): so a file either check refused can
+# be fixed in the same TEXT_DIR and OP_DIR, and a rerun after a write takes the
+# same file: one added, removed or changed since (exit 3) stops it.
+OUTCOME_CHECKED=''
 if [ 'investigate' = critique ] && grep -q -e "'critique-outcome-check'" "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" 2>/dev/null; then
   FINDINGS_FILE=''
   if [ -e "$TEXT_DIR/critique-findings.json" ] || [ -L "$TEXT_DIR/critique-findings.json" ]; then
@@ -1341,14 +1384,72 @@ if [ 'investigate' = critique ] && grep -q -e "'critique-outcome-check'" "$CLAUD
   esac
   # A run that never launched is named by the key and type its settle derives
   # its attempt id from (TEXT_DIR, ATTEMPT_TYPE), so the outcome binds that
-  # attempt and no other.
+  # attempt and no other; a launched run, with the verdict settle records for
+  # it, so a run that failed is judged as the last write will judge it.
   set --
-  [ -n "$RUN_ID" ] || set -- --settled-attempt-key "$TEXT_DIR" --settled-attempt-type "$ATTEMPT_TYPE"
+  if [ -n "$RUN_ID" ]; then
+    set -- --settled-verdict "$VERDICT"
+  else
+    set -- --settled-attempt-key "$TEXT_DIR" --settled-attempt-type "$ATTEMPT_TYPE" --no-run-reason "$NO_RUN_REASON"
+  fi
+  node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" critique-outcome-check \
+    --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
+    --findings-file "$FINDINGS_FILE" --findings-sha256 "$FINDINGS_SHA" \
+    --settled-run-id "$RUN_ID" "$@" > /dev/null \
+    || { echo "✗ The last write would refuse critique-findings.json in TEXT_DIR ($TEXT_DIR), for the reason above; nothing was written. Fix the file (or remove it for a document, whose outcome the review ledger records), and run this block again." >&2; exit 1; }
+  OUTCOME_CHECKED=1
+fi
+# C176, ADR-0072 Decision 2 — the critique cap, before settle, the first
+# write, after the outcome check above registered a run that never launched: under an autopilot run, a critique at its cap stops here with nothing
+# written when its next step would start another round, or when it would end
+# the loop (commit, done, or a request whose on_pass is one) while a CRITICAL,
+# a recurring, peer-contested or veto finding, or an undeferred MAJOR is open,
+# or with no findings the check can read: the findings file below for a code
+# deliverable, the review ledger this critique closed for a document. An
+# owner gate ends the loop whatever is open. The check refuses nothing
+# interactively, nor in any other verb. Nothing is staged or pinned yet, so
+# the findings file it refused is fixed in place and the block run again.
+if [ 'investigate' = critique ] && [ -z "$OWNER_GATE" ] && [ "$VERDICT" != conflict ]; then
+  CAP_FINDINGS=''
+  if [ -e "$TEXT_DIR/critique-findings.json" ] || [ -L "$TEXT_DIR/critique-findings.json" ]; then
+    CAP_FINDINGS="$TEXT_DIR/critique-findings.json"
+  fi
+  if [ -n "$VERIFY_FORM" ]; then
+    set -- --request-file "$VERIFY_FILE"
+  elif [ "$NEXT_STEP_KIND" = verb ]; then
+    set -- --next-step-kind verb --next-step-verb 'frame'
+  else
+    set -- --next-step-kind "$NEXT_STEP_KIND"
+  fi
+  # The run this block settles, with the verdict settle records for it, or the
+  # no-run attempt with its key, type and reason, so the check judges the
+  # outcome the last write will record for it.
+  if [ -n "$RUN_ID" ]; then
+    set -- "$@" --settled-verdict "$VERDICT"
+  else
+    set -- "$@" --settled-attempt-key "$TEXT_DIR" --settled-attempt-type "$ATTEMPT_TYPE" --no-run-reason "$NO_RUN_REASON"
+  fi
+  node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" critique-cap-check \
+    --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" "$@" \
+    --next-step-confidence "$CONFIDENCE" --findings-file "$CAP_FINDINGS" \
+    --settled-run-id "$RUN_ID" > /dev/null \
+    || { echo "✗ The last write would refuse this critique's next step at the critique cap, for the reason above; nothing was written. Defer every open MAJOR as a known limit (state deferred with its limit in critique-findings.json, and under ### Known limits (deferred) in note.md) and end with commit, or, when a CRITICAL, recurring, peer-contested or veto finding is open, set OWNER_GATE to critique-cap with the open findings under ### Critique cap reached in note.md, and run this block again. A review that vouches for nothing (the reason says so) takes no deferral: set OWNER_GATE to critique-cap, or dispatch the review again (for a document, after the critique-scope block, and closed with critique-close) and finalize the new run from a fresh TEXT_DIR." >&2; exit 1; }
+fi
+# ADR-0072 groundwork — both checks passed: the findings file, at the digest
+# read above (a file changed since is refused), is staged for finish-verb, and
+# only then is its digest kept in TEXT_DIR.
+if [ -n "$OUTCOME_CHECKED" ]; then
+  set --
+  if [ -n "$RUN_ID" ]; then
+    set -- --settled-verdict "$VERDICT"
+  else
+    set -- --settled-attempt-key "$TEXT_DIR" --settled-attempt-type "$ATTEMPT_TYPE" --no-run-reason "$NO_RUN_REASON"
+  fi
   node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" critique-outcome-check \
     --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
     --findings-file "$FINDINGS_FILE" --findings-sha256 "$FINDINGS_SHA" \
     --settled-run-id "$RUN_ID" --stage-dir "$OP_DIR" "$@" > /dev/null \
-    || { echo "✗ The last write would refuse critique-findings.json in TEXT_DIR ($TEXT_DIR), for the reason above; nothing was written. Fix the file (or remove it for a document, whose outcome the review ledger records), and run this block again." >&2; exit 1; }
+    || { echo "✗ The last write would refuse critique-findings.json in TEXT_DIR ($TEXT_DIR), or it could not be staged in OP_DIR, for the reason above; nothing was written. Put the file back as it was checked, or finalize from a fresh TEXT_DIR, and run this block again." >&2; exit 1; }
   node -e 'const [rec,sha]=process.argv.slice(1);const fs=require("fs");const want=sha===""?null:sha;try{fs.writeFileSync(rec,JSON.stringify({findings_sha256:want})+"\n",{flag:"wx"});process.exit(0)}catch(e){if(!(e&&e.code==="EEXIST"))process.exit(1)}let m;try{m=JSON.parse(fs.readFileSync(rec,"utf8"))}catch{process.exit(1)}process.exit(m!==null&&typeof m==="object"&&m.findings_sha256===want?0:1)' "$TEXT_DIR/finalize-outcome.json" "$FINDINGS_SHA" \
     || { echo "✗ Could not keep the digest of critique-findings.json as finalize-outcome.json in TEXT_DIR ($TEXT_DIR), or another run of this block kept another one there meanwhile; nothing was written. Finalize from a fresh TEXT_DIR." >&2; exit 1; }
 fi
