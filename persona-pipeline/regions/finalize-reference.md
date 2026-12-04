@@ -255,9 +255,43 @@ as the runbook's dispatch makes them; and on every path an id opening with
 before any write.
 {{#capability dispatch_target}}
 
-In a critique under an autopilot run, the block checks the critique cap (C176)
-before settle as a verify request whose `on_pass` is a verb is checked at
-`verify-request-check`: a critique at its cap ends on the owner gate
-`critique-cap`, or with `commit` when no CRITICAL or MAJOR finding is open. An
-owner gate and a conflict end on their own gate.
+In a critique under an autopilot run, the block checks the critique cap (C176,
+ADR-0072 Decision 2) before settle with `critique-cap-check`, given the
+findings the last write reads (`--findings-file`: the file, or empty for the
+review ledger): at its cap a next step that starts another round is refused;
+one that ends the loop (commit, done, or a request whose `on_pass` is one)
+is refused while a CRITICAL or a recurring, peer-contested or veto finding is
+open, which ends on the owner gate `critique-cap`, while a MAJOR is open and
+not deferred, or when no findings can be read. The last write, finish-verb,
+judges the same decision again under the workflow's lock, on the outcome it
+records in that write, so nothing slips through between the two. An owner
+gate and a conflict end on their own gate.
+
+The check before settle judges the findings on the outcome the last write
+will record for the attempt the block settles (`--settled-run-id` with
+`--settled-verdict`, and for a run that never launched its key, type and
+`NO_RUN_REASON`), with the registration rule the last write applies: a
+launched run's outcome is read from its ledger as settle reads it (a run that
+ended other than completed, an empty or unreadable answer, a `degraded`
+synthesis), so an attempt that reviewed nothing, a replay of an attempt a
+later one superseded, or a review ledger that does not bind to the attempt,
+is refused there, not after settle. Only a run not ended yet, which settle
+refuses too, is taken as a review. A review that vouches for nothing ends the
+loop at the cap on no deferral: the critique ends on `critique-cap` (run the
+block again as § Running the block again says, with `OWNER_GATE` set), or the
+review is dispatched again, a failed run settled first, and the new run
+finalized from a fresh `TEXT_DIR`.
+
+A crash between `critique-close` and finish-verb leaves the ledger's
+deferrals at the cap in place, the generation closed, and no close runs
+twice. Recover by running the same finalize again, with the same `TEXT_DIR`
+(§ Running the block again): it reads the deferrals from the ledger. For a
+launched run a fresh `TEXT_DIR` naming the same run in `DISPATCH_DIR` binds
+too; for a run that never launched it does not once that attempt settled,
+since settle derives the attempt's id from the text directory, and a new
+attempt cannot bind the generation closed before it: the last write then records the outcome
+`unrecorded`, which at the cap ends on `critique-cap`. Nothing is counted
+until finish-verb's write, which counts the round and records the outcome
+together; a finish-verb whose peer attempt failed counts no round and records
+no `recorded` outcome.
 {{/capability}}

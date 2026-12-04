@@ -215,7 +215,8 @@ for (const persona of VERIFY_PERSONAS) {
     // C176 — the critique cap is checked before settle, the first write: a
     // critique at its cap (a limit of 1, its first round in progress) whose
     // verb form or request would start another round stops the block with
-    // nothing written; commit and the critique-cap gate proceed.
+    // nothing written; commit (on findings that defer every open MAJOR,
+    // ADR-0072 Decision 2) and the critique-cap gate proceed.
     it('critique: at the cap under autopilot, the verb form or a request whose on_pass is a verb stops the block before settle; commit (NEXT_STEP_KIND) and the critique-cap gate proceed', async () => {
       const capOne = async (wf) => {
         const t = await readFile(wf, 'utf8');
@@ -225,19 +226,43 @@ for (const persona of VERIFY_PERSONAS) {
       await withRepo(async ({ dir, sha, wf, area }) => {
         await capOne(wf);
         const { opDir } = resume(dir, 'critique', offer(sha));
-        const before = await readFile(wf, 'utf8');
+        // The outcome check runs before the cap check, and registers a run
+        // that never launched even when a later check refuses (C2-F2): that
+        // registration, in critique_outcome, is the only write a refusal leaves.
+        const settledPart = (text) => text.replace(/^(updated_at|critique_outcome): .*\n/gm, '').replace(/\n{3,}/g, '\n\n');
+        const before = settledPart(await readFile(wf, 'utf8'));
         for (const files of [{}, { 'verify-request.json': { ...REQ, on_pass: { kind: 'verb', verb: 'refine', confidence: 'HIGH' } } }]) {
           const tdir = await textDir(area, texts(files));
           const r = runBlock(dir, finalize('critique', { tdir, opDir }), offer(sha));
           strictEqual(r.status, 1, r.stderr);
           ok(/round 1 of the subtask's critique cap 1/.test(r.stderr), r.stderr);
-          strictEqual(await readFile(wf, 'utf8'), before, `${Object.keys(files)}: nothing was written`);
+          strictEqual(settledPart(await readFile(wf, 'utf8')), before, `${Object.keys(files)}: nothing was written`);
         }
-        const tdir = await textDir(area, texts({ 'next-action.txt': 'Commit the change' }));
-        const r = runBlock(dir, fill(finalize('critique', { tdir, opDir }), "NEXT_STEP_KIND='verb'", "NEXT_STEP_KIND='commit'"), offer(sha));
+        // ADR-0072 Decision 2 — commit at the cap ends the loop only on
+        // findings the check can read: with none it stops before settle too.
+        const commitOf = (tdir) => fill(fill(finalize('critique', { tdir, opDir }), "NEXT_STEP_KIND='verb'", "NEXT_STEP_KIND='commit'"), "NO_RUN_REASON=''", "NO_RUN_REASON='local-only'");
+        let tdir = await textDir(area, texts({ 'next-action.txt': 'Commit the change' }));
+        let r = runBlock(dir, commitOf(tdir), offer(sha));
+        strictEqual(r.status, 1, r.stderr);
+        ok(/no findings it can read/.test(r.stderr), r.stderr);
+        strictEqual(settledPart(await readFile(wf, 'utf8')), before, 'commit with no findings: nothing was written');
+        // An open MAJOR at the cap: the cap check stops the block before
+        // settle, and nothing is staged or pinned yet, so the file is fixed in
+        // the same TEXT_DIR and OP_DIR (refine-verify P2).
+        tdir = await textDir(area, texts({ 'next-action.txt': 'Commit the change', 'critique-findings.json': { findings: [{ id: 'C1-F1', severity: 'MAJOR', state: 'open' }] } }));
+        r = runBlock(dir, commitOf(tdir), offer(sha));
+        strictEqual(r.status, 1, r.stderr);
+        ok(/critique cap/.test(r.stderr), r.stderr);
+        ok(!existsSync(join(tdir, 'finalize-outcome.json')), 'a cap refusal pins no findings digest');
+        strictEqual(settledPart(await readFile(wf, 'utf8')), before, 'an open MAJOR at the cap: nothing was written');
+        // Every open MAJOR deferred at the cap, in the same TEXT_DIR: the
+        // block commits, the record listing it as deferred at the cap.
+        await writeFile(join(tdir, 'critique-findings.json'), `${JSON.stringify({ findings: [{ id: 'C1-F1', severity: 'MAJOR', state: 'deferred', limit: 'a rare layout' }] })}\n`);
+        r = runBlock(dir, commitOf(tdir), offer(sha));
         strictEqual(r.status, 0, r.stderr);
         const fm = await front(wf);
         deepStrictEqual([fm.next_step_kind, fm.next_step_verb, fm.critique_rounds, fm.terminal_marker === true], ['commit', undefined, 1, false]);
+        deepStrictEqual(JSON.parse(fm.critique_outcome).deferred.map((d) => [d.id, d.deferred_at_cap]), [['C1-F1', true]]);
       });
       await withRepo(async ({ dir, sha, wf, area }) => {
         await capOne(wf);

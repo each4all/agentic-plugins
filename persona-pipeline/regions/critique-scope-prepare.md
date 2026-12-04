@@ -72,3 +72,15 @@ limit, its severity kept. A CRITICAL, a recurring finding, a contested one
 the close below decides each deferral; with none (`recorded: false`, a code
 deliverable) the note applies the same rule, listing such a finding under
 `### Known limits (deferred)` instead of handing it to refine.
+{{#capability dispatch_target}}
+
+At the subtask's critique cap under an autopilot run (`rounds` with this run
+reaching `limit`, the owner's grants included; ADR-0072 Decision 2) the path
+no longer matters: every MAJOR left open is deferred as a known limit, its
+severity kept, and the critique ends as a clean one does. The close below
+defers them in the ledger itself, carried, ambiguous and left-open ones
+included; with no ledger the note lists each under `### Known limits
+(deferred)` by its stable id and `critique-findings.json` records it
+`deferred`. A CRITICAL, a recurring, a contested and a veto finding still
+are never deferred: one left open ends the critique on `critique-cap`.
+{{/capability}}

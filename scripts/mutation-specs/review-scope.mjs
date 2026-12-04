@@ -26,11 +26,15 @@ const RB = 'tests/persona-pipeline/test-review-scope-runbook.mjs';
 
 const CC = ['tests/persona-pipeline/test-critique-convergence.mjs'];
 
-export const TESTS = [...T, RB, ...CC];
+// ADR-0072 Decision 2 — the cap decision on findings and the deferral at the cap.
+const CD = ['tests/persona-pipeline/test-critique-cap-defer.mjs'];
+
+export const TESTS = [...T, RB, ...CC, ...CD];
 
 const PERSONAS = ['designer', 'engineer', 'founder'];
 const LIB = PERSONAS.map((p) => `plugins/${p}/scripts/lib/review-scope.mjs`);
 const STATE = PERSONAS.map((p) => `plugins/${p}/scripts/state.mjs`);
+const OUTCOME = PERSONAS.map((p) => `plugins/${p}/scripts/lib/critique-outcome.mjs`);
 const CRITIQUE = PERSONAS.map((p) => `plugins/${p}/commands/critique.md`);
 const SNAPSHOT = PERSONAS.map((p) => `plugins/${p}/scripts/lib/peer-snapshot.mjs`);
 const every = (files, from, to) => (copy, tools) => {
@@ -250,7 +254,7 @@ export const MUTATIONS = [
   },
   {
     id: 'C11', tests: T,
-    prepare: every(LIB, '  return ledger.findings.filter((f) => isBlocking(f) && f.targeted_by.some((a) => judgedAfter(f, a))).map((f) => f.id);', '  return ledger.findings.filter((f) => isBlocking(f) && f.targeted_by.length > 0).map((f) => f.id);'),
+    prepare: every(LIB, '  return ledger.findings.filter((f) => f.targeted_by.some((a) => judgedAfter(f, a))).map((f) => f.id);', '  return ledger.findings.filter((f) => f.targeted_by.length > 0).map((f) => f.id);'),
     why: 'a target is recurring right after its refine record, before any critique judged the fix, so a retried refine halts on a false gate',
   },
   {
@@ -265,12 +269,12 @@ export const MUTATIONS = [
   },
   {
     id: 'V1', tests: T,
-    prepare: every(LIB, "      const keep = ambiguous || (gen.mode !== 'full' && BLOCKING_SEVERITIES.includes(finding.severity));", '      const keep = ambiguous;'),
+    prepare: every(LIB, "      const keep = ambiguous || (gen.mode !== 'full' && BLOCKING_SEVERITIES.includes(finding.severity))\n", '      const keep = ambiguous\n'),
     why: 'a scoped critique lowers an open MAJOR target to MINOR and reports convergence',
   },
   {
     id: 'V2', tests: T,
-    prepare: every(LIB, "      const keep = ambiguous || (gen.mode !== 'full' && BLOCKING_SEVERITIES.includes(finding.severity));", '      const keep = false;'),
+    prepare: every(LIB, "      const keep = ambiguous || (gen.mode !== 'full' && BLOCKING_SEVERITIES.includes(finding.severity))\n", '      const keep = false\n'),
     why: "contradictory judgments of a target take the last one's lower severity",
   },
   {
@@ -514,7 +518,7 @@ export const MUTATIONS = [
   // ── K: the convergence rule (C176) ────────────────────────────────────────
   {
     id: 'K1', tests: CC,
-    prepare: every(LIB, '    if (round < DEFERRAL_ROUND) reason = \'round\';', '    if (round < 1) reason = \'round\';'),
+    prepare: every(LIB, '    if (round < DEFERRAL_ROUND && !atCap) reason = \'round\';', '    if (round < 1 && !atCap) reason = \'round\';'),
     why: "a first critique's MAJOR is deferred, so the loop converges before any refine",
   },
   {
@@ -566,5 +570,96 @@ export const MUTATIONS = [
     id: 'K6', tests: CC,
     prepare: every(LIB, " && finding.disposition !== 'resolved' && finding.disposition !== 'deferred') {", " && finding.disposition !== 'resolved') {"),
     why: 'a full critique that does not report a deferred finding resolves it, so its known limit is lost',
+  },
+  // ── K: the cap decision on findings (ADR-0072 Decision 2) ─────────────────
+  {
+    id: 'K12', tests: CD,
+    prepare: every(STATE, '  if (findings.open_critical > 0 || findings.protected.length > 0) {', '  if (findings.open_critical > 0) {'),
+    why: 'a recurring, peer-contested or veto finding left open at the cap is let through to commit instead of the critique-cap gate',
+  },
+  {
+    id: 'K13', tests: CD,
+    prepare: every(STATE, '  if (findings.open_major > 0) {', '  if (false) {'),
+    why: 'a MAJOR left open and undeferred at the cap is committed with no known limit recorded',
+  },
+  {
+    id: 'K14', tests: CD,
+    prepare: every(STATE, '  if (!findings.known) {', '  if (false) {'),
+    why: 'a critique at the cap whose findings cannot be read ends the loop as if it were clean',
+  },
+  {
+    id: 'K15', tests: CD,
+    prepare: every(STATE, '    if ((clearTerminalMarker || requireOpen) && frontmatter.terminal_marker === true) frontmatter.terminal_marker = false;\n    if (countCritique) {\n      countCritiqueRound(frontmatter, body, { env, host, nextStep });\n      await recordCritiqueOutcome(workflowPath, frontmatter, body, { env, host, input: critiqueOutcome, now });\n      // ADR-0072 Decision 2 — the cap decided on the findings just recorded.\n      await assertCapFindings(workflowPath, frontmatter, body, { env, host, nextStep, input: critiqueOutcome });\n', '    if ((clearTerminalMarker || requireOpen) && frontmatter.terminal_marker === true) frontmatter.terminal_marker = false;\n    if (countCritique) {\n      countCritiqueRound(frontmatter, body, { env, host, nextStep });\n      await recordCritiqueOutcome(workflowPath, frontmatter, body, { env, host, input: critiqueOutcome, now });\n'),
+    why: "finish-verb's locked write takes a commit at the cap with a MAJOR open, so a finalize that skips the check before settle commits it",
+  },
+  {
+    id: 'K16', tests: CD,
+    prepare: every(LIB, '  if (atCap) {\n    for (const finding of next.findings) {', '  if (false) {\n    for (const finding of next.findings) {'),
+    why: "a document's critique at the cap leaves its carried and left-open MAJORs open, so the subtask parks on the gate the cap was meant to end",
+  },
+  {
+    id: 'K17', tests: CD,
+    prepare: every(STATE, 'attempt.placeholder ? (attempt.noRun === true || attempt.judged === true) && !critiqueAttemptVouches(attempt) : !critiqueAttemptVouches(attempt)', '!attempt.placeholder && !critiqueAttemptVouches(attempt)'),
+    why: 'the check before settle takes a no-run attempt that reviewed nothing as recorded, so it passes a commit at the cap that finish-verb refuses after settle (C1-F1)',
+  },
+  {
+    id: 'K18', tests: CD,
+    prepare: every(STATE, 'autopilot: true, assumeCounted: loopEnds, findings });', 'autopilot: true, findings });'),
+    why: 'a critique at the cap whose peer run failed counts no round, so finish-verb skips the cap decision and commits deferrals no record holds (C1-F3)',
+  },
+  {
+    id: 'K19', tests: CD,
+    prepare: every(OUTCOME, 'const recurring = new Set(recurredFindings(ledger));', 'const recurring = new Set(recurredFindings(ledger).filter((fid) => open.some((f) => f.id === fid)));'),
+    why: 'a recurred finding a later critique reported below MAJOR loses its protection, so the cap lets the loop end past it (C1-F5)',
+  },
+  {
+    id: 'K20', tests: CD,
+    prepare: every(STATE, 'if (runOutcome !== null) return {', 'if (false) return {'),
+    why: 'the check before settle takes an open launched run as a review whatever its ledger says, so a failed peer at the cap passes it and finish-verb refuses after settle (C1-F1)',
+  },
+  {
+    id: 'K21', tests: CD,
+    prepare: every(STATE, '  const pend = sameRun ? old.pending : undefined;\n  if (attempt !== null) {', '  const pend = sameRun ? old.pending : undefined;\n  if (!assumeSettled && attempt !== null) {'),
+    why: 'the check before settle skips the registration rule, so a replay of an older local-only finalize passes it and finish-verb refuses after settle (C1-F1)',
+  },
+  {
+    id: 'K22', tests: CD,
+    prepare: every(OUTCOME, 'protected: open.filter((f) => sticky.has(f.id) || PROTECTED_FLAGS', 'protected: open.filter((f) => PROTECTED_FLAGS'),
+    why: 'a finding an earlier critique protected, restated plain and open at the cap, is no longer protected, so commit ends the loop past it (C2-F1)',
+  },
+  {
+    id: 'K23', tests: CD,
+    prepare: every(OUTCOME, '    if (f === undefined) {\n      throw new CritiqueOutcomeError(', '    if (f === undefined) {\n      continue;\n      throw new CritiqueOutcomeError('),
+    why: 'a later findings file may leave out a finding an earlier critique protected, so it drops out of the cap decision (C2-F1)',
+  },
+  {
+    id: 'K24', tests: CD,
+    prepare: every(['plugins/engineer/scripts/phase7-commit.mjs'], '    deferredLimits = deferredAtCapLimits(await readCritiqueOutcome({ workflowPath }));', '    deferredLimits = null;'),
+    why: 'executeMode no longer passes the deferred-at-cap list to its commits, so no commit of a split lists the findings deferred at the cap (C2-F3)',
+  },
+  {
+    id: 'K25', tests: CD,
+    prepare: every(['plugins/engineer/scripts/phase7-commit.mjs'], "read.state !== 'ok' || read.current !== true", "read.state !== 'ok'"),
+    why: 'the commit body lists the deferrals of a record a retry superseded, which is not the latest critique\'s (C1-F2)',
+  },
+  {
+    id: 'K26', tests: CD,
+    prepare: every(STATE, "  if (!SETTLED_RUN_STATUSES.has(handle.status)) return { pending: 'run-not-ended' };", '  if (!SETTLED_RUN_STATUSES.has(handle.status)) return null;'),
+    why: 'the check before settle takes a run not ended (abandoned, which settle records orphaned) as a review, so it passes a commit finish-verb refuses after settle (C1-F1)',
+  },
+  {
+    id: 'K27', tests: CD,
+    prepare: every(LIB, "    } else if (gen.mode === 'full' && atCap && gated(finding)) {", '    } else if (false) {'),
+    why: 'a full document critique at the cap (the review dispatched again) resolves a CRITICAL or a vetoed finding by leaving it out, so the cap commits past it (C4-F1)',
+  },
+  {
+    id: 'K28', tests: CD,
+    prepare: every(OUTCOME, '  if (list === undefined || sameRun) return list;', '  return list;'),
+    why: "a MAJOR an earlier critique run left open and the next lists open again is not recurring, so the cap defers it and commits (C4-F2)",
+  },
+  {
+    id: 'K29', tests: CD,
+    prepare: every(STATE, '    const atCap = cap.at_cap && autopilotMode(', '    const atCap = false && autopilotMode('),
+    why: "critique-close never runs at the cap, so a document's open MAJORs are never deferred and every document subtask parks on the gate (C4-F4)",
   },
 ];
