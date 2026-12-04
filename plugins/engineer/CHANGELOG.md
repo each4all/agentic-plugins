@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.41.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.40.0...plugin-engineer-v0.41.0) (2026-12-04)
+
+
+### Features
+
+* **engineer:** defer open MAJOR findings at the autopilot critique cap ([57ae078](https://github.com/each4all/agentic-plugins/commit/57ae078f2bf4b35ba66db04139849e342f6919fa))
+
 ## [0.40.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.39.4...plugin-engineer-v0.40.0) (2026-12-02)
 
 
