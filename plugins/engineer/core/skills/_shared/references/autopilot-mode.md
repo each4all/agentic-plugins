@@ -262,14 +262,72 @@ The critique → refine loop of a subtask converges by rule, not by patience:
   run (a rerun of its finalize, an interrupted critique and a failed peer
   attempt count nothing; an interactive critique is no round), in the
   workflow file (`critique_rounds`), so the count survives a relaunch and an
-  install. A critique at the cap with nothing CRITICAL or MAJOR open proceeds
-  to `/engineer:commit`. One that would go on past the critique (any verb as
-  the next step — refine, compose, a critique again — or a verify request
-  whose `on_pass` is one) is refused by the finalize block before settle
-  (`critique-cap-check`, `verify-request-check`) and by `finish-verb`;
-  it ends instead on the owner gate `critique-cap` (heading `### Critique
-  cap reached`, anchor `critique-cap`), which parks only its lane. A
-  `peer-conflict` keeps precedence: the conflict ends on its own gate.
+  install. One that would go on past the critique (any verb as the next
+  step — refine, compose, a critique again — or a verify request whose
+  `on_pass` is one) is refused by the finalize block before settle
+  (`critique-cap-check`, `verify-request-check`) and by `finish-verb`.
+- **At the cap, open MAJORs become known limits** (ADR-0072 Decision 2).
+  The effective cap is the workflow's round count against its limit, the
+  owner's grants included (never the review ledger's generation count).
+  Every MAJOR still open at the cap is deferred, whatever its path, with its
+  severity kept: for a document `critique-close` defers it in the review
+  ledger (carried, ambiguously judged and left-open findings included, each
+  with the `defer` asked or a limit drawn from the finding); for a code
+  deliverable the finalize's `critique-findings.json` records it `deferred`
+  with its one-line limit, and the note lists it by its stable id under
+  `### Known limits (deferred)`. The critique then proceeds to
+  `/engineer:commit` (through a verify request whose `on_pass` is commit when
+  the repository declares the whole suite), and each finding deferred at the
+  cap is listed in one line in every commit body (a split's commits
+  included, after a body the worker wrote) and in the landing pull request's
+  body, from the durable `critique_outcome`.
+- **The gate still fires** when a CRITICAL, a recurring finding, one a peer
+  contested or one a persona veto gate raised is open at the cap: those are
+  never deferred, and the critique ends on the owner gate `critique-cap`
+  (heading `### Critique cap reached`, anchor `critique-cap`), which parks
+  only its lane. A code deliverable marks them in its findings file
+  (`recurring`, `conflict`, `veto`), keeping each finding's id across rounds;
+  a document's ledger knows them itself. The decision is one rule, in
+  `state.mjs critiqueCapRefusal`, which the finalize's `critique-cap-check
+  --findings-file` applies before settle and `finish-verb` applies again in
+  its locked write to the outcome it records: a commit, `done` or a request
+  ending the loop is refused while such a finding or an undeferred MAJOR is
+  open, or when no findings can be read. An owner gate always ends the loop,
+  and a `peer-conflict` keeps precedence: the conflict ends on its own gate.
+  Before the cap the deferral rule above is unchanged.
+- **A crash between `critique-close` and `finish-verb`** leaves the ledger's
+  deferrals at the cap in place, its generation closed: a rerun of the same
+  finalize, from the same text directory, reads them from the ledger, and no
+  close runs twice (a fresh text directory settles a run that never launched
+  as a new attempt, which cannot bind that generation). The round is counted,
+  and the outcome recorded, only in `finish-verb`'s one write. A critique at
+  the cap whose outcome is not recorded (its peer run failed, it reviewed
+  nothing, or its ledger generation does not bind to the attempt) cannot end
+  the loop on a commit: the check before settle refuses it, a failed peer run
+  included, which it reads from the run's ledger as settle will, and
+  `finish-verb` refuses it again under the lock. Deferring findings changes
+  nothing there: it ends on `critique-cap`, or the review is dispatched again
+  (a failed run settled first) and the new run finalized from a fresh text
+  directory. For a document, the new review needs a ledger generation of its
+  own: critique-scope runs again before the dispatch, and critique-close on
+  the new review's findings after it.
+- **Protected findings across rounds** (a code deliverable). A finding a
+  findings file flagged `conflict`, `veto` or `recurring`, or listed open as
+  a CRITICAL, stays protected in the critique's outcome (`protected`;
+  `state.mjs critique-outcome` prints the ids as `prior_protected`), also
+  when the attempt that submitted the file reviewed nothing (an unavailable
+  peer, a privacy gate, a failed run): every later findings file lists it,
+  whatever its severity, open or resolved, never deferred, and while open it
+  is protected at the cap whether or not it is flagged again. A MAJOR a
+  findings file listed open is listed too until a later file resolves it;
+  one an earlier critique run left open that a later run lists open again
+  came back after the refine between them, so it is recurring whether or not
+  the agent flags it, never deferred, and protected at the cap (C4-F2).
+- **What a document's full critique leaves out at the cap.** At the cap a
+  full critique (the review dispatched again included) resolves no CRITICAL,
+  vetoed, contested or recurred finding by not reporting it: each stays as
+  it was until a critique judges it resolved, and a CRITICAL reported as a
+  MAJOR stays CRITICAL (C4-F1).
 - **The owner's exits.** `awaiting-owner-clear --gate critique-cap` with
   `--grant-critique-rounds <n>` and a verb as the next step (refine) sets
   the limit to the rounds counted plus n, so the cap does not fire again at

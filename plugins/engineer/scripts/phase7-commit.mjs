@@ -88,6 +88,7 @@ import {
   reviewBindingHoldText,
   reviewGateCheck,
   reviewHoldText,
+  readCritiqueOutcome,
 } from './state.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -507,16 +508,73 @@ export function stripTrailers(text) {
 // bootstrapped pre-PR4 fall back to the existing no-changes error.
 const WORKFLOW_ID_TRAILER_PREFIX = 'Workflow-ID:';
 
-export function composeBody({ originalRequest, diffStat, ensembleSummary, workflowId, intendedBody = null }) {
+// ADR-0072 Decision 2, item 3 — the known limits a critique deferred at its
+// cap travel with the change: every commit of the workflow (each commit of a
+// split included) lists them, one finding per line, under this heading. The
+// heading and the line shape are the landing pull request body's
+// (orchestrator lib/land-prepare-plan.mjs DEFERRED_LIMITS_HEADING and
+// deferredLimitsLines), so a single-commit pull request that takes the commit
+// body as its own keeps the section once. Neither line is trailer- or
+// headline-shaped (checkBodyText).
+export const DEFERRED_LIMITS_HEADING = 'Known limits deferred at the critique cap (ADR-0072):';
+const LIMIT_LINE_RE = /^- [A-Za-z0-9._:-]{1,80} \((?:CRITICAL|MAJOR|MINOR|SUGGESTION)\): \S/;
+
+/**
+ * The findings deferred at the critique cap, from the workflow's durable
+ * critique outcome (lib/critique-outcome.mjs), never from a note: each
+ * deferred finding whose `deferred_at_cap` is true, in the record's order, as
+ * `{ id, severity, limit }`. `read` is the outcome reader's reply
+ * (state.mjs readCritiqueOutcome). An empty list when the record lists none;
+ * null when the record is not the latest critique's current one, so nothing
+ * is listed: none, a later version or an unreadable one, a status other than
+ * `recorded` (it carries an earlier record's list forward), or a record a
+ * retry registered since superseded, the reader's own current-record rule
+ * (currentCritiqueOutcome, C1-F2).
+ */
+export function deferredAtCapLimits(read) {
+  if (read === null || typeof read !== 'object' || read.state !== 'ok' || read.current !== true) return null;
+  const doc = read.outcome;
+  if (doc === null || typeof doc !== 'object' || doc.status !== 'recorded' || !Array.isArray(doc.deferred)) return null;
+  return doc.deferred.filter((d) => d.deferred_at_cap === true).map((d) => ({ id: d.id, severity: d.severity, limit: d.limit }));
+}
+
+/**
+ * `text` with the deferred-at-cap section reconciled to `limits`, once: every
+ * section already in it (its heading line and the finding lines after it,
+ * the blank lines between them) removed, and the current one appended after a
+ * blank line, none for an empty list. A worker's body that already wrote the
+ * section, or a rerun, gets one section, never two.
+ */
+export function withDeferredLimitsSection(text, limits) {
+  const lines = normalizeBodyText(text).split('\n');
+  const kept = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    if (lines[i].trim() !== DEFERRED_LIMITS_HEADING) {
+      kept.push(lines[i]);
+      continue;
+    }
+    let j = i + 1;
+    while (j < lines.length && (lines[j].trim() === '' || LIMIT_LINE_RE.test(lines[j].trim()))) j += 1;
+    i = j - 1;
+  }
+  const base = normalizeBodyText(kept.join('\n').replace(/\n{3,}/g, '\n\n'));
+  if (!Array.isArray(limits) || limits.length === 0) return base;
+  const section = [DEFERRED_LIMITS_HEADING, ...limits.map((d) => `- ${d.id} (${d.severity}): ${d.limit}`)].join('\n');
+  return base === '' ? section : `${base}\n\n${section}`;
+}
+
+export function composeBody({ originalRequest, diffStat, ensembleSummary, workflowId, intendedBody = null, deferredLimits = null }) {
   const parts = [];
   // W8 (ADR-0028 §P1 note of 2026-11-11) — a body the worker wrote stands in
   // for the topic, the diff stat and the summary; the Workflow-ID trailer is
   // still the driver's, appended last below. It is checked again here, so no
   // caller can carry a trailer- or headline-shaped line past this function.
+  // ADR-0072 Decision 2, item 3 — the deferred-at-cap list is the driver's
+  // too, from the durable record: it follows the worker's body, once.
   if (typeof intendedBody === 'string' && normalizeBodyText(intendedBody).length > 0) {
     const problems = checkBodyText({ body: intendedBody });
     if (problems.length > 0) throw new Error(`composeBody: the intended body is refused: ${problems.join('; ')}`);
-    parts.push(normalizeBodyText(intendedBody));
+    parts.push(withDeferredLimitsSection(intendedBody, deferredLimits));
     if (typeof workflowId === 'string' && workflowId.length > 0) parts.push(`${WORKFLOW_ID_TRAILER_PREFIX} ${workflowId}`);
     return parts.join('\n\n');
   }
@@ -531,6 +589,9 @@ export function composeBody({ originalRequest, diffStat, ensembleSummary, workfl
   const cleanedSummary = stripTrailers(ensembleSummary ?? '');
   if (cleanedSummary.length > 0 && cleanedSummary.length < 200) {
     parts.push(cleanedSummary);
+  }
+  if (Array.isArray(deferredLimits) && deferredLimits.length > 0) {
+    parts.push(withDeferredLimitsSection('', deferredLimits));
   }
   // PR4 A2 — append the Workflow-ID trailer as the LAST block. Trailer
   // shape (`Key: value`) keeps it harmless to readers that ignore
@@ -2589,6 +2650,16 @@ function noteUnusedBodies(flags, stderr, why) {
 // The commits of an executeMode after its beginCommit, then the post-commit
 // gates and the terminal write.
 async function commitAll({ workflowPath, repoRoot, frontmatter, flags, stderr, shape, subjects, bodies = [], ensembleSummary }) {
+  // ADR-0072 Decision 2, item 3 — workflow-level, as the summary is: every
+  // commit of a split lists the findings deferred at the critique cap.
+  // A record that cannot be read (an unexpected read error) lists nothing,
+  // and says so: the landing pull request reads the record again.
+  let deferredLimits = null;
+  try {
+    deferredLimits = deferredAtCapLimits(await readCritiqueOutcome({ workflowPath }));
+  } catch (err) {
+    stderr.write(`⚠ the critique outcome could not be read (${err?.message ?? err}); no finding deferred at the critique cap is listed in the commit body.\n`);
+  }
   const landed = [];
   // C84 — the whole staging set is checked before the first git write, so a
   // refusal in a later package's files (an unapproved, recreated or partly
@@ -2708,6 +2779,7 @@ async function commitAll({ workflowPath, repoRoot, frontmatter, flags, stderr, s
       workflowId: frontmatter.workflow_id,
       // W8 — the body the worker wrote for this commit, when it wrote one.
       intendedBody: bodies[i] ?? null,
+      deferredLimits,
     });
 
     const commitResult = await commitStaged({

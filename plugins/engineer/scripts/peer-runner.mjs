@@ -275,6 +275,18 @@ export async function peerRunLedgerFound({ repoRoot = process.cwd(), runId, work
   return (await findPeerRunPaths(repoRoot, runId, workflowPath)).length > 0;
 }
 
+// C1-F1 — the ledger paths settle reads for run `runId` of a workflow (its
+// handle, envelope and stdout), resolved as settle resolves them: every home
+// of the read roots, the workflow's own first. `{ missing: true }` when no run
+// directory holds it; throws where settle would refuse (a run id in two homes,
+// one a prune claimed, a link or a file standing at its path). The critique's
+// checks before settle read the run's outcome through it, so they judge the
+// ledger settle will.
+export async function settleLedgerPaths({ repoRoot = process.cwd(), runId, workflowPath } = {}) {
+  assertSafeRunId(runId);
+  return resolvePeerRunPathsForRead(repoRoot, runId, workflowPath);
+}
+
 async function resolvePeerRunPathsForRead(repoRoot, runId, workflowPath) {
   const found = await findPeerRunPaths(repoRoot, runId, workflowPath);
   if (found.length > 1) {
