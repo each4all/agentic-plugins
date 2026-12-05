@@ -214,12 +214,18 @@ gates. Under autopilot what differs is when a gate is recorded:
 are recorded in either mode; `staging-set` (`/engineer:commit`: the staging
 set needs the owner — `ask_user`, a workflow that did not begin on a clean
 tree, or a pre-staged index), `pr-handling` and `critique-cap` (§ Critique
-convergence) only under an autopilot run.
+convergence) only under an autopilot run. `refine-cap`, an interactive refine
+run's pass budget (ADR-0073), is never recorded under an autopilot run: the
+serial driver halts `awaiting-owner:refine-cap` on a child holding one, and a
+lane scheduler parks that lane, before any step is dispatched, as for any
+owner gate; a step that still meets one refuses at its Phase 0 preflight, and
+only the owner resolves it.
 A conflict gate (`decide-conflict` or `peer-conflict`, set on a synthesis
 verdict of `conflict`) records its run id beside a consensus task file; the
 driver's halt report carries the bounded consensus round it proposes, for the
 owner to run (ADR-0067 Decision 8). No step runs it.
 
+For every gate but `refine-cap` (which only refine's own writer clears),
 `awaiting-owner-clear --resolution-file <the decision's file> --next-step-kind …
 --next-step-confidence … [--next-step-verb …] --next-action-file <the next
 action's file>` records the owner's decision, each text a file written with
