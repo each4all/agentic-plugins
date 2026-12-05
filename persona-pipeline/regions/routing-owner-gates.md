@@ -23,6 +23,30 @@ the session handoff names the gate's resolving surface as the next action.
 | `critique-cap` | `/{{persona}}:critique` under autopilot ends at the subtask's critique cap (3 rounds by default, the owner's grants included) with a CRITICAL, recurring, peer-contested or veto finding still open (C176, ADR-0072 Decision 2: an open MAJOR of any other kind is deferred as a known limit at the cap instead) | `Critique cap reached` · `critique-cap` | the owner grants further rounds (`awaiting-owner-clear --gate critique-cap --grant-critique-rounds <n>` with the next step refine) or accepts the open findings as known limits (`--resolution-file` naming them, the next step commit) |
 {{/capability}}
 
+One more gate is read like these but set by no verb's finish: `refine-cap`
+(heading `### Refine cap reached`, anchor `refine-cap`, the next step
+`owner-decision`). From the release that adds refine's own writer for it
+(a later slice of ADR-0073; this one only reads it), `/{{persona}}:refine`
+records it interactively when a refine run's two-pass budget is spent with its completion predicate unmet,
+after any settled pass when every open blocker is one no pass can fix (then
+with the route as its only exit), or when a second batch was rejected
+entirely. It is never recorded under an autopilot run.
+{{#capability dispatch_target}}
+There a pending one refuses at the preflight like any gate.
+{{/capability}}
+The owner picks one exit
+in `/{{persona}}:refine`'s Owner decision step, of those it offers for the run:
+a final pass, close with the open MAJOR findings as known limits, or a route,
+the one always open (ADR-0073 Decision 3 says when each applies). Only
+refine's own refine-cap writer, which records the gate with the refine run it
+caps, sets and clears it; every generic writer refuses it
+(`awaiting-owner-set`, `finish-verb --owner-gate`, `awaiting-owner-clear`,
+so the recipe below is never its clear), inside a
+`/{{persona}}:start` lifecycle too. A
+release that reads the gate but lacks that writer cannot clear it: clear a
+pending `refine-cap` with the release that set it, before any downgrade
+(ADR-0073 Decision 7, item 4).
+
 `state.mjs awaiting-owner-clear --gate <gate> --resolution-file <the decision's
 file> --next-step-kind … --next-step-confidence … [--next-step-verb …]
 --next-action-file <the next action's file>` records the owner's decision,
@@ -71,7 +95,7 @@ order.
 them, naming the capability; an inherited `AGENTIC_AUTOPILOT` changes nothing a {{persona}}
 command writes (ADR-0066 Decision 3).
 {{/capability}}
-Reading a workflow file, `state.mjs` accepts all seven gate names (ADR-0066
+Reading a workflow file, `state.mjs` accepts all eight gate names (ADR-0066
 Decision 7 validates each schema 1.4 key on its own).
 
 **The conflict gates and their consensus task file (ADR-0067 Decision 8).**

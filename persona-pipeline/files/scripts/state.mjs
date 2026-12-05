@@ -381,11 +381,12 @@ const VALID_SNAPSHOT_TRIGGERS = new Set(['pre-compact', 'stop']);
 // `awaiting_owner_*` scalars. `next_step_*` is the closed-enum durable
 // projection of the end-of-verb Active Next-Action Proposal (`next_action`
 // stays the free-text form for humans). The owner gates read here are the
-// workflow-file subset of ADR-0063 D4, the same six engineer stores
+// workflow-file subset of ADR-0063 D4, the same ones engineer stores
 // (`plan-approval` and `plan-conflict` live on the orchestrator macro, and
 // `duplicate-workflow` has no single workflow file to live in). Which of them
-// a persona can set depends on its capabilities (ADR-0066 Decision 3); a
-// reader accepts all six, so a file is read the same by every persona.
+// a persona can set depends on its capabilities (ADR-0066 Decision 3), and a
+// gate with a dedicated writer is set by no generic setter (below); a reader
+// accepts all of them, so a file is read the same by every persona.
 //
 // ADR-0068 Decision 5 adds `verify`: the step asks the autopilot driver to run
 // the checks its request names (verify_request) before the step that follows
@@ -407,7 +408,18 @@ export const VALID_WORKFLOW_OWNER_GATES = new Set([
   // C176 (ADR-0063, amendment of 2026-11-09) — an autopilot critique that
   // ends at its subtask's critique cap with findings still open.
   'critique-cap',
+  // ADR-0073 Decision 3 (ADR-0063, amendment of 2026-12-05) — an interactive
+  // refine run at its pass budget with its completion predicate unmet. Read
+  // here before any writer ships (ADR-0073 Decision 7, item 4).
+  'refine-cap',
 ]);
+// ADR-0073 Decisions 3 and 7 — the gates only a dedicated writer sets and
+// clears: `refine-cap`, which refine's own writer records with the refine
+// run it caps and clears with one of its three exits (a later slice of
+// ADR-0073 adds it). Every generic writer refuses them: awaiting-owner-set,
+// finish-verb --owner-gate (through appendPhase's ownerGate, which refuses
+// them too) and awaiting-owner-clear. A reader accepts them like any gate.
+export const DEDICATED_WRITER_OWNER_GATES = new Set(['refine-cap']);
 // ADR-0067 Decision 8 — the conflict gates: a synthesis verdict of conflict
 // in decide (decide-conflict) or in critique and investigate (peer-conflict).
 // Only these record the run id of that synthesis, `awaiting_owner_run_id`,
@@ -470,8 +482,9 @@ export function autopilotMode({ env = process.env, host = 'claude' } = {}) {
 // capability — staging-set to commit_surface (the commit confirms the staging
 // set), pr-handling to dispatch_target (an autopilot step stops before an
 // outward action), critique-cap to dispatch_target (C176: only an autopilot
-// subject has a critique cap). A reader accepts all seven; a setter accepts
-// only these.
+// subject has a critique cap). A reader accepts every gate; a generic setter
+// accepts only these and the gates of no capability, never one of
+// DEDICATED_WRITER_OWNER_GATES.
 const CAPABILITY_OWNER_GATES = Object.freeze({
   'staging-set': 'commit_surface',
   'pr-handling': 'dispatch_target',
@@ -1633,15 +1646,28 @@ export async function readCritiqueOutcome({ workflowPath }) {
   };
 }
 
+// The gates a generic setter records: a gate with a dedicated writer never,
+// a capability's gate only with the capability on.
 export function settableOwnerGates() {
   return new Set([...VALID_WORKFLOW_OWNER_GATES].filter(
-    (gate) => !Object.hasOwn(CAPABILITY_OWNER_GATES, gate) || capabilityOn(CAPABILITY_OWNER_GATES[gate]),
+    (gate) => !DEDICATED_WRITER_OWNER_GATES.has(gate)
+      && (!Object.hasOwn(CAPABILITY_OWNER_GATES, gate) || capabilityOn(CAPABILITY_OWNER_GATES[gate])),
   ));
+}
+
+// The refusal of a generic writer, setter or clear, for a gate only its
+// dedicated writer sets and clears (ADR-0073 Decisions 3 and 7).
+function dedicatedWriterRefusal(gate, act) {
+  return new Error(
+    `${gate} is ${act} only by refine's own refine-cap writer, with the refine run it caps ` +
+      '(ADR-0073 Decision 3); awaiting-owner-set, --owner-gate and awaiting-owner-clear refuse it',
+  );
 }
 
 // Every setter calls this, the programmatic path included (PC2b RV6).
 function assertSettableOwnerGate(gate) {
   validateEnumScalar('awaiting_owner_gate', gate, VALID_WORKFLOW_OWNER_GATES);
+  if (DEDICATED_WRITER_OWNER_GATES.has(gate)) throw dedicatedWriterRefusal(gate, 'set');
   if (!settableOwnerGates().has(gate)) {
     throw new Error(
       `${personaName()} cannot set the owner gate ${gate}: it belongs to ${CAPABILITY_OWNER_GATES[gate]}, ` +
@@ -6380,6 +6406,10 @@ export async function clearAwaitingOwner({
     );
   }
   validateEnumScalar('awaiting_owner_gate', gate, VALID_WORKFLOW_OWNER_GATES);
+  // ADR-0073 Decision 3 — refine-cap's exits (a final pass, close with
+  // limits, a route) are recorded with the refine run they resolve, by its
+  // own writer only.
+  if (DEDICATED_WRITER_OWNER_GATES.has(gate)) throw dedicatedWriterRefusal(gate, 'cleared');
   const loopStep = continuesCritiqueLoop(nextStep);
   if (grantCritiqueRounds !== undefined) {
     if (!Number.isInteger(grantCritiqueRounds) || grantCritiqueRounds < 1) {
@@ -6475,6 +6505,9 @@ const OWNER_GATE_RESOLUTION = Object.freeze({
   'pr-handling': () => 'the owner takes or declines the outward action (push, pull request), then clears the gate',
   // C176 — dispatch_target's, as pr-handling.
   'critique-cap': () => 'the owner grants further critique rounds (--grant-critique-rounds with the next step refine), or accepts the open findings as known limits (--resolution naming them, the next step commit), then clears the gate',
+  // ADR-0073 Decision 3 — any persona's, set and cleared by refine's own
+  // writer only (DEDICATED_WRITER_OWNER_GATES).
+  'refine-cap': (p) => `this release reads refine-cap but ships no writer for it, so it cannot resolve the gate: resolve it with the release that set it, where the owner picks one exit in ${p}refine's Owner decision step, of those it offers for the run (ADR-0073 Decision 3 says which apply): a final pass (at most one per refine run), close with the open MAJOR findings as known limits (only when no blocker is open and the run's evidence allows it), or route the workflow (${p}decide, ${p}investigate or a follow-up the owner names), the one exit always open. Only refine's own refine-cap writer clears it, with the exit, and awaiting-owner-clear refuses it; clear it so before any downgrade (ADR-0073 Decisions 3 and 7)`,
   'scope-routing': () => 'the owner chooses the route the phase note recommends, then clears the gate',
 });
 
@@ -6592,7 +6625,11 @@ export async function autopilotPreflight({
   // A gate met inside a start lifecycle is resolved there, never through a
   // verb's own resolver, whose finish-verb would close the lifecycle early
   // (PC2b Review of code step 6).
-  const how = gate.lifecycle
+  // A gate with a dedicated writer is resolved through it, inside a lifecycle
+  // too (ADR-0073 Decision 3: its route moves the lifecycle's position), and
+  // never by the hand clear below, which refuses it.
+  const dedicated = DEDICATED_WRITER_OWNER_GATES.has(gate.gate);
+  const how = gate.lifecycle && !dedicated
     ? `the owner resolves it, then ${prefix}start resumes the lifecycle, clearing the gate with the phase it continues at`
     : OWNER_GATE_RESOLUTION[gate.gate]?.(prefix) ?? 'the owner resolves it, then clears the gate';
   // ADR-0067 Decision 8 — a conflict gate whose task file is current proposes
@@ -6609,7 +6646,7 @@ export async function autopilotPreflight({
       (proposal?.current
         ? `Proposed first, for the owner to run: a bounded consensus round on the contested items, ${proposal.command}\n`
         : '') +
-      `Clearing it by hand once it is resolved, with the next step the owner chose ` +
+      (dedicated ? '' : `Clearing it by hand once it is resolved, with the next step the owner chose ` +
       `and its action, which replaces the gate's (PC3b); write the owner's decision ` +
       `and the next step's action each to a file with your file-writing tool, never ` +
       `on the command line (ADR-0059 amendment (j)), in a private directory made ` +
@@ -6620,7 +6657,7 @@ export async function autopilotPreflight({
       `--next-action-file <action file>\n` +
       `Once the clear succeeded, nothing reads the two files again: release their ` +
       `directory with the release block of ${join(dirname(dirname(scriptPath)), 'core', 'skills', '_shared', 'references', 'entry-routing-contract.md')} ` +
-      `§ Owner gates, never by hand (ADR-0059 Decision 10); a clear that refused keeps it for the retry.\n`,
+      `§ Owner gates, never by hand (ADR-0059 Decision 10); a clear that refused keeps it for the retry.\n`),
     stderr,
   };
 }
@@ -9852,13 +9889,14 @@ function cliPrintHelp() {
         ]),
       '',
       `  awaiting-owner-set --workflow-path <path> --host <host>`,
-      `                     --gate ${[...VALID_WORKFLOW_OWNER_GATES].join('|')}`,
+      `                     --gate ${[...VALID_WORKFLOW_OWNER_GATES].filter((g) => !DEDICATED_WRITER_OWNER_GATES.has(g)).join('|')}`,
       '                     (--pointer <repo-relative path#anchor> | --anchor <label>)',
       '                     [--since <YYYY-MM-DDTHH:MM:SSZ>] [--run-id <run id>]',
       '    ADR-0063 D6 — record the owner gate this workflow waits on. Default',
       "    --since is now. --anchor derives the pointer from the workflow's own",
-      '    path. Exit 1 when a different gate is already set, or for a gate whose',
-      `    capability is off (settable here: ${[...settableOwnerGates()].join(', ')}).`,
+      '    path. Exit 1 when a different gate is already set, for a gate whose',
+      `    capability is off (settable here: ${[...settableOwnerGates()].join(', ')}), or`,
+      `    for ${[...DEDICATED_WRITER_OWNER_GATES].join(', ')}, which only refine's own writer sets (ADR-0073).`,
       '    --run-id: a conflict gate names the run whose synthesis set it; a gate',
       '    set without one deletes it, and a re-set that names another run, or',
       '    none, retires the task file of the run it replaces (ADR-0067 Decision 8).',
@@ -9871,7 +9909,8 @@ function cliPrintHelp() {
       '    append an "Owner gate resolved" phase note, with the next step the',
       '    owner chose (or none, --clear-next-step true), the next action that',
       '    replaces the gate\'s, and the decision in words in the same write. Exit 1 when',
-      `    the gate is not the one set${capabilityOn('dispatch_target') ? ', or under an autopilot run' : ''}. The run id goes with the`,
+      `    the gate is not the one set, for ${[...DEDICATED_WRITER_OWNER_GATES].join(', ')} (only refine's own writer`,
+      `    clears it, ADR-0073)${capabilityOn('dispatch_target') ? ', or under an autopilot run' : ''}. The run id goes with the`,
       '    gate, and the task file of that run is retired (ADR-0067 Decision 8).',
       ...(capabilityOn('dispatch_target')
         ? [

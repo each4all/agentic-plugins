@@ -457,6 +457,73 @@ export const MUTATIONS = [
     }),
     why: `${persona}: the setters accept every gate a reader accepts, staging-set and pr-handling included`,
   })),
+  // ADR-0073 Decisions 3 and 7, item 4 — refine-cap ships readers first:
+  // every generic writer refuses it, and the preflight sends the owner to
+  // refine's own exits, never to the generic clear that refuses it.
+  {
+    id: 'O27', tests: [T_S14],
+    prepare: (copy, tools) => {
+      tools.applyEdit(copy, {
+        file: 'persona-pipeline/files/scripts/state.mjs',
+        from: "    (gate) => !DEDICATED_WRITER_OWNER_GATES.has(gate)\n      && (!Object.hasOwn(CAPABILITY_OWNER_GATES, gate) || capabilityOn(CAPABILITY_OWNER_GATES[gate])),\n",
+        to: "    (gate) => (!Object.hasOwn(CAPABILITY_OWNER_GATES, gate) || capabilityOn(CAPABILITY_OWNER_GATES[gate])),\n",
+      });
+      tools.applyEdit(copy, {
+        file: 'persona-pipeline/files/scripts/state.mjs',
+        from: "  if (DEDICATED_WRITER_OWNER_GATES.has(gate)) throw dedicatedWriterRefusal(gate, 'set');\n",
+        to: '',
+      });
+      regenerate(copy);
+    },
+    killed_by: /every generic setter refuses it, naming its own writer, and writes nothing/,
+    why: 'awaiting-owner-set and finish-verb --owner-gate (through appendPhase) record refine-cap outside the refine run it caps',
+  },
+  // O27's two defences, each alone: either one still refuses every writer.
+  {
+    id: 'O31', tests: [T_S14],
+    prepare: (copy, tools) => canonicalDefect(copy, tools, {
+      dest: 'scripts/state.mjs',
+      from: "  if (DEDICATED_WRITER_OWNER_GATES.has(gate)) throw dedicatedWriterRefusal(gate, 'set');\n",
+      to: '',
+    }),
+    why: "a generic writer refuses refine-cap with the capability message, which names no writer, in place of the one naming refine's own writer",
+  },
+  {
+    id: 'O32', tests: [T_S14],
+    prepare: (copy, tools) => canonicalDefect(copy, tools, {
+      dest: 'scripts/state.mjs',
+      from: '    (gate) => !DEDICATED_WRITER_OWNER_GATES.has(gate)\n      && (',
+      to: '    (gate) => true\n      && (',
+    }),
+    why: "settableOwnerGates lists refine-cap, so the help's 'settable here' line offers it (the --gate synopsis filters it apart) and the explicit refusal alone rejects it",
+  },
+  {
+    id: 'O28', tests: [T_S14],
+    prepare: (copy, tools) => canonicalDefect(copy, tools, {
+      dest: 'scripts/state.mjs',
+      from: "  if (DEDICATED_WRITER_OWNER_GATES.has(gate)) throw dedicatedWriterRefusal(gate, 'cleared');\n",
+      to: '',
+    }),
+    why: 'awaiting-owner-clear clears a pending refine-cap with none of its exits recorded',
+  },
+  {
+    id: 'O29', tests: [T_S14],
+    prepare: (copy, tools) => canonicalDefect(copy, tools, {
+      dest: 'scripts/state.mjs',
+      from: "      (dedicated ? '' : `Clearing it by hand",
+      to: "      (false ? '' : `Clearing it by hand",
+    }),
+    why: 'the preflight hands the owner a hand-clear recipe for refine-cap, which the clear refuses',
+  },
+  {
+    id: 'O30', tests: [T_S14],
+    prepare: (copy, tools) => canonicalDefect(copy, tools, {
+      dest: 'scripts/state.mjs',
+      from: '  const how = gate.lifecycle && !dedicated\n',
+      to: '  const how = gate.lifecycle\n',
+    }),
+    why: "inside a start lifecycle the preflight sends a pending refine-cap to the lifecycle's generic clear, which refuses it",
+  },
   {
     id: 'O10', tests: [T_S14],
     prepare: (copy, tools) => canonicalDefect(copy, tools, {
@@ -2495,7 +2562,7 @@ export const MUTATIONS = [
   },
   {
     id: 'X53', tests: [T_REF],
-    prepare: (copy, tools) => canonicalDefect(copy, tools, { dest: 'scripts/state.mjs', from: '(gate) => !Object.hasOwn(CAPABILITY_OWNER_GATES, gate) || capabilityOn(CAPABILITY_OWNER_GATES[gate]),', to: '(gate) => true || capabilityOn(CAPABILITY_OWNER_GATES[gate]),' }),
+    prepare: (copy, tools) => canonicalDefect(copy, tools, { dest: 'scripts/state.mjs', from: '&& (!Object.hasOwn(CAPABILITY_OWNER_GATES, gate) || capabilityOn(CAPABILITY_OWNER_GATES[gate])),', to: '&& (true || capabilityOn(CAPABILITY_OWNER_GATES[gate])),' }),
     killed_by: /the owner-gates and next-step tables agree with this persona's state\.mjs \(PC2b DD8\)$/,
     why: 'state.mjs lets a persona set the capability gates its documents say it refuses: the table is checked against the code, not a restated list (PC2b DD8)',
   },

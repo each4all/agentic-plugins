@@ -31,7 +31,10 @@ follows the same operational sequence inline, in this order, using the same
    first (once it is resolved, clear it with the phase the lifecycle
    continues at and that phase's next action, the owner's decision and the
    action each a file written with the file-writing tool:
-   `--resolution-file`, `--next-action-file`), then continue from its
+   `--resolution-file`, `--next-action-file`; a `refine-cap` is never cleared
+   so, since `awaiting-owner-clear` refuses it: only refine's Owner decision
+   step, in the lifecycle's refine phase, clears it, in the release that sets
+   the gate), then continue from its
    `current_phase`; no description is needed. Any other workflow
    (`verb-chain`, or a legacy one without the field) → typed conflict:
    refuse, writing nothing, its owner gate included — `start` must not
@@ -234,4 +237,6 @@ phase (a decide CONFLICT, a recurring finding) is recorded with
 `state.mjs awaiting-owner-set`, which leaves the workflow open; the lifecycle
 pauses, and continues at the next phase once the owner's decision clears it
 (`state.mjs awaiting-owner-clear` with that phase as the next step and its
-action as the next action).
+action as the next action). Both refuse `refine-cap`: only refine's own
+writer, in the release that adds it, records and clears that gate, in the
+lifecycle's refine phase.

@@ -2028,3 +2028,73 @@ vouches for nothing also ends on `critique-cap` (or is dispatched again), and
 that an owner gate already set ends the critique first. ADR-0072's own text
 (its Context and Consequences, which describe the rules before it) is left
 as accepted.
+
+## Amendment 2026-12-05 — the refine-cap gate (ADR-0073)
+
+[ADR-0073](../0073-bounded-interactive-refine.md) (Accepted 2026-12-05)
+bounds an interactive refine run at two passes with a stored owner gate,
+`refine-cap`, and its Decision 8 amends this ADR's gate enums and states the
+gate's resolution semantics here. This entry is that change's first slice,
+the readers (ADR-0073 Decision 7, item 4): no writer of the gate ships with
+it. The ledger rule of § Critique convergence, which gains the
+`refine-cap` resolution as a third deferral writer, is amended in a later
+slice. The status of each decision is unchanged.
+
+**D4, `awaiting_owner.gate`.** The enum read:
+
+> `plan-approval`, `plan-conflict`, `scope-routing`, `decide-conflict`,
+> `peer-conflict` (ADR-0067 Decision 8: a conflict verdict in critique or
+> investigate), `recurring-finding`, `staging-set`, `pr-handling`,
+> `critique-cap`, `duplicate-workflow`.
+
+It adds `refine-cap` after `critique-cap`, and a paragraph states its
+resolution semantics: it is never set under an autopilot run, where refine
+keeps § Critique convergence as its bound (ADR-0073 Decision 1, item 6); a
+pending one is resolved as any owner gate is, the preflight refusing, the
+driver halting `awaiting-owner:refine-cap` and only the owner resolving it,
+through refine's Owner decision step. The orchestrator's copy of the
+engineer gates (`ENGINEER_OWNER_GATES` in the autopilot `codes.mjs`) adds it,
+held equal by the enum parity test, so the policy's `gateReason` halts on it
+and a worker's step report may name it; nothing else in the policy changes.
+
+**D6, `awaiting_owner`.** The engineer gate list read:
+
+> The engineer gates are `scope-routing`, `decide-conflict`,
+> `peer-conflict`, `recurring-finding`, `staging-set`, `pr-handling` and
+> `critique-cap`;
+
+It adds `refine-cap`, and a new item states the rule the plan-verify of the
+implementing macro raised as CRITICAL: adding the gate to the enum the
+generic setter checks (`assertSettableOwnerGate`, reached by
+`awaiting-owner-set` and `finish-verb --owner-gate`, the latter through the
+`appendPhase` owner gate)
+and to the generic clear's enum would let any runbook set or clear it outside
+the refine run it belongs to. So the persona state script keeps it out of
+`settableOwnerGates` (`DEDICATED_WRITER_OWNER_GATES`), and both the setter
+and `awaiting-owner-clear` refuse it with one refusal, worded per act, naming refine's own
+writer, which a later slice of ADR-0073 adds. The interactive preflight shows
+a pending one with refine's three exits and no hand-clear recipe, inside a
+`/<persona>:start` lifecycle too (its exit (c) moves the lifecycle's
+position, ADR-0073 Decision 3); the session handoff's resolving surfaces and
+the owner-gates reference name it the same way. The reference keeps it out of
+the owner-gates table, which lists exactly the gates a verb's `finish-verb
+--owner-gate` accepts, and describes it in a paragraph below.
+
+**Mixed versions.** The released engineer 0.41.0, founder 0.21.0 and designer
+0.20.0 refuse a workflow that holds `refine-cap` (`awaiting_owner_gate must
+be one of`, measured on `read` and `autopilot-preflight`); a release from
+before schema 1.4 ignores owner gates altogether, the note ADR-0066 Decision
+7 already carries. An older orchestrator halts on a child holding it as an
+unknown gate (`owner-choice`), and an older engineer beneath the autopilot
+fails its read of any engineer workflow holding it, which stops the run (the
+plan-verify peer of this slice found the last two). Until refine's writer ships no workflow holds it; once it does, a
+machine whose two hosts carry different versions over one state directory
+clears a pending `refine-cap` with the release that set it before a
+downgrade. The release notes of the four packages say so.
+
+The same plan-verify found gaps every owner gate shares, which this
+amendment leaves as they were: `/<persona>:resume archive` archives a gated
+workflow without rechecking the gate, the resume report shows no gate, a
+direct Codex verb skill runs no preflight, and the session handoff names a
+gate's resolving surface only for a terminal-marked workflow. They are
+recorded for a later change, not decided here.
