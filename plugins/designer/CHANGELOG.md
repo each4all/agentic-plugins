@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.20.0...plugin-designer-v0.21.0) (2026-12-05)
+
+
+### Features
+
+* read the refine-cap owner gate everywhere and refuse it in every generic writer (ADR-0073 S1) ([#1124](https://github.com/each4all/agentic-plugins/issues/1124)) ([f8b9e07](https://github.com/each4all/agentic-plugins/commit/f8b9e0711d3a74977e260182e27de66d09921ff5))
+
 ## [0.20.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.19.0...plugin-designer-v0.20.0) (2026-12-04)
 
 

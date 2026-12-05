@@ -18,6 +18,13 @@
 - `VALID_HOOK_EVENTS` extended with `archived` for the macro auto-archive host_history event and `checkpointed` for macro checkpoints.
 - `tests/orchestrator/test-stop-archive.mjs`, `test-finalize.mjs`, `test-abort.mjs` new test files; `test-state.mjs`, `test-discover-engineer.mjs`, `test-hooks.mjs`, `tests/plugin-shape/test-orchestrator-plugin.mjs` extended.
 
+## [0.46.0](https://github.com/each4all/agentic-plugins/compare/plugin-orchestrator-v0.45.0...plugin-orchestrator-v0.46.0) (2026-12-05)
+
+
+### Features
+
+* read the refine-cap owner gate everywhere and refuse it in every generic writer (ADR-0073 S1) ([#1124](https://github.com/each4all/agentic-plugins/issues/1124)) ([f8b9e07](https://github.com/each4all/agentic-plugins/commit/f8b9e0711d3a74977e260182e27de66d09921ff5))
+
 ## [0.45.0](https://github.com/each4all/agentic-plugins/compare/plugin-orchestrator-v0.44.3...plugin-orchestrator-v0.45.0) (2026-12-03)
 
 
