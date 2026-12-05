@@ -173,3 +173,4 @@ operatively accurate?* If no, write a new ADR (Supersede).
 | [0070](0070-adr-current-decision-and-history.md) | An ADR states its current decision; its history lives in a companion file | Proposed |
 | [0071](0071-autopilot-step-model-from-settings.md) | Autopilot step model and effort from settings | Proposed |
 | [0072](0072-engineer-gate-rescoping.md) | Re-scoping the engineer path — gates that follow evidence, a critique cap that ends, and a native path for small changes | Accepted |
+| [0073](0073-bounded-interactive-refine.md) | A bounded interactive refine loop — a pass budget with an owner gate, known limits in the deliverable, and one confirmation per pass | Accepted |
