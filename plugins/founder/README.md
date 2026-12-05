@@ -75,6 +75,18 @@ the catalog pin has moved to it, before sharing a gated workflow. Recovery
 goes forward only: upgrade the host that is behind, never rewrite the file
 for an older one.
 
+The owner gate `refine-cap` ([ADR-0073](../../docs/adr/0073-bounded-interactive-refine.md)
+Decision 3), the bound of an interactive refine run, ships readers first:
+from the release that reads it, founder accepts a workflow that holds it,
+shows it with refine's three exits, and refuses to set or clear it with any
+generic writer (`awaiting-owner-set`, `--owner-gate`, `awaiting-owner-clear`);
+only refine's own writer, in a later release, sets and clears it. An earlier
+founder that reads owner gates refuses a file that holds it (one from before
+schema 1.4 ignores owner gates altogether), so on a machine whose two hosts carry
+different versions over one state directory, clear a pending `refine-cap`
+with the release that set it before a downgrade (ADR-0073 Decision 7,
+item 4).
+
 ## Held lanes (ADR-0068 Decision 2)
 
 founder is not a target of `/orchestrator:next`, so no founder workflow is

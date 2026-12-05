@@ -679,6 +679,18 @@ the user manually) when plugin hooks are disabled or not yet trusted.
 
 Both schema lines are `1.y` strings, and each plugin reads any `1.y`, so namespace separation is preserved by structural validation, not by the version: orchestrator requires `workflow_type: macro` + `plan.subtasks[]`; engineer files lack those fields and fail at the per-field gates. orchestrator's `state.mjs` rejects engineer schema-1 / 2 (numeric) cleanly. Legacy 1.0 orchestrator files are readable but mutations are refused with an archive/re-plan diagnostic per ADR-0019 PR-B.
 
+The autopilot copies engineer's owner gates (`ENGINEER_OWNER_GATES`), so on
+each one a child holds the serial driver halts `awaiting-owner:<gate>` and a
+lane scheduler parks that lane. It knows
+`refine-cap` ([ADR-0073](../../docs/adr/0073-bounded-interactive-refine.md)),
+which is never set under autopilot: an orchestrator older than the release
+that adds it stops on a child holding it as an unknown gate (`owner-choice`: the serial
+driver halts, a lane scheduler parks that lane),
+and a schema-1.4 engineer older than the release that reads it fails to read any
+engineer workflow holding it, which stops the whole run. Install it with the
+persona releases that read the gate, and clear a pending `refine-cap` with
+the release that set it before a downgrade.
+
 ## Install
 
 ```sh

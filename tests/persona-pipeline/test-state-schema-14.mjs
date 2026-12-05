@@ -85,6 +85,7 @@ for (const persona of personasFor('scripts/state.mjs')) {
     finishVerb,
     settableOwnerGates,
     isAutopilotRun,
+    autopilotPreflight,
   } = await import(pathToFileURL(STATE_PATH).href);
 
   const POINTER = `.agentic-plugins/state/${persona}/workflows/decide-x.md#decision-pending`;
@@ -168,10 +169,10 @@ for (const persona of personasFor('scripts/state.mjs')) {
       });
     });
 
-    it('the enums are engineer\'s: five kinds (ADR-0068 Decision 5 adds verify), three confidences, seven workflow gates (ADR-0067 Decision 8 adds peer-conflict, C176 critique-cap)', () => {
+    it('the enums are engineer\'s: five kinds (ADR-0068 Decision 5 adds verify), three confidences, eight workflow gates (ADR-0067 Decision 8 adds peer-conflict, C176 critique-cap, ADR-0073 refine-cap)', () => {
       deepStrictEqual([...VALID_NEXT_STEP_KINDS], ['verb', 'commit', 'owner-decision', 'done', 'verify']);
       deepStrictEqual([...VALID_CONFIDENCE], ['HIGH', 'MEDIUM', 'LOW']);
-      deepStrictEqual([...VALID_WORKFLOW_OWNER_GATES].sort(), ['critique-cap', 'decide-conflict', 'peer-conflict', 'pr-handling', 'recurring-finding', 'scope-routing', 'staging-set']);
+      deepStrictEqual([...VALID_WORKFLOW_OWNER_GATES].sort(), ['critique-cap', 'decide-conflict', 'peer-conflict', 'pr-handling', 'recurring-finding', 'refine-cap', 'scope-routing', 'staging-set']);
     });
   });
 
@@ -203,7 +204,7 @@ for (const persona of personasFor('scripts/state.mjs')) {
     });
 
     it('reads every one of the workflow gates, including those this persona cannot set', () => {
-      for (const gate of ['scope-routing', 'decide-conflict', 'recurring-finding', 'staging-set', 'pr-handling', 'critique-cap']) {
+      for (const gate of ['scope-routing', 'decide-conflict', 'recurring-finding', 'staging-set', 'pr-handling', 'critique-cap', 'refine-cap']) {
         strictEqual(parseWorkflowFile(fixture([`awaiting_owner_gate: "${gate}"`, ...AWAITING.slice(1)])).frontmatter.awaiting_owner_gate, gate);
       }
     });
@@ -379,7 +380,7 @@ for (const persona of personasFor('scripts/state.mjs')) {
   });
 
   describe(`${persona}: schema 1.4 — owner gates (awaiting-owner-set / -clear)`, () => {
-    it('only the gates whose capability is on can be set: the four, and staging-set, pr-handling or critique-cap with its capability', () => {
+    it('only the gates whose capability is on can be set: the four, and staging-set, pr-handling or critique-cap with its capability; never refine-cap', () => {
       const expected = ['decide-conflict', 'peer-conflict', 'recurring-finding', 'scope-routing'];
       if (CAPS.commit_surface) expected.push('staging-set');
       if (CAPS.dispatch_target) expected.push('pr-handling', 'critique-cap');
@@ -759,6 +760,81 @@ for (const persona of personasFor('scripts/state.mjs')) {
         strictEqual(filled.status, 0, filled.stderr);
         const fm = parseWorkflowFile(await readFile(filePath, 'utf8')).frontmatter;
         deepStrictEqual([fm.awaiting_owner_gate, fm.next_action, fm.workflow_type], [undefined, 'Run compose on direction A', 'start']);
+      });
+    });
+  });
+
+  // ADR-0073 Decisions 3 and 7, item 4 — refine-cap ships readers first:
+  // every reader accepts it, while every generic writer refuses it, so only
+  // refine's own refine-cap writer (a later release) sets or clears it.
+  describe(`${persona}: refine-cap — read everywhere, written by no generic writer (ADR-0073)`, () => {
+    const REFINE_CAP = (filePath, dir) => [
+      'awaiting_owner_gate: "refine-cap"',
+      'awaiting_owner_since: "2026-12-05T01:02:03Z"',
+      `awaiting_owner_pointer: "${relPointer(filePath, dir, 'refine-cap')}"`,
+    ];
+    // A workflow holding a pending refine-cap, as a newer writer leaves it.
+    async function withRefineCap(workflowType, fn) {
+      await withRepo(async (dir) => {
+        await createWorkflow({ repoRoot: dir, verb: 'refine', host: 'claude', persona, gitBaseline: BASELINE, originalRequest: 'refine-cap', workflowType });
+        const [filePath] = await listWorkflowFiles(dir);
+        const raw = await readFile(filePath, 'utf8');
+        const planted = raw.replace(/^(workflow_type: "[a-z-]+")$/m, `$1\n${REFINE_CAP(filePath, dir).join('\n')}`);
+        ok(planted !== raw, 'the gate went in');
+        await writeFile(filePath, planted);
+        await fn(filePath, dir);
+      });
+    }
+
+    it('every generic setter refuses it, naming its own writer, and writes nothing: awaiting-owner-set, append and finish-verb with an owner gate', async () => {
+      await withFile(async (filePath) => {
+        const before = await readFile(filePath, 'utf8');
+        const message = /refine-cap is set only by refine's own refine-cap writer/;
+        await rejects(setAwaitingOwner({ workflowPath: filePath, host: 'claude', gate: 'refine-cap', anchor: 'refine-cap' }), message);
+        await rejects(appendPhase({ workflowPath: filePath, host: 'claude', ownerGate: { gate: 'refine-cap', anchor: 'refine-cap' } }), message);
+        await rejects(finishVerb({ workflowPath: filePath, host: 'claude', nextAction: 'Owner: pick an exit', nextStep: { kind: 'owner-decision', confidence: 'HIGH' },
+          ownerGate: { gate: 'refine-cap', anchor: 'refine-cap' }, env: {} }), message);
+        strictEqual(await readFile(filePath, 'utf8'), before);
+        strictEqual(settableOwnerGates().has('refine-cap'), false);
+      });
+    });
+
+    it('the generic clear refuses a pending one and leaves it set; a writer of anything else keeps its three gate keys', async () => {
+      await withRefineCap('verb-chain', async (filePath, dir) => {
+        const before = await readFile(filePath, 'utf8');
+        await rejects(
+          clearAwaitingOwner({ workflowPath: filePath, host: 'claude', gate: 'refine-cap', nextStep: { kind: 'verb', verb: 'refine', confidence: 'HIGH' }, resolution: 'a final pass', env: {} }),
+          /refine-cap is cleared only by refine's own refine-cap writer/,
+        );
+        strictEqual(await readFile(filePath, 'utf8'), before);
+        await appendPhase({ workflowPath: filePath, host: 'claude', event: 'updated', phaseNote: 'unrelated' });
+        deepStrictEqual(Object.fromEntries(Object.entries(await keysOf(filePath)).filter(([k]) => k.startsWith('awaiting_'))),
+          { awaiting_owner_gate: 'refine-cap', awaiting_owner_since: '2026-12-05T01:02:03Z', awaiting_owner_pointer: relPointer(filePath, dir, 'refine-cap') });
+      });
+    });
+
+    for (const workflowType of ['verb-chain', 'start']) {
+      it(`the interactive preflight names refine's Owner decision step and its exits, with no hand clear (${workflowType})`, async () => {
+        await withRefineCap(workflowType, async (filePath) => {
+          for (const [host, prefix] of [['claude', `/${persona}:`], ['codex', `$${persona}:`]]) {
+            const r = await autopilotPreflight({ workflowPath: filePath, host, env: {} });
+            strictEqual(r.refuse, false);
+            ok(r.stdout.startsWith('Owner gate refine-cap is pending since 2026-12-05T01:02:03Z'), r.stdout);
+            ok(r.stdout.includes(`exit in ${prefix}refine's Owner decision step, of those it offers for the run`), r.stdout);
+            ok(r.stdout.includes('or route the workflow') && r.stdout.includes('the one exit always open'), r.stdout);
+            ok(r.stdout.includes('awaiting-owner-clear refuses it'), r.stdout);
+            strictEqual(/awaiting-owner-clear --workflow-path/.test(r.stdout), false, 'no hand-clear recipe for it');
+            strictEqual(r.stdout.includes('start resumes the lifecycle'), false, 'not the lifecycle\'s generic clear');
+          }
+        });
+      });
+    }
+
+    itDispatchOn('under an autopilot run the preflight refuses on it, as on any owner gate', async () => {
+      await withRefineCap('verb-chain', async (filePath) => {
+        const r = await autopilotPreflight({ workflowPath: filePath, host: 'claude', env: { AGENTIC_AUTOPILOT: RUN } });
+        deepStrictEqual([r.mode, r.refuse], ['autopilot', true]);
+        ok(/owner gate refine-cap is set on this workflow/.test(r.stderr), r.stderr);
       });
     });
   });

@@ -571,6 +571,8 @@ function blockedGateNextActions(phase) {
     // ADR-0067 Decision 8 — critique's and investigate's conflict gate.
     'peer-conflict, the owner rules on the contested items, then clears the gate with the ruling and the next step',
     `recurring-finding, the Owner decision step of ${prefix}refine`,
+    // ADR-0073 Decision 3 — set and cleared by refine's own writer only.
+    `refine-cap, the Owner decision step of ${prefix}refine, whose own refine-cap writer (in the release that sets the gate) clears it with the exit the owner picks (a final pass, close with known limits, or a route, as the run allows); awaiting-owner-clear refuses it, inside a ${prefix}start lifecycle too`,
     'scope-routing, the owner picks the route the phase note recommends',
   ];
   if (capabilityOn('commit_surface')) {
@@ -584,7 +586,7 @@ function blockedGateNextActions(phase) {
   const actions = {
     no_active_children: `Settle the incomplete child-completion entries recorded on this workflow before archiving it (${name} workflows normally carry none — an unexpected entry indicates external state mutation).`,
     // ADR-0063 D6 gate 5: the gate's resolving surface, by gate.
-    awaiting_owner: `Resolve the pending owner gate (awaiting_owner_gate) through its resolving surface: ${resolvingSurfaces.join('; ')}. Inside a ${prefix}start lifecycle, resume it with ${prefix}start instead, which clears the gate with the phase it continues at. A workflow waiting on its owner is not archived.`,
+    awaiting_owner: `Resolve the pending owner gate (awaiting_owner_gate) through its resolving surface: ${resolvingSurfaces.join('; ')}. Inside a ${prefix}start lifecycle, resume it with ${prefix}start instead, which clears the gate with the phase it continues at (a refine-cap excepted, which only refine's Owner decision step clears). A workflow waiting on its owner is not archived.`,
     terminal_phase: `Advance current_phase to an archive-whitelisted terminal phase (${orList([...terminalPhases()])}).`,
   };
   // head_moved is a fail-closed collapse: a failed git probe also reports it

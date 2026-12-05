@@ -643,7 +643,16 @@ Decision 7). *Amended 2026-10-20 (ADR-0068, main-session instructions): [history
 `peer-conflict` ([ADR-0067](0067-autopilot-worktree-lanes-and-proposals.md)
 Decision 8: a conflict verdict in critique or investigate),
 `recurring-finding`, `staging-set`, `pr-handling`, `critique-cap`,
-`duplicate-workflow`. The source of each gate is mapped in DESIGN §6.3. *Amended 2026-10-08 (ADR-0067): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-10-08--worktree-lanes-adr-0067).* *Amended 2026-11-09 (C176, `critique-cap`): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-11-09--critique-convergence-c176).*
+`refine-cap`, `duplicate-workflow`. The source of each gate is mapped in DESIGN §6.3. *Amended 2026-10-08 (ADR-0067): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-10-08--worktree-lanes-adr-0067).* *Amended 2026-11-09 (C176, `critique-cap`): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-11-09--critique-convergence-c176).*
+`refine-cap` ([ADR-0073](0073-bounded-interactive-refine.md) Decision 3)
+bounds an interactive refine run at its pass budget and is never set under
+an autopilot run, where refine keeps § Critique convergence as its bound. A
+pending one is resolved as any owner gate is: the serial driver halts
+`awaiting-owner:refine-cap` and a lane scheduler parks that lane, both on the
+child's gate before any step is dispatched, an autopilot step's preflight
+refuses on it as the backstop, and only the owner resolves it, through
+refine's Owner decision step, which a later slice of ADR-0073 adds with the
+gate's writer. *Amended 2026-12-05 (ADR-0073, `refine-cap`): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-05--the-refine-cap-gate-adr-0073).*
 One more gate, `review-outcome`, is derived and never stored (the review
 gate, below).
 
@@ -1461,10 +1470,29 @@ kept the `&`), and their runbooks now follow it too. *Amended 2026-09-29 (S0): [
     forward-compat carrier writes keys it does not know, so its write leaves
     them byte for byte.
     The engineer gates are `scope-routing`, `decide-conflict`,
-    `peer-conflict`, `recurring-finding`, `staging-set`, `pr-handling` and
-    `critique-cap`; the
+    `peer-conflict`, `recurring-finding`, `staging-set`, `pr-handling`,
+    `critique-cap` and `refine-cap`; the
     macro's are `plan-approval` and `plan-conflict`; `duplicate-workflow` is
-    not stored. *Amended 2026-09-30 (S1): [history](history/0063-autopilot-fresh-session-driver.md#implementation-note-2026-09-30--s1-engineer-schema-14).* *Amended 2026-09-30 (S2): [history](history/0063-autopilot-fresh-session-driver.md#implementation-note-2026-09-30--s2-orchestrator-schema-12--plan-approval).* *Amended 2026-10-08 (`peer-conflict`): [ADR-0067](0067-autopilot-worktree-lanes-and-proposals.md) Decision 8.* *Amended 2026-11-09 (`critique-cap`, C176): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-11-09--critique-convergence-c176).*
+    not stored. *Amended 2026-09-30 (S1): [history](history/0063-autopilot-fresh-session-driver.md#implementation-note-2026-09-30--s1-engineer-schema-14).* *Amended 2026-09-30 (S2): [history](history/0063-autopilot-fresh-session-driver.md#implementation-note-2026-09-30--s2-orchestrator-schema-12--plan-approval).* *Amended 2026-10-08 (`peer-conflict`): [ADR-0067](0067-autopilot-worktree-lanes-and-proposals.md) Decision 8.* *Amended 2026-11-09 (`critique-cap`, C176): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-11-09--critique-convergence-c176).* *Amended 2026-12-05 (`refine-cap`, ADR-0073): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-05--the-refine-cap-gate-adr-0073).*
+  - `refine-cap` is the one engineer gate a generic writer never records or
+    clears: refine's own writer, which a later slice of ADR-0073 adds, sets
+    it with the refine run it caps and clears it with the exit the owner
+    picks, and `awaiting-owner-set`, `finish-verb --owner-gate` (with the
+    `appendPhase` owner gate it writes through) and `awaiting-owner-clear`
+    refuse it, inside a `/<persona>:start` lifecycle too. Every reader (each
+    persona's gate enum, the orchestrator's copy, the resume and preflight
+    display, where a resumed verb's preflight shows a pending gate as it
+    shows any, and the session handoff) ships before that writer (ADR-0073
+    Decision 7, item 4). An
+    engineer, founder or designer older than this amendment that reads owner
+    gates refuses a workflow that holds it (one from before schema 1.4
+    ignores them), an orchestrator older than it stops on a child holding
+    it as an unknown gate (`owner-choice`: the serial driver halts, a lane
+    scheduler parks that lane), and an older engineer beneath
+    the autopilot fails its read of any engineer workflow holding it, which
+    stops the run; so on a machine whose hosts carry
+    different versions over one state directory a pending `refine-cap` is
+    cleared, with the release that set it, before a downgrade. *Amended 2026-12-05 (ADR-0073): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-05--the-refine-cap-gate-adr-0073).*
   - `awaiting-owner-set` defaults `--since` to now, replaces the pointer and
     since of the gate already set and refuses a different one (raising `plan-approval` to
     `plan-conflict` is the one change it allows). `awaiting-owner-clear` is
@@ -1889,3 +1917,4 @@ The records behind this decision, in [the history file](history/0063-autopilot-f
 - 2026-11-12, observation: [per-step model settings proposed (ADR-0071)](history/0063-autopilot-fresh-session-driver.md#observation-2026-11-12--per-step-model-settings-proposed-adr-0071)
 - 2026-11-14, superseded text: [the Status section before the ADR-0070 migration](history/0063-autopilot-fresh-session-driver.md#superseded-text-2026-11-14--the-status-section-before-the-adr-0070-migration)
 - 2026-12-04, amendment: [confidence below HIGH and the critique cap (ADR-0072)](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072)
+- 2026-12-05, amendment: [the `refine-cap` gate (ADR-0073)](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-05--the-refine-cap-gate-adr-0073)

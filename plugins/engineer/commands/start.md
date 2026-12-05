@@ -642,7 +642,10 @@ phase (ADR-0066 PC2b):
   the owner decides, clear it with `state.mjs awaiting-owner-clear --gate
   <gate> --resolution-file <the owner's decision> --next-step-kind verb
   --next-step-verb <the next phase's verb> --next-step-confidence HIGH
-  --next-action-file <the next phase's action>`, and continue at that phase. The
+  --next-action-file <the next phase's action>`, and continue at that phase
+  (never for `refine-cap`, which both commands refuse: only refine's own
+  writer, in the release that adds it, records it and, in its Owner decision
+  step run in the lifecycle's refine phase, clears it). The
   verb's own resolving step (decide's Owner selection, refine's Owner
   decision), run inside the lifecycle, clears the gate and stops instead of
   making the verb's terminal write; resume the lifecycle from it. A

@@ -209,6 +209,9 @@ describe('decide — the D4 halts', () => {
     ['plan edited after approval', view({ ready: { ready: sub('A', 'pending'), approval: { status: 'approved', hash_ok: false } } }), 'plan-unapproved', /changed since it was approved/],
     ['dirty tree before a dispatch', view({ git: { porcelain: '?? x', clean: false } }), 'dirty-tree', /not clean before dispatching A: \?\? x/],
     ['a child owner gate', inProgressA({ awaiting_owner: { gate: 'decide-conflict', pointer: 'p#ensemble-synthesis' } }), 'awaiting-owner:decide-conflict', /waits for the owner/],
+    // ADR-0073 — never set under autopilot, but a pending one (an interactive
+    // refine left it) halts on its own gate, never as an unknown one.
+    ['a pending refine-cap', inProgressA({ awaiting_owner: { gate: 'refine-cap', pointer: 'p#refine-cap' } }), 'awaiting-owner:refine-cap', /waits for the owner \(refine-cap\)/],
     ['low confidence', inProgressA({ next_step: { kind: 'verb', verb: 'refine', confidence: 'MEDIUM' } }), 'low-confidence', /verb:refine @ MEDIUM/],
     ['owner decision', inProgressA({ next_step: { kind: 'owner-decision', verb: null, confidence: 'HIGH' } }), 'owner-decision', /asks the owner to decide/],
     ['no next step recorded', inProgressA({ next_step: null }), 'owner-choice', /no next step is recorded/],
