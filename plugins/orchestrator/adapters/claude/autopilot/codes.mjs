@@ -16,6 +16,10 @@ export const ENGINEER_OWNER_GATES = Object.freeze([
   // critique cap with findings still open: the serial driver halts
   // awaiting-owner:critique-cap, the lane scheduler parks that lane only.
   'critique-cap',
+  // ADR-0073 Decision 3 (ADR-0063, amendment of 2026-12-05) — an interactive
+  // refine run at its pass budget. Never set under autopilot; a pending one
+  // halts the serial driver awaiting-owner:refine-cap, as any stored gate.
+  'refine-cap',
 ]);
 export const MACRO_OWNER_GATES = Object.freeze([...VALID_MACRO_OWNER_GATES]);
 // `duplicate-workflow` is never stored (no single file owns it); it reaches
