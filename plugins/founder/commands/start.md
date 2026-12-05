@@ -611,11 +611,16 @@ phase (ADR-0066 PC2b):
 - **An owner gate pauses the lifecycle.** When a phase meets one (a decide
   CONFLICT, a recurring finding, a request that belongs elsewhere), record it
   after the phase note with `state.mjs awaiting-owner-set --gate <gate>
-  --anchor <anchor>`, a write that leaves the workflow open, and pause. Once
+  --anchor <anchor>`, a write that leaves the workflow open, and pause
+  (`refine-cap` excepted: only refine's own writer records it, in the release
+  that adds it, and `awaiting-owner-set` refuses it). Once
   the owner decides, clear it with `state.mjs awaiting-owner-clear --gate
   <gate> --resolution-file <the owner's decision> --next-step-kind verb
   --next-step-verb <the next phase's verb> --next-step-confidence HIGH
-  --next-action-file <the next phase's action>`, and continue at that phase. The
+  --next-action-file <the next phase's action>`, and continue at that phase
+  (never for `refine-cap`, which `awaiting-owner-clear` refuses: only refine's
+  Owner decision step, run in the lifecycle's refine phase, clears it, in the
+  release that sets the gate). The
   verb's own resolving step (decide's Owner selection, refine's Owner
   decision), run inside the lifecycle, clears the gate and stops instead of
   making the verb's terminal write; resume the lifecycle from it. A
