@@ -846,7 +846,7 @@ for (const persona of personasFor('scripts/state.mjs')) {
       await mkdir(join(readerDir, '.claude-plugin'));
       await writeFile(join(scripts, 'state.mjs'), src.replace(keyLine, '').replace(kinds, "new Set(['verb', 'commit', 'owner-decision', 'done'])"));
       await copyFile(P.path('scripts/validate-commit.mjs'), join(scripts, 'validate-commit.mjs'));
-      for (const lib of ['cli-entry.mjs', 'persona.mjs', 'state-root.mjs', 'review-scope.mjs', 'peer-snapshot.mjs', 'scope.mjs', 'scope-reader.mjs', 'process-identity.mjs', 'verify.mjs', 'holds.mjs', 'agentic-dir.mjs', 'review-attempts.mjs', 'change-identity.mjs', 'critique-outcome.mjs', 'refine-runs.mjs']) {
+      for (const lib of ['cli-entry.mjs', 'persona.mjs', 'state-root.mjs', 'review-scope.mjs', 'peer-snapshot.mjs', 'scope.mjs', 'scope-reader.mjs', 'process-identity.mjs', 'verify.mjs', 'holds.mjs', 'agentic-dir.mjs', 'review-attempts.mjs', 'change-identity.mjs', 'critique-outcome.mjs', 'refine-runs.mjs', 'continuation-records.mjs']) {
         await copyFile(P.path(`scripts/lib/${lib}`), join(scripts, 'lib', lib));
       }
       await copyFile(P.path('persona.json'), join(readerDir, 'persona.json'));
@@ -871,6 +871,31 @@ for (const persona of personasFor('scripts/state.mjs')) {
         deepStrictEqual(tail(rewritten), tail(written));
         // Every verify write recorded an event the older reader knows.
         ok((await read(wf)).host_history.every((h) => ['created', 'updated', 'snapshot', 'resumed', 'archived', 'checkpointed'].includes(h.event)));
+      });
+    });
+  });
+
+  // ADR-0074 Decision 7, item 2 — the verify request and its pass replace the
+  // next step, so they drop its companions (next_step_session,
+  // next_step_detail) with it and leave a workflow-scoped record alone.
+  describe(`${persona}: the next step's companions go with it (ADR-0074 Decision 7, item 2)`, () => {
+    const put = async (wf, lines) => {
+      const text = await readFile(wf, 'utf8');
+      const end = text.indexOf('\n---\n', 4);
+      await writeFile(wf, `${text.slice(0, end)}\n${lines.join('\n')}${text.slice(end)}`);
+    };
+    const companions = ['next_step_session: "new"', `next_step_detail: ${JSON.stringify(JSON.stringify({ v: 2 }))}`];
+    const keys = async (wf) => Object.keys((await read(wf))).filter((k) => ['next_step_session', 'next_step_detail', 'revision'].includes(k));
+    it('a verify request and the pass that answers it each drop the companions', async () => {
+      await withWorkflow(async ({ wf, dir, sha }) => {
+        await put(wf, [...companions, 'revision: 3']);
+        await finish(wf, dir, sha);
+        deepStrictEqual(await keys(wf), ['revision']);
+        const id = await batch(wf, 'b1', { results: [passed(0), passed(1)], end: ended('passed') });
+        await put(wf, companions);
+        await S.recordPass({ workflowPath: wf, host: 'claude', requestId: id, batchId: 'b1' });
+        deepStrictEqual(await keys(wf), ['revision']);
+        strictEqual((await read(wf)).revision, 3);
       });
     });
   });

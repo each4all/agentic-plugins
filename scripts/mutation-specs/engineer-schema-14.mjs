@@ -80,7 +80,7 @@ export const MUTATIONS = [
   // ---- W: the write paths ----------------------------------------------------
   {
     id: 'W1', file: STATE, tests: [T14],
-    from: '  for (const k of NEXT_STEP_KEYS) delete frontmatter[k];\n  Object.assign(frontmatter, write);',
+    from: '  for (const k of NEXT_STEP_CLEAR_KEYS) delete frontmatter[k];\n  Object.assign(frontmatter, write);',
     to: '  Object.assign(frontmatter, write);',
     why: 'a new next step keeps the previous next_step_verb',
   },
