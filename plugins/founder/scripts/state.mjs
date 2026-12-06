@@ -135,6 +135,16 @@ import {
   startRun as startRefineRun,
 } from './lib/refine-runs.mjs';
 import {
+  CONTINUATION_DOCUMENT_KEYS,
+  NEXT_STEP_COMPANION_KEYS,
+  NEXT_STEP_SESSION_KEY,
+  PERSONA_CONTINUATION_KEYS,
+  REVISION_KEY,
+  projectContinuation,
+  validateNextStepSession,
+  validateRevision,
+} from './lib/continuation-records.mjs';
+import {
   HOLD_PERSONA_CAPABILITY,
   HOLDS_PROTOCOL,
   OPERATION_ID_RE,
@@ -2956,6 +2966,12 @@ function frontmatterKeyOrder() {
   // decoded on demand: one this reader cannot use reads unreadable, is never
   // overwritten, and the workflow stays readable.
   order.push(REFINE_RUNS_KEY);
+  // ADR-0074 Decision 7, item 2 (implementation note of 2026-12-06) — the
+  // continuation records (lib/continuation-records.mjs), read before any
+  // writer emits them: flat scalars and JSON documents in double-quoted
+  // scalars, last of all, for the same carrier reason. Every persona reads
+  // them; the documents stay text here, decoded on demand.
+  order.push(...PERSONA_CONTINUATION_KEYS);
   keyOrderCache = Object.freeze(order);
   return keyOrderCache;
 }
@@ -3401,6 +3417,12 @@ export function parseWorkflowFile(text) {
       i += 1;
       continue;
     }
+    // ADR-0074 Decision 7, item 2 — a continuation key given twice is a
+    // read error: a later value would otherwise hide the first one, which
+    // another reader may have taken.
+    if (CONTINUATION_KEY_SET.has(key) && Object.hasOwn(fm, key)) {
+      throw new Error(`Frontmatter key ${key} appears twice (ADR-0074 Decision 7, item 2)`);
+    }
     fm[key] = parseScalar(rest);
     i += 1;
   }
@@ -3645,6 +3667,21 @@ function validateSchema14Fields(fm) {
   validateAwaitingOwnerFields(fm);
   validateVerifyFields(fm);
   if (PERSONA_OPERATIONS_KEY in fm) validatePersonaOperations(fm[PERSONA_OPERATIONS_KEY]);
+  validateContinuationFields(fm);
+}
+
+// ADR-0074 Decision 7, item 2 (implementation note of 2026-12-06) — the
+// continuation records' read rules. The two flat keys are strict: a value
+// out of form is a read error. Whether `next_step_session` sits beside a
+// next step is a writer's rule and a projection (stale), never a read
+// error: a script older than these keys carries it through its
+// forward-compat carrier while it clears the next step, and that file must
+// still read. A document is text here; a malformed or newer one projects
+// unreadable (lib/continuation-records.mjs) and the workflow still reads.
+const CONTINUATION_KEY_SET = new Set(PERSONA_CONTINUATION_KEYS);
+function validateContinuationFields(fm) {
+  if (NEXT_STEP_SESSION_KEY in fm) validateNextStepSession(fm[NEXT_STEP_SESSION_KEY]);
+  if (REVISION_KEY in fm) validateRevision(fm[REVISION_KEY]);
 }
 
 // ADR-0068 Decision 2 (implementation note of 2026-10-25, N4) — the open
@@ -4405,6 +4442,11 @@ export async function createWorkflow({ operationDir, operationKind = 'verb', ...
 // the same validator the parser runs, before the file lock is taken.
 
 const NEXT_STEP_KEYS = ['next_step_kind', 'next_step_verb', 'next_step_confidence'];
+// ADR-0074 Decision 7, item 2 — the next step's companions go with it: every
+// write that replaces or clears the next step deletes them, readable or not
+// (they describe the step being replaced), so none outlives the step it was
+// written beside, whichever writer recorded the new one.
+const NEXT_STEP_CLEAR_KEYS = Object.freeze([...NEXT_STEP_KEYS, ...NEXT_STEP_COMPANION_KEYS]);
 
 function normalizeNextStep(nextStep, { allowVerify = false } = {}) {
   if (typeof nextStep !== 'object' || nextStep === null || Array.isArray(nextStep)) {
@@ -4457,7 +4499,7 @@ function resolveNextStepWrite(nextStep, clearNextStep) {
 // handoff it leaves is known (withFileLock, writeWorkflow).
 function applyNextStepWrite(frontmatter, write, { dropVerify = false } = {}) {
   if (write === null) return;
-  for (const k of NEXT_STEP_KEYS) delete frontmatter[k];
+  for (const k of NEXT_STEP_CLEAR_KEYS) delete frontmatter[k];
   Object.assign(frontmatter, write);
   if (dropVerify) for (const k of VERIFY_RECORD_KEYS) delete frontmatter[k];
   validateSchema14Fields(frontmatter);
@@ -6831,6 +6873,64 @@ function holdKeepsOpenOf(workflowPath, frontmatter, { probe } = {}) {
 export const CONTENT_DIGEST_SCHEMA = 'agentic-workflow-content-digest-1';
 
 /**
+ * ADR-0074 Decision 7, item 2 (implementation note of 2026-12-06) — the
+ * publication digest a next step's detail records (lib/continuation-records.mjs):
+ * sha256 of the whole workflow (the frontmatter, the carried unknown keys and
+ * the body as assembleWorkflowFile writes it) but three things:
+ * - every continuation record (PERSONA_CONTINUATION_KEYS): the next step's
+ *   two companions, and the workflow-scoped records (`revision`, the claim,
+ *   the counters, the allowances, the approvals), which are bookkeeping about
+ *   carrying the next step out, not a change to it. The claim that reserves
+ *   a step and moves the revision leaves its detail fresh, so a resume after
+ *   a crash can still replay it (critique of 2026-12-06, C1-F1).
+ * - what a write changes without changing the workflow, as contentDigest
+ *   leaves it out: the two fields every write stamps as it assembles the file
+ *   (`verify_handoff`, `verify_attempt`), `updated_at`, and a snapshot's
+ *   `last_snapshot` and `host_history` event, so the Stop hook's snapshot at
+ *   a turn's end keeps the companions fresh for the next session.
+ * Each carried unknown key is hashed as the key it is (its parsed scalar,
+ * beside the known keys), so a reader that knows the key and one that carries
+ * it compute the same digest (C1-F3).
+ * A writer computes it over the record as it reads back from the text it is
+ * about to write (parseWorkflowFile of what assembleWorkflowFile gives), never
+ * over the record in memory: a value the serializer spells another way (a
+ * null `next_action` written as `""`) would give a digest no reader of the
+ * written file computes (C2-F2). A reader computes it over the file it read. Any other later write, by any writer (its phase note, its
+ * `host_history` event, its next step), moves it, so the companions read
+ * stale.
+ */
+export function publicationDigest(frontmatter, body) {
+  const fm = { ...frontmatter };
+  for (const k of [...PERSONA_CONTINUATION_KEYS, 'verify_handoff', 'verify_attempt', 'updated_at', 'last_snapshot']) delete fm[k];
+  if (Array.isArray(fm.host_history)) fm.host_history = fm.host_history.filter((event) => event?.event !== 'snapshot');
+  // A carried key as the key it is: its scalar parsed as a reader that knows
+  // it parses it (parseScalar), defined as an own member whatever its name.
+  // An entry with no raw text (one a caller built) is taken as the line the
+  // serializer writes for it (yamlScalar), so the digest before the write and
+  // after the read agree.
+  for (const { key, value, raw } of frontmatter[FORWARD_COMPAT_UNKNOWNS] ?? []) {
+    const parsed = parseScalar(typeof raw === 'string' ? raw : yamlScalar(value));
+    Object.defineProperty(fm, key, { value: parsed, enumerable: true, writable: true, configurable: true });
+  }
+  // The body as written: leading blank lines dropped (every write adds one),
+  // and a final newline added where it lacks one (assembleWorkflowFile).
+  const text = String(body ?? '').replace(/^\n+/, '');
+  const written = text.endsWith('\n') ? text : `${text}\n`;
+  return createHash('sha256').update(canonicalJson({ frontmatter: fm, body: written })).digest('hex');
+}
+
+/** ADR-0074 Decision 7, item 2 — every continuation record as a reader sees it. */
+export function continuationProjection(frontmatter, body) {
+  const verbs = loadPersona().verbs ?? {};
+  const verbProfiles = Object.fromEntries(Object.entries(verbs).map(([v, d]) => [v, Array.isArray(d?.profiles) ? d.profiles : []]));
+  // A record nested deeper than the digest can walk (a hand-made one) has no
+  // digest: its companions read stale, and the workflow still reads.
+  let digest = null;
+  try { digest = publicationDigest(frontmatter, body); } catch { digest = null; }
+  return projectContinuation(frontmatter, { digest, verbProfiles });
+}
+
+/**
  * N6 — the workflow part of a release's content digest: the sha256 of the
  * parsed frontmatter without the fields a snapshot writes, the forward-compat
  * carrier included (each unknown key with its raw scalar), and of the body as
@@ -8194,7 +8294,7 @@ export async function recordVerifyRequest({
       frontmatter.verify_request = request;
       delete frontmatter.verify_results;
     }
-    for (const k of NEXT_STEP_KEYS) delete frontmatter[k];
+    for (const k of NEXT_STEP_CLEAR_KEYS) delete frontmatter[k];
     Object.assign(frontmatter, fields);
     if (nextAction !== undefined) frontmatter.next_action = nextAction;
     if (frontmatter.terminal_marker === true) frontmatter.terminal_marker = false;
@@ -8428,7 +8528,7 @@ export async function recordPass({ workflowPath, host, requestId, batchId, now }
     const latest = ownResults(fm, requestId)?.batches.at(-1);
     if (!latest || latest.batch_id !== batchId) throw new Error(`batch ${batchId} is not request ${requestId}'s latest batch`);
     if (latest.end !== 'passed') throw new Error(`batch ${batchId} ended ${latest.end ?? 'not yet'}, not passed: only a passing batch takes on_pass`);
-    for (const k of NEXT_STEP_KEYS) delete fm[k];
+    for (const k of NEXT_STEP_CLEAR_KEYS) delete fm[k];
     fm.next_step_kind = request.on_pass.kind;
     if (request.on_pass.kind === 'verb') fm.next_step_verb = request.on_pass.verb;
     fm.next_step_confidence = request.on_pass.confidence;
@@ -10438,7 +10538,7 @@ async function cliRun(subcommand, flags) {
 
       case 'read': {
         cliRequire(flags, ['workflow-path']);
-        const { frontmatter } = await readWorkflow(flags['workflow-path']);
+        const { frontmatter, body } = await readWorkflow(flags['workflow-path']);
         // ADR-0028 §Forward-compat (PR5) — Symbol-keyed unknown additive
         // keys are invisible to JSON.stringify. The CLI `read` output is a
         // diagnostic projection (not a canonical round-trip artifact;
@@ -10449,7 +10549,12 @@ async function cliRun(subcommand, flags) {
         const unknowns = frontmatter[FORWARD_COMPAT_UNKNOWNS];
         const projection = Array.isArray(unknowns) && unknowns.length > 0
           ? { ...frontmatter, _forward_compat_unknowns: unknowns }
-          : frontmatter;
+          : { ...frontmatter };
+        // ADR-0074 Decision 7, item 2 — the continuation records as a reader
+        // sees them, beside the raw keys, once any of them is present.
+        if (PERSONA_CONTINUATION_KEYS.some((k) => Object.hasOwn(frontmatter, k))) {
+          projection._continuation = continuationProjection(frontmatter, body);
+        }
         process.stdout.write(`${JSON.stringify(projection, null, 2)}\n`);
         return 0;
       }
