@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed. Decision 4, items 5 and 6, and every clause of Decisions 2 and 5
+Accepted (2026-12-06), by the owner. Decision 4, items 5 and 6, and every clause of Decisions 2 and 5
 that reads a review binding depend on ADR-0069 Decision 3, which is
 Proposed: they stay Proposed until it is accepted (ADR-0070 Decision 2,
 item 4); before then neither the landing of Decision 5 nor a Phase 7
