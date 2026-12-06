@@ -105,9 +105,10 @@ the binding forced found defects, one of them in a same-class fix.
 
 **The owner's answers on 2026-12-06**, to the direction this ADR takes:
 continuation that writes outside the machine (push, pull request, merge)
-must still ask "in someone else's repository, or one unrelated to me"; and
-whether `/engineer:start`'s direction and plan approvals should pass under
-continuation is undecided (Decision 3, item 2).
+must still ask "in someone else's repository, or one unrelated to me"; and,
+asked the same day whether `/engineer:start`'s direction and plan approvals
+should pass under continuation, the owner chose to keep the direction
+approval and let the plan approval pass (Decision 3, item 2).
 
 ## Decision
 
@@ -224,7 +225,9 @@ re-checked by a later step; the others stay.
 |---|---|
 | a verb's end ("Recommended: X. Proceed?", the proposal) | passes on `continue` |
 | presentation-mode prompt | passes: the result is presented in batch |
-| direction and plan approvals: `/engineer:start` Phases 1 and 3, a standalone `/engineer:decide` selection, a standalone `/engineer:compose --profile=plan` approval, and founder's and designer's direction, plan and spec approvals | **stay** (item 2) |
+| direction approval: `/engineer:start` Phase 1, a standalone `/engineer:decide` selection | **stays** (item 2) |
+| engineer's plan approval: `/engineer:start` Phase 3, a standalone `/engineer:compose --profile=plan` | passes under item 2's conditions; otherwise stays |
+| founder's and designer's direction, plan and spec approvals | **stay**: their plan or spec is the deliverable itself, not a plan of work |
 | a route change (`scope-routing`, a multi-deliverable prompt) | **stays** |
 | compose `code`: confirmation between tasks | passes: the plan was approved, and critique reviews the diff |
 | the pick of MINOR and SUGGESTION findings for refine | passes with autopilot's rule: CRITICAL and MAJOR are carried, from a workflow's second critique CRITICAL and frequent-path MAJOR (ADR-0063 § Critique convergence); the rest are listed as known limits |
@@ -236,16 +239,45 @@ re-checked by a later step; the others stay.
 
 1. These pass for runs with continuation on only; the runbooks' text for
    an interactive run without it is unchanged.
-2. **Left open for the owner: the direction and plan approvals.** Until the
-   owner decides, they stay stops. Keeping them: they are where the
-   request's intent is set, and a wrong direction found after
-   implementation costs the whole chain. Passing them on `HIGH` with no
-   conflict, as autopilot's ceremony table does (`autopilot-mode.md`
-   § Ceremony gates auto-pass): it removes the last questions of a
-   lifecycle, but autopilot's case is narrower than it looks, since it
+2. **The direction is the owner's; the plan of work follows it.**
+   *Owner's decision of 2026-12-06.* The direction approval stays a stop:
+   it is where the request's intent is set, and a wrong direction found
+   after implementation costs the whole chain. At that stop the owner is
+   shown the direction with the outline of the plan it leads to (Phase 1
+   and a standalone decide gain that outline; today the plan exists only
+   from Phase 3), and approves both in one answer. The answer is recorded
+   on the workflow as a typed direction approval, bound to the decide
+   result it approves (new persisted state; today the approval lives only
+   in the conversation). Engineer's plan approval then passes without
+   another question when all of these hold, and stops otherwise:
+   - a direction approval is recorded on the workflow (a standalone
+     `/engineer:compose --profile=plan` with none keeps its approval);
+   - the latest `plan-verify` attempt in the workflow's review record, made
+     after that approval, reads `passed` or `concerns`;
+   - the compose verb recorded that the plan stays within the approved
+     direction: no finding the plan took in changes the direction, and the
+     plan neither adds nor drops a deliverable (the multi-deliverable
+     prompt stays a stop). This is the verb's own judgment; what a script
+     checks is its record, a typed "within direction" mark at `HIGH`, which
+     the verb withholds, recording `MEDIUM` or an owner decision instead,
+     when the judgment does not hold.
+
+   The outline and the two records are written whether continuation is on
+   or not, an exception to item 1: without continuation they change no
+   stop, and with them a workflow switched to continuation midway still
+   has what its plan approval reads.
+
+   Passing both approvals on `HIGH`, as autopilot's ceremony table does
+   (`autopilot-mode.md` § Ceremony gates auto-pass), was rejected: autopilot
    proceeds against a macro plan the owner already approved, bound to its
    hash (ADR-0063 D4, `plan-unapproved`), which an interactive start does
-   not have.
+   not have. Keeping both was rejected as a second question about a plan
+   the plan-verify peer already checks. This ADR's own lifecycle (workflow
+   `investigate-20261206T093959Z-a40f2f`) ran close to this way, by the
+   conversation rather than any record: the owner approved the direction
+   and the plan outline in one answer, and the plan-verify round's findings
+   (among them the grant's move to the user-global layer) were taken into
+   the plan without another approval.
 
 ### 4. Bounds that end the chain
 
@@ -332,7 +364,11 @@ principle 2).
    stops; between
    `/<persona>:start`'s phases, whose writes name a phase, not a
    `next_step`, the lifecycle's own sequence, admitted once the phase's
-   last write succeeded and its own approvals (Decision 3) are met; after
+   last write succeeded and its own approvals (Decision 3) are met; the
+   Phase 3 to Phase 4 boundary reads the three records of Decision 3,
+   item 2 (the direction approval, the latest `plan-verify` attempt, the
+   compose verb's "within direction" mark), and so does the boundary
+   after a standalone `/engineer:compose --profile=plan`; after
    Phase 7 and before each landing stage, the commit's result and the
    landing helper's report. A founder or designer lifecycle that ends at
    the owner's publish (no commit surface) stops there: the publish is the
@@ -465,7 +501,8 @@ The Active Next-Action Proposal gains a seventh field:
 2. **Readers before writers.** Every persona's state reader, the
    orchestrator's and the runtime footer accept `next_step_session`, the
    continued-step reservation, the interactive critique count, the workflow
-   revision and the new projection version in a release before any writer
+   revision, the direction approval, the "within direction" mark and the
+   new projection version in a release before any writer
    emits them.
 3. **Enabling.** `local` ships first and needs ADR-0073's refine-cap writer
    and its runbook wiring (the chain drives refine only within that bound).
@@ -496,8 +533,11 @@ The Active Next-Action Proposal gains a seventh field:
      portion is **superseded** for granted runs, and the helper's refusal
      under autopilot and the worker's no-push boundary stay.
    - **ADR-0063 D6**: the stored workflow keys gain `next_step_session`,
-     the continued-step reservation and the workflow revision (an
-     amendment).
+     the continued-step reservation, the workflow revision, the direction
+     approval and the "within direction" mark (an amendment).
+   - **ADR-0020**: its user-approval gate at Phase 3 passes under
+     continuation on Decision 3, item 2's conditions, and Phase 1 shows the
+     plan's outline with the direction (an amendment).
    - **ADR-0067 Decision 8**: its statement that ADR-0029's six fields are
      unchanged becomes seven; its consensus proposal on a conflict verdict
      stays as it is (an amendment).
@@ -518,6 +558,8 @@ These are mechanics; the invariants above bind them.
   JSON shape.
 - The continued-step budget's default, and the form of its reservation.
 - The workflow revision field and which writers check it.
+- The shape of the direction approval and the "within direction" mark,
+  and how the approval is bound to the decide result.
 - The helper's continuation mode and merge subcommand, and the standalone
   mode for a deliverable outside a macro.
 - How a release-please pull request and an ADR decision change are
@@ -557,7 +599,8 @@ These are mechanics; the invariants above bind them.
   arrangements, recorded rather than built for (the owner's rule of
   2026-10-25).
 - The persisted workflow format gains a session key, a step reservation, an
-  interactive critique count and a revision; the projection a version; the
+  interactive critique count, a revision, a direction approval and a
+  "within direction" mark; the projection a version; the
   footer contract a field; the orchestrator's helper two modes.
 
 **Neutral**:
