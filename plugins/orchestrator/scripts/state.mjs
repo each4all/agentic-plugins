@@ -60,6 +60,13 @@ import { lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { landingEvidence, resolveLanding, dispatchTimeFromWorkflowId } from './landing.mjs';
+import {
+  CONTINUE_CLAIM_KEY,
+  MACRO_CONTINUATION_KEYS,
+  REVISION_KEY,
+  projectMacroContinuation,
+  validateRevision,
+} from './lib/continuation-records.mjs';
 import { REVIEW_ATTEMPTS_KEY, applyReviewAttempt, decodeReviewAttempts, isReviewType, observeReviewGaps, outcomeOf, treeOf } from './lib/review-attempts.mjs';
 import {
   commandCheckout,
@@ -1584,6 +1591,14 @@ const FRONTMATTER_KEY_ORDER = [
   // persona-pipeline source), last for the same carrier reason. It stays
   // text, so a document this reader cannot use never fails a read.
   'review_attempts',
+  // ADR-0074 Decision 7, item 2 (implementation note of 2026-12-06) — the
+  // macro's continuation records (lib/continuation-records.mjs, a byte copy
+  // of the persona-pipeline source), read before any writer emits them:
+  // `revision`, a flat integer, and `continue_claim`, one JSON document in
+  // a double-quoted scalar that stays text, so a document this reader cannot
+  // use never fails a read. Last, for the same carrier reason.
+  REVISION_KEY,
+  CONTINUE_CLAIM_KEY,
 ];
 
 // ADR-0028 §Forward-compat (PR5 #356 ported from engineer) — invisible
@@ -2094,6 +2109,11 @@ export function parseWorkflowFile(text) {
       i += 1;
       continue;
     }
+    // ADR-0074 Decision 7, item 2 — a continuation key given twice is a
+    // read error: a later value would otherwise hide the first.
+    if (MACRO_CONTINUATION_KEY_SET.has(key) && Object.hasOwn(fm, key)) {
+      throw new Error(`Frontmatter key ${key} appears twice (ADR-0074 Decision 7, item 2)`);
+    }
     fm[key] = parseScalar(rest);
     i += 1;
   }
@@ -2301,7 +2321,12 @@ function validateFrontmatter(fm) {
   }
 
   validateSchema12Fields(fm);
+  // ADR-0074 Decision 7, item 2 — `revision` is strict; `continue_claim`
+  // is decoded on demand and projects unreadable, never a read error.
+  if (REVISION_KEY in fm) validateRevision(fm[REVISION_KEY]);
 }
+
+const MACRO_CONTINUATION_KEY_SET = new Set(MACRO_CONTINUATION_KEYS);
 
 /**
  * ADR-0063 D6 schema 1.2 — the flat `plan_approval_*` and `awaiting_owner_*`
@@ -8697,7 +8722,12 @@ async function cliRun(subcommand, flags) {
         const unknowns = frontmatter[FORWARD_COMPAT_UNKNOWNS];
         const projection = Array.isArray(unknowns) && unknowns.length > 0
           ? { ...frontmatter, _forward_compat_unknowns: unknowns }
-          : frontmatter;
+          : { ...frontmatter };
+        // ADR-0074 Decision 7, item 2 — the continuation records as a reader
+        // sees them, once any of them is present.
+        if (MACRO_CONTINUATION_KEYS.some((k) => Object.hasOwn(frontmatter, k))) {
+          projection._continuation = projectMacroContinuation(frontmatter);
+        }
         process.stdout.write(`${JSON.stringify(projection, null, 2)}\n`);
         return 0;
       }
