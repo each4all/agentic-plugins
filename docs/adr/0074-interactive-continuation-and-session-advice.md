@@ -233,7 +233,7 @@ re-checked by a later step; the others stay.
 | the pick of MINOR and SUGGESTION findings for refine | passes with autopilot's rule: CRITICAL and MAJOR are carried, from a workflow's second critique CRITICAL and frequent-path MAJOR (ADR-0063 § Critique convergence); the rest are listed as known limits |
 | refine's choice of findings and its one confirmation per pass inside a lifecycle (ADR-0073 Decision 6) | passes for engineer, where refine-verify reviews the code; **stays** for founder and designer, whose changes are claims the owner owns |
 | a standalone `/engineer:refine`'s confirmation of each change | stays: a standalone refine is asked for by hand |
-| Phase 7 subject | passes when the plan's `subject_rule` admits the subject written from it (Decision 2, item 3) |
+| Phase 7 subject | passes when the plan's `subject_rule` admits the subject written from it (Decision 2, item 3), and only once ADR-0069 Decision 3 is accepted; until then Phase 7 keeps the owner's confirmation (Decision 7, item 3) |
 | Phase 7 staging set when the plan asks (`ask_user`) | **stays** |
 | `/engineer:commit`'s no-change close | passes when the last verb recorded `done` at `HIGH` and the plan's classifier says `close`; its reason is the last verb's recorded rationale |
 
@@ -328,7 +328,11 @@ re-checked by a later step; the others stay.
      commit waits for a fresh verification of the result;
    - a verification that cannot bind (a local-only synthesis, an
      unavailable peer), a second `different` for the same change, or a
-     spent budget: a stop (`refine-cap` when the budget is spent).
+     result that needs another pass or another verification when none is
+     left: a stop (`refine-cap` when the refine budget is spent). A
+     `passed` verification that used the last pass or the allowance is not
+     a spent budget: it proceeds by the first branch, as ADR-0073's
+     completion predicate (its Decision 1, item 4) allows.
    An exit 10 for any other reason stops. The binding is never widened to
    "same-class" fixes, and the chain never runs `review-binding-accept`,
    which stays the owner's exit.
@@ -418,8 +422,11 @@ principle 2).
    a title or body the text rules refuse stops instead. When the merge
    would be queued (a merge queue, or auto-merge), it stops before
    submitting it, since a queued merge writes later without a check. It
-   reports merged, refused or failed, and only a verified merge leads to
-   `done`. The forge's merge call takes a condition on the head only: the
+   reports merged, refused or failed. Only a verified merge of the exact
+   pull request of the subtask's dispatch, whose landed comparison reads
+   `same`, leads to `done`, on this path as on the rerun below; a landing
+   `done` would record as not comparable stops for the owner. The forge's
+   merge call takes a condition on the head only: the
    base and the diff are read immediately before it, and the window between
    that read and the merge is a known limit.
    `/orchestrator:done` then runs for that macro, subtask and pull request,
@@ -485,8 +492,9 @@ The Active Next-Action Proposal gains a seventh field:
    its own background tasks, its own reading and the current check. The handoff projection (ADR-0031)
    gains that field in a new projection version, and the runtime footer
    renders it in place of `recommended_session`'s two values when the
-   projection carries it, keeping its checks of a stored handoff's
-   freshness. Where the footer fires before the check (the terminal write
+   projection carries it: a projection carries `new` or `either`, and only
+   live advice, computed in the session, also says `same`. The footer
+   keeps its checks of a stored handoff's freshness. Where the footer fires before the check (the terminal write
    comes first), the proposal printed after the check is the one that
    counts, and the footer says so when the two could differ. A workflow or
    projection without the field (written by an older release) renders as
@@ -525,7 +533,8 @@ The Active Next-Action Proposal gains a seventh field:
    implement this decision (ADR-0070):
    - **ADR-0029 §1**: the proposal gains the seventh field (an amendment).
    - **ADR-0031**: the projection gains `next_step_session` and a version,
-     and the footer renders three values when it carries them (an
+     and the footer renders the projected `new | either`, with `same`
+     only in live advice (an
      amendment of its Decision and of its firing amendment).
    - **ADR-0062**: its amendment of 2026-11-11 keeps the merge the
      owner's. Under a granted interactive continuation the merge is the
@@ -589,13 +598,15 @@ These are mechanics; the invariants above bind them.
   driver.
 - Under `land`, a pull request merges without the owner reading the diff
   first. It still carries the commit body and the known limits, and an ADR
-  change always stops.
+  change stops, as far as the merge subcommand's last read of the diff
+  shows it (the first known limit below).
 - **Known limits.** The forge's merge call conditions on the head only: a
   pull request retargeted between the merge subcommand's last read and the
   merge keeps its head, so the ADR and release stops hold up to that
   window. And a writer that does not know the step claim (an older release,
-  a hand edit) can change the workflow while a claim is live; the claim's
-  revision check catches it at the next write, not before. Both are rare
+  a hand edit) can change the workflow while a claim is live, and may go
+  undetected: such a writer carries the stored revision over unchanged,
+  so the claim's revision check does not reliably catch it. Both are rare
   arrangements, recorded rather than built for (the owner's rule of
   2026-10-25).
 - The persisted workflow format gains a session key, a step reservation, an
