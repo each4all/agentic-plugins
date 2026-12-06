@@ -2098,3 +2098,36 @@ workflow without rechecking the gate, the resume report shows no gate, a
 direct Codex verb skill runs no preflight, and the session handoff names a
 gate's resolving surface only for a terminal-marked workflow. They are
 recorded for a later change, not decided here.
+
+## Amendment 2026-12-07 — the continuation records (ADR-0074)
+
+**Why.** ADR-0074 Decision 7, item 5 lists D6 among the decisions that
+change to match: the stored workflow keys gain `next_step_session`, the
+continued-step reservation, the workflow revision, the direction approval
+and the "within direction" mark. Decision 7, item 2 has every reader accept
+them a release before any writer emits them. Subtask R1-state-readers of
+macro 13 ships those readers, and D6 now names the keys and the rules a
+reader keeps (the new bullet "The continuation records").
+
+**What changed.** D6 gained that bullet. ADR-0074 itself records the
+shapes (its Decisions 3, 4, 5 and 6, amended the same day).
+
+**Implementation.** These are notes on the code, not rules:
+
+- `persona-pipeline/files/scripts/lib/continuation-records.mjs` is the pure
+  module: the key names, each document's validator, `decodeDocument`,
+  `encodeDocument`, and the projections. It is generated into each persona,
+  and `plugins/orchestrator/scripts/lib/continuation-records.mjs` is a byte
+  copy that `tests/orchestrator/test-continuation-records.mjs` holds equal.
+- Each persona's `state.mjs` emits the eight keys last, checks the two flat
+  keys and a duplicated key at read, deletes the companions at the three
+  sites that delete `next_step_*` (`applyNextStepWrite`,
+  `recordVerifyRequest`, `recordPass`), and exports `publicationDigest`
+  and `continuationProjection`. `state.mjs read` adds `_continuation`
+  once any of the keys is present. The orchestrator's does the same for its
+  two keys.
+- `publicationDigest` leaves out all eight keys and hashes each carried
+  unknown key as its parsed scalar beside the known keys; the library's
+  `fingerprintProblem` checks each fingerprint kind's identity fields
+  (critique of 2026-12-06, C1-F1 to C1-F3).
+- No writer emits any of the keys yet.

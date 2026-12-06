@@ -161,6 +161,17 @@
       "requires": []
     },
     {
+      "id": "lib-continuation-records",
+      "source": "files/scripts/lib/continuation-records.mjs",
+      "dest": "scripts/lib/continuation-records.mjs",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "requires": []
+    },
+    {
       "id": "lib-critique-outcome",
       "source": "files/scripts/lib/critique-outcome.mjs",
       "dest": "scripts/lib/critique-outcome.mjs",

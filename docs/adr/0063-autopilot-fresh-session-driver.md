@@ -1559,6 +1559,27 @@ kept the `&`), and their runbooks now follow it too. *Amended 2026-09-29 (S0): [
     approval keys as they were. A plan hash is 64 hex characters, which the
     state scripts' secret scrubber (`[a-fA-F0-9]{32,}`) redacts: a reader
     that scrubs the frontmatter text before it reads the hash loses it. *Amended 2026-09-30 (S2): [history](history/0063-autopilot-fresh-session-driver.md#implementation-note-2026-09-30--s2-orchestrator-schema-12--plan-approval).*
+- **The continuation records (ADR-0074, persona workflow and macro).**
+  Every reader accepts them a release before any writer emits them
+  (ADR-0074 Decision 7, item 2). They sit after every other key, last of
+  all, where an older reader's forward-compat carrier writes keys it does
+  not know. A persona workflow has eight: `next_step_session` (`new |
+  either`) and `next_step_detail`, the next step's companions;
+  `revision`, a whole number of zero or more, absent read as 0;
+  `continue_claim`, the continued-step budget and its claim;
+  `critique_rounds_interactive`; `verify_allowances`; `direction_approval`;
+  and `compose_within_direction`. A macro has `revision` and
+  `continue_claim`. The two flat keys are strict, a value out of form being
+  a read error, and so is any of the keys given twice. Each other key is one
+  JSON document with a version `v`, kept as text in a double-quoted scalar
+  and decoded on demand: a document that does not parse, breaks its shape or
+  carries a newer `v` reads `unreadable`, is never interpreted and never
+  fails the read. A pairing an older writer can break while it carries a key
+  it does not know (a session beside no next step, a detail of another next
+  step, a mark of another approval) reads `stale`, never an error. Every
+  write that replaces or clears `next_step_*` deletes the two companions
+  with them, readable or not; no write that does not own a workflow-scoped
+  record touches it. *Amended 2026-12-07 (ADR-0074 Decision 7, item 2): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-07--the-continuation-records-adr-0074).*
 - **entry-brief rows** for these fields. They are pointer-only and closed-enum,
   with commands synthesized only from the table (the ADR-0045 R0 principle).
 

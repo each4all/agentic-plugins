@@ -267,6 +267,16 @@ re-checked by a later step; the others stay.
    stop, and with them a workflow switched to continuation midway still
    has what its plan approval reads.
 
+   The direction approval is the record `direction_approval`: its id, when
+   it was approved, the decide result it approves (the decide workflow, its
+   synthesis run when one ran, and the digest of the decide note), the
+   digest of what the owner was shown, and the direction in one line. The
+   mark is `compose_within_direction`: when it was recorded, its confidence
+   (`HIGH` or `MEDIUM`; an owner decision is a next step, not a mark), the
+   approval it was judged against, the digest of the plan, and the
+   plan-verify attempt it read, if any. A mark counts only against the
+   approval it names. *Amended 2026-12-07 (the two records): [history](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-07--the-continuation-records-r1-readers).*
+
    Passing both approvals on `HIGH`, as autopilot's ceremony table does
    (`autopilot-mode.md` § Ceremony gates auto-pass), was rejected: autopilot
    proceeds against a macro plan the owner already approved, bound to its
@@ -290,7 +300,9 @@ re-checked by a later step; the others stay.
    known limits listed in the commit and the pull request; a CRITICAL, a
    recurring, peer-contested or veto finding sets `critique-cap`. This
    needs an interactive round count and cap writer, which today exist
-   under autopilot only (new persisted state).
+   under autopilot only (new persisted state). The count is the record
+   `critique_rounds_interactive`: when continuation was first on, the cap,
+   and each counted attempt once, by its id. *Amended 2026-12-07 (the count): [history](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-07--the-continuation-records-r1-readers).*
 2. **Refine** keeps ADR-0073's two-pass budget, its reset rules, its
    final-pass grant and its `refine-cap` gate.
 3. **The chain as a whole** has a budget of continued steps per workflow,
@@ -309,6 +321,17 @@ re-checked by a later step; the others stay.
    counting attempt, a new comparison) are all what they were before it
    also stops (no progress). Retries and waits inside a step keep their own
    bounds (a peer's timeout, a settle's retry, the landing's CI bound).
+   The budget and its claim are the record `continue_claim`: the budget's
+   limit, the steps used, and when and by whom it was opened (the default,
+   or the owner's command); the claim held, if any, with its id, its
+   transition, the revision it was taken at, its executor (host, session,
+   process and the process's fingerprint, of a kind a reader knows and with
+   that kind's identity fields, or the record reads unreadable) and what the
+   step found before
+   it (the next step, the tree and the review evidence's digest, which the
+   no-progress rule compares); and how the last claim ended (`done`,
+   `stopped` or `abandoned`). The workflow's revision is the flat key
+   `revision`, a whole number, read as 0 when absent. *Amended 2026-12-07 (the reservation and the revision): [history](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-07--the-continuation-records-r1-readers).*
 4. **CI** gets no automatic fix loop: a red check stops (Decision 2,
    item 4). The proposal names the failing job and, when the failure is in
    the change's own tests, `/engineer:refine` with it.
@@ -336,6 +359,11 @@ re-checked by a later step; the others stay.
    An exit 10 for any other reason stops. The binding is never widened to
    "same-class" fixes, and the chain never runs `review-binding-accept`,
    which stays the owner's exit.
+   The allowance is the record `verify_allowances`: one entry per change
+   (its base and tree), reserved before the verification launches and
+   marked used with its attempt, so a step interrupted between the two is
+   found and reconciled. It holds at most 50 entries within the record's
+   size bound, and a full list stops the chain. *Amended 2026-12-07 (the allowance): [history](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-07--the-continuation-records-r1-readers).*
 6. **Refine sweeps before it verifies.** A refine pass searches for the
    other sites of each pattern it fixes (the copies, the mirror direction,
    the sibling readers) before its refine-verify, so the patch the peer
@@ -385,6 +413,18 @@ principle 2).
    stage run as a background task resumes on its notification in the same
    session. This also gives a direct Codex verb skill a gate check at its
    boundary (docket C199, item 3, names the missing one before it).
+   The typed arguments are the record `next_step_detail`, written by the
+   write that records `next_step_*`: the next step it describes, the
+   session advice, when it was written, the arguments (a profile the
+   persona declares for the verb; a decision size and a request for decide;
+   a request or a target for any verb; none for a next step that is not a
+   verb), the rationale when the step is `done` (the close reason of
+   item 3), and the digest of the workflow as that write left it. It is
+   fresh only while the next step and that digest both match, so any later
+   write that changes the workflow, by a writer of any version, makes it
+   stale; a snapshot, the fields every write stamps and the continuation
+   records themselves (the revision, the claim, the counters, the
+   allowances, the approvals) do not count as a change. The check stops on a stale or unreadable one. *Amended 2026-12-07 (the typed arguments): [history](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-07--the-continuation-records-r1-readers).*
 3. **The close is explicit, with its own transitions.** Under continuation
    a verb's terminal marker does not end the chain, and neither host's Stop
    hook dispatches anything. After Phase 7 the chain archives the workflow
@@ -499,6 +539,8 @@ The Active Next-Action Proposal gains a seventh field:
    counts, and the footer says so when the two could differ. A workflow or
    projection without the field (written by an older release) renders as
    today. Machine consumers keep reading the closed enum, never the prose.
+   `next_step_session` counts only beside a fresh `next_step_detail` that
+   records the same value; alone, it reads stale. *Amended 2026-12-07 (the session field): [history](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-07--the-continuation-records-r1-readers).*
 
 ### 7. Scope, rollout and the ADRs this changes
 
@@ -565,10 +607,13 @@ These are mechanics; the invariants above bind them.
   effective push URL and to `gh`'s repository.
 - The closed sets of `continue-check`'s reasons and transitions, and its
   JSON shape.
-- The continued-step budget's default, and the form of its reservation.
-- The workflow revision field and which writers check it.
-- The shape of the direction approval and the "within direction" mark,
-  and how the approval is bound to the decide result.
+- The continued-step budget's default (the form of its reservation is
+  Decision 4, item 3's).
+- Which writers check the workflow revision (the field is Decision 4,
+  item 3's).
+- *Amended 2026-12-07: the shape of the direction approval and the
+  "within direction" mark, and how the approval is bound to the decide
+  result, are settled in Decision 3, item 2; [history](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-07--the-continuation-records-r1-readers).*
 - The helper's continuation mode and merge subcommand, and the standalone
   mode for a deliverable outside a macro.
 - How a release-please pull request and an ADR decision change are
@@ -651,4 +696,6 @@ These are mechanics; the invariants above bind them.
 
 ## History
 
-None yet.
+The records behind this decision, in [the history file](history/0074-interactive-continuation-and-session-advice.md):
+
+- 2026-12-07, amendment: [the continuation records (R1, readers)](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-07--the-continuation-records-r1-readers)
