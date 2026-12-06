@@ -97,7 +97,14 @@ interactive use stays true: this ADR changes none of its decisions.
    - when no revision is left to apply and only a re-critique is needed (a
      designer finding the owner accepted, which counts as closed only after a
      re-critique with it deferred converges, Decision 2), the pass is that
-     re-critique alone, settled like any pass.
+     re-critique alone, settled like any pass. It has no batch: it is opened
+     as re-critique-only, skips Decision 6's confirmation and goes straight
+     to its verification, and its settle records whether the re-critique
+     converged. That record is the designer's convergence evidence, which the
+     completion predicate still requires (item 4): a run whose last settled
+     pass is a re-critique that did not converge does not complete on it. A
+     pass that has a batch records no convergence of its own. *Amended
+     2026-12-06 (K-2): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-06--the-refine-run-record-and-the-re-critique-only-pass-s2-k-2).*
 2. **A refine run** is one standalone `/<persona>:refine`, or one refine
    phase of a `/<persona>:start` lifecycle. Each refine run, each pass and
    each pending batch has a stable identity, recorded durably and
@@ -105,15 +112,60 @@ interactive use stays true: this ADR changes none of its decisions.
    entries, with the run's pass count, its count of batches rejected
    entirely, and whether its final-pass grant (Decision 3) is open or spent.
    These are read from that record, never from the agent's memory, so they
-   survive a resume.
+   survive a resume. The record is the workflow's own: its `refine_runs`
+   field, beside its review attempts. A run's id is `rr-<UTC time>-<hex>`,
+   and a pass's is the run's id with `.p<n>`. Neither is derived from an
+   attempt or from a text directory.
+   - A pass is opened before its batch's first edit, and keeps its id until
+     it is settled or rolled back. Opening again while it is open returns
+     it, so a resume opens nothing new. No pass opens while an owner gate is
+     pending, nor past the budget without the final-pass grant. Every write
+     that acts on the open run names that run, so a delayed or replayed call
+     never opens a pass in, or ends, a newer run.
+   - A pass settles once, keyed on its id. Its evidence is the review
+     attempt that counts, attached to it: a closed refine-verify attempt of
+     the refine phase that is a completed synthesis, begun after the pass
+     opened and listed after the last attempt the review record held when it
+     opened. A run that launched counts with a usable answer (`passed`,
+     `concerns` or `conflict`), or `unavailable` when its peer was never
+     reached (its CLI not found, or not logged in), so the synthesis was
+     made locally. An attempt for which no run launched counts only when its
+     reason says a local-only synthesis was made: `local-only` or
+     `privacy-gate` (`skipped`), or `peer-unavailable` (`unavailable`, the
+     peer not found before any run); a skip with no reason given, or the
+     owner's, does not. The step that settles a pass requires its synthesis
+     note either way. A run that launched and then failed otherwise leaves
+     the pass open, and its synthesis is retried on the same edits. No pass
+     opens while the review attempts cannot be read, since none could be
+     recorded to settle it. An attempt is the evidence of one pass only. So
+     a rerun of the settle, a resumed settle, or a local-only retry from a
+     fresh text directory, whose new attempt is offered for the same pass,
+     counts nothing more.
+   - The pass is settled before the step that settles its review releases
+     what it kept (its text directory, with the run's result and the
+     subject, and its operation directory) or makes any terminal write. An
+     interruption between the two then leaves the pass open with its inputs,
+     never a closed attempt beside an open pass whose inputs are gone.
+   - The pass count is the number of settled passes. The final-pass grant is
+     opened and spent as Decision 3 says, and a run ends once, `complete` or
+     `incomplete`, with no pass open. Only refine's dedicated `refine-cap`
+     writer opens the grant or ends a run `incomplete`.
+
+   *Amended 2026-12-06 (where the record is kept): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-06--the-refine-run-record-and-the-re-critique-only-pass-s2-k-2).*
 3. **Reset.** A new refine run starts at zero. A resume of the same run
    resets nothing. While a gate this decision sets is pending, no new refine
    run of that workflow starts: the gate is resolved first. A new budget
    starts only when refine is reached again through a new critique, after
    Decision 3's exit (c) took the workflow elsewhere (a route to decide or
    investigate, then compose and critique again): the owner chose that at
-   the gate. A refine run that started before this decision shipped has no
-   recorded count: its first pass settled under this decision is its pass 1.
+   the gate. A start while a refine run is open resumes it; a start after a
+   run ended incomplete opens a new run only once a critique begun after
+   that end has closed with a completed synthesis. A refine run that started
+   before this decision shipped has no recorded count: its first pass
+   settled under this decision is its pass 1, and a refine-verify attempt
+   begun before that pass opened is not its evidence. *Amended 2026-12-06
+   (the record's reset rules):
+   [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-06--the-refine-run-record-and-the-re-critique-only-pass-s2-k-2).*
 4. **Completion.** A refine run completes, at any pass, only when the
    *completion predicate* holds: no blocker and no deferrable finding
    (Decision 2) is open, or every deferrable finding open has been written to
@@ -134,7 +186,9 @@ interactive use stays true: this ADR changes none of its decisions.
    hosts, in all three personas. Under an autopilot run (Claude only, and only
    the engineer, the one persona with `dispatch_target`), refine behaves as it
    does today, `refine-cap` is never set, and the bound is ADR-0063
-   § Critique convergence with ADR-0072 Decision 2.
+   § Critique convergence with ADR-0072 Decision 2. Every writer of the
+   refine-run record (item 2) is inert there and writes nothing. *Amended
+   2026-12-06 (the record's writers): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-06--the-refine-run-record-and-the-re-critique-only-pass-s2-k-2).*
 
 ### 2. At the budget, open findings are blockers or deferrable
 
@@ -334,7 +388,10 @@ shows a table with, for each finding: its id and severity; fix or limit, with
 the Decision 4 classification and its evidence; the change made; the
 before→after of every non-trivial change (unit economics, a gate-relevant
 claim, a primary flow, a shared component, a non-trivial diff); and its gate
-impact. The table names rows that depend on one another.
+impact. The table names rows that depend on one another. A re-critique-only
+pass (Decision 1 item 1) has no batch and no table: it skips this
+confirmation and goes straight to its verification. *Amended 2026-12-06
+(K-2): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-06--the-refine-run-record-and-the-re-critique-only-pass-s2-k-2).*
 
 The owner accepts the batch or rejects rows. Rejecting a row is a rollback:
 
@@ -422,8 +479,6 @@ implements this decision:
 
 These are mechanics; the invariants above bind them.
 
-- Where the refine-run and pass identities and the count are recorded (a
-  workflow field or the review attempts), and their exact shape.
 - The structured record of code limits: an extension of the critique outcome's
   `deferred_at_cap` or a sibling record, and the commit body heading it uses.
 - The gate's clear flags (for example a grant of the final pass) and their
@@ -511,4 +566,6 @@ These are mechanics; the invariants above bind them.
 
 ## History
 
-None yet.
+The records behind this decision, in [the history file](history/0073-bounded-interactive-refine.md):
+
+- 2026-12-06, amendment: [the refine-run record and the re-critique-only pass (S2, K-2)](history/0073-bounded-interactive-refine.md#amendment-2026-12-06--the-refine-run-record-and-the-re-critique-only-pass-s2-k-2)

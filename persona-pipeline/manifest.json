@@ -150,6 +150,17 @@
       "requires": []
     },
     {
+      "id": "lib-refine-runs",
+      "source": "files/scripts/lib/refine-runs.mjs",
+      "dest": "scripts/lib/refine-runs.mjs",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "requires": []
+    },
+    {
       "id": "lib-critique-outcome",
       "source": "files/scripts/lib/critique-outcome.mjs",
       "dest": "scripts/lib/critique-outcome.mjs",
