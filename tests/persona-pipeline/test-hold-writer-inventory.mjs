@@ -435,6 +435,9 @@ const LOCK_SITES = {
   openCritiqueScope: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   closeCritiqueScope: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   recordRefineScope: { calls: 1, writers: ['LANE_WRITERS.plain'] },
+  // ADR-0073 Decision 1 — the refine-run record: plain, inside the verb's
+  // open operation.
+  writeRefineRun: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   setAwaitingOwner: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   clearAwaitingOwner: { calls: 1, writers: ['writerOf(operation)'] },
   recordVerifyRequest: { calls: 1, writers: ['writerOf(operation)'] },
@@ -464,12 +467,13 @@ const WRITER_SUBCOMMANDS = [
   'record-refine-file', 'set-parent-writeback-marker', 'clear-parent-writeback-marker', 'set-terminal', 'awaiting-owner-set',
   'awaiting-owner-clear', 'consensus-task', 'critique-scope', 'critique-close', 'refine-record', 'finish-verb', 'verify-batch-start',
   'verify-batch-restart', 'verify-result', 'verify-batch-end', 'verify-pass', 'archive', 'detach-archive', 'stop-archive',
-  'review-attempt-supersede', 'review-accept', 'review-binding-accept', 'review-binding-record',
+  'review-attempt-supersede', 'review-accept', 'review-binding-accept', 'review-binding-record', 'refine-run',
 ];
 const READER_SUBCOMMANDS = [
   'find-active', 'resolve-workflow', 'list-workflows', 'dispatch-selection', 'read', 'review-status', 'ensemble-verdict',
   'consensus-proposal', 'autopilot-preflight', 'critique-cap-check', 'critique-outcome-check', 'critique-outcome', 'verify-request-check', 'verify-results', 'verify-capability', 'hold-capability', 'content-digest',
   'diagnose-redundancy', 'check-clean-baseline', 'state-root', 'shared-creation', 'review-attempts', 'review-gate', 'review-compare-landed',
+  'refine-run-status',
   // ADR-0059 Decisions 9 and 10 — the runbook directories: each makes,
   // releases or lists a directory under TMPDIR and writes no workflow.
   'tmpdir-make', 'tmpdir-release', 'tmpdir-list',
@@ -493,7 +497,7 @@ const IMPORTS = {
 
 // Every mention of withFileLock in state.mjs: its definition, the calls above
 // and the comments and messages that name it.
-const WITH_FILE_LOCK_MENTIONS = 63;
+const WITH_FILE_LOCK_MENTIONS = 64;
 
 const FUNCTION_RE = /^(?:export )?(?:async )?function (\w+)/gm;
 

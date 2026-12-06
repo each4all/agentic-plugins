@@ -101,6 +101,15 @@ fi
 # there is nothing to settle.
 REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
 ACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
+# With a workflow to settle in, the pass's synthesis résumé must be there
+# (strict UTF-8, no NUL, not blank), as a finalize requires it: with no run,
+# or a run whose peer was never reached, the synthesis made locally is the
+# pass's only evidence, so a directory that is gone or was released settles
+# nothing.
+if [ -n "$ACTIVE" ]; then
+  node -e 'let t;try{t=new TextDecoder("utf-8",{fatal:true}).decode(require("fs").readFileSync(process.argv[1]))}catch{process.exit(1)}process.exit(t.includes("\0")||t.trim()===""?1:0)' "$TEXT_DIR/summary.txt" \
+    || { echo "✗ summary.txt in TEXT_DIR ($TEXT_DIR) is missing, blank or not UTF-8 text: a pass settles only on a synthesis it records; write it with the file tool first. Nothing was settled." >&2; exit 1; }
+fi
 if [ -z "$ACTIVE" ]; then
   echo "No active workflow on this branch: no review attempt to settle." >&2
 elif [ -n "$DISPATCH_DIR" ]; then

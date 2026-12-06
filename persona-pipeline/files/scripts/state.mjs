@@ -121,6 +121,17 @@ import {
 } from './lib/review-attempts.mjs';
 import { carryBudget, compareCommitted, compareLanded, otherChangeAttempts, projectedTree } from './lib/change-identity.mjs';
 import {
+  REFINE_RUNS_KEY,
+  RefineRunError,
+  attemptBegan,
+  completedSynthesis,
+  endRun as endRefineRun,
+  openPass as openRefinePass,
+  projectRefineRuns,
+  settlePass as settleRefinePass,
+  startRun as startRefineRun,
+} from './lib/refine-runs.mjs';
+import {
   HOLD_PERSONA_CAPABILITY,
   HOLDS_PROTOCOL,
   OPERATION_ID_RE,
@@ -2936,6 +2947,12 @@ function frontmatterKeyOrder() {
   // here, decoded on demand: one this reader cannot use reads unknown, and the
   // workflow stays readable.
   if (capabilityOn('dispatch_target')) order.push(CRITIQUE_OUTCOME_KEY);
+  // ADR-0073 Decision 1 (implementation note of 2026-12-06) — the refine-run
+  // record: the JSON text of one document in a double-quoted scalar, last of
+  // all, for the same carrier reason (lib/refine-runs.mjs). Text here,
+  // decoded on demand: one this reader cannot use reads unreadable, is never
+  // overwritten, and the workflow stays readable.
+  order.push(REFINE_RUNS_KEY);
   keyOrderCache = Object.freeze(order);
   return keyOrderCache;
 }
@@ -6195,6 +6212,103 @@ export async function recordRefineScope({ workflowPath, repoRoot, targets, now =
     }
     return { recorded: true, ...done.attempt, verify: { mode: verify.mode, reason: verify.reason } };
   }, { env, ...(host === undefined ? {} : { host: validHost(host) }), writer: LANE_WRITERS.plain });
+}
+
+/**
+ * ADR-0073 Decision 1 (implementation note of 2026-12-06) — one write of the
+ * refine-run record: `start` (or resume) a run, open its next pass
+ * (`pass-open`), settle a pass once with its review attempt as evidence
+ * (`pass-settle`), or end the run `complete` (`end`). Under an autopilot run
+ * every action is inert and writes nothing (Decision 1, item 6). The
+ * final-pass grant and an `incomplete` end are refine's dedicated
+ * `refine-cap` writer's (lib/refine-runs.mjs grantFinalPass and endRun), so
+ * this generic writer refuses `incomplete` and an end while that gate is
+ * pending. A record this reader cannot use is never overwritten.
+ */
+export const REFINE_RUN_ACTIONS = Object.freeze(['start', 'pass-open', 'pass-settle', 'end']);
+// The review types a critique dispatches (ensemble-protocol.md: Review for the
+// default profile, Adversarial-scan for full-codebase).
+const CRITIQUE_REVIEW_TYPES = new Set(['review', 'adversarial-scan']);
+export async function writeRefineRun({
+  workflowPath, action, passId = undefined, attemptId = undefined, recritiqueOnly = false,
+  converged = undefined, state = undefined, runId = undefined, host = undefined, env = process.env, now = new Date(),
+}) {
+  if (!REFINE_RUN_ACTIONS.includes(action)) throw new Error(`refine-run: --action must be one of ${REFINE_RUN_ACTIONS.join(', ')} (got ${JSON.stringify(action)})`);
+  if (action === 'pass-settle' && (passId === undefined || attemptId === undefined)) throw new Error('refine-run --action pass-settle needs --pass-id and --attempt-id');
+  if ((action === 'pass-open' || action === 'end') && runId === undefined) throw new Error(`refine-run --action ${action} needs --run-id, the id start printed`);
+  if (action === 'end' && state !== 'complete') {
+    throw new Error(`refine-run --action end takes --state complete only (got ${JSON.stringify(state)}): a run ends incomplete only at refine's dedicated refine-cap clear, exit (c) (ADR-0073 Decision 3)`);
+  }
+  // One host for the autopilot test and the lock: the one named, else the
+  // lock's own default (AGENTIC_HOST, else claude).
+  const writerHost = validHost(host === undefined ? (env.AGENTIC_HOST || 'claude') : host);
+  if (autopilotMode({ env, host: writerHost }).active) {
+    return { inert: true, action, reason: `an autopilot run (AGENTIC_AUTOPILOT=${env.AGENTIC_AUTOPILOT}): the refine budget is interactive only, and its bound here is ADR-0063 § Critique convergence (ADR-0073 Decision 1, item 6); nothing was written` };
+  }
+  return withFileLock(workflowPath, async (ownership) => {
+    const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+    const nowIso = isoUtc(now);
+    const ownerGate = frontmatter.awaiting_owner_gate ?? null;
+    // The review attempts, the record's evidence. A document this reader
+    // cannot use (malformed, or a later version) is no empty list: no pass
+    // opens before edits that no attempt could be recorded to settle.
+    const review = decodeReviewAttempts(frontmatter[REVIEW_ATTEMPTS_KEY]);
+    const reviewUnusable = review.state === 'later-version' || review.state === 'unreadable';
+    const listed = review.doc?.attempts ?? [];
+    const unusable = (what) => new RefineRunError(`the review attempts cannot be read (${review.diagnostic}): ${what}; nothing was written`, 'review-unreadable');
+    const raw = frontmatter[REFINE_RUNS_KEY];
+    let out;
+    try {
+      if (action === 'start') {
+        // A critique since `iso`: an attempt of the critique phase that began
+        // after it (in a later second: a tie orders nothing) and closed with
+        // a completed synthesis. One begun before the end, or whose run
+        // failed, has not brought refine back, nor has another review type
+        // recorded under the critique phase.
+        const critiqueSince = (iso) => {
+          if (reviewUnusable) throw unusable('no critique since the last run ended can be read');
+          return listed.some((a) => a?.phase === 'critique' && CRITIQUE_REVIEW_TYPES.has(a?.type) && completedSynthesis(a)
+            && attemptBegan(a) !== null && Date.parse(attemptBegan(a)) > Date.parse(iso));
+        };
+        out = startRefineRun(raw, { now: nowIso, ownerGate, critiqueSince });
+      } else if (action === 'pass-open') {
+        if (reviewUnusable) throw unusable('no pass opens, since no attempt could be recorded to settle it');
+        const afterAttempt = typeof listed.at(-1)?.id === 'string' ? listed.at(-1).id : null;
+        out = openRefinePass(raw, { runId, now: nowIso, recritiqueOnly, ownerGate, afterAttempt });
+      } else if (action === 'pass-settle') {
+        const attempt = listed.find((a) => a?.id === attemptId) ?? null;
+        try {
+          out = settleRefinePass(raw, { passId, attemptId, attempt, attemptOrder: listed.map((a) => a?.id), converged, now: nowIso });
+        } catch (err) {
+          // A pass already settled answers from its own record; any other
+          // settle needs the evidence the unreadable document holds.
+          if (reviewUnusable && err instanceof RefineRunError && err.code === 'no-attempt') throw unusable(`attempt ${attemptId} cannot be found`);
+          throw err;
+        }
+      } else {
+        if (ownerGate === 'refine-cap') {
+          throw new RefineRunError('the owner gate refine-cap is pending: only its dedicated clear ends this run (ADR-0073 Decision 3)', 'gate-pending');
+        }
+        out = endRefineRun(raw, { runId, state, now: nowIso, ownerGate });
+      }
+    } catch (err) {
+      if (err instanceof RefineRunError) throw new Error(`refine-run ${action}: ${err.message}`);
+      throw err;
+    }
+    const { raw: written, changed, ...result } = out;
+    if (changed) {
+      frontmatter[REFINE_RUNS_KEY] = written;
+      frontmatter.updated_at = nowIso;
+      await writeWorkflow(workflowPath, frontmatter, body, ownership);
+    }
+    return { action, changed, ...result };
+  }, { env, host: writerHost, writer: LANE_WRITERS.plain });
+}
+
+/** Read-only: the refine-run record as a reader sees it (lib/refine-runs.mjs). */
+export async function readRefineRuns({ workflowPath }) {
+  const { frontmatter } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+  return projectRefineRuns(frontmatter[REFINE_RUNS_KEY]);
 }
 
 /** Read-only: what the review ledger says, or `{ ledger: false }`. */
@@ -9957,6 +10071,23 @@ function cliPrintHelp() {
       '    only when the next critique would be. Records nothing without a',
       '    readable review ledger or a readable checkout on the workflow\'s branch.',
       '',
+      '  refine-run --workflow-path <path> --action start|pass-open|pass-settle|end',
+      '             [--run-id <id>] [--pass-id <id> --attempt-id <id>] [--recritique-only true|false]',
+      '             [--converged true|false] [--state complete] [--host <host>]',
+      '    ADR-0073 Decision 1 — the refine-run record. start opens a run or',
+      '    resumes the open one and prints its id; pass-open and end name it',
+      '    (--run-id). pass-open opens its next pass before the batch\'s',
+      '    first edit (or returns the open one), refused while an owner gate is',
+      '    pending or past the budget of 2 without the final-pass grant;',
+      '    pass-settle settles a pass once, keyed on its id, with a closed',
+      '    refine-verify attempt as evidence (--converged for a re-critique-only',
+      '    pass); end --state complete ends the open run. Prints JSON; inert under',
+      '    an autopilot run. An incomplete end and the grant are refine-cap\'s.',
+      '',
+      '  refine-run-status --workflow-path <path>',
+      '    Read-only (ADR-0073 Decision 1). The refine-run record as JSON {state,',
+      '    open_run, last_ended, runs}.',
+      '',
       '  review-status --workflow-path <path>',
       '    Read-only (C120). The review ledger as JSON {ledger, carry, recurring,',
       '    left_open, findings, ...}, or {ledger: false}.',
@@ -10712,6 +10843,30 @@ async function cliRun(subcommand, flags) {
           host: flags.host,
         });
         process.stdout.write(`${JSON.stringify(attempt, null, 2)}\n`);
+        return 0;
+      }
+
+      case 'refine-run': {
+        cliRequire(flags, ['workflow-path', 'action']);
+        if (flags.host !== undefined) validateHost(flags.host);
+        const out = await writeRefineRun({
+          workflowPath: flags['workflow-path'],
+          action: flags.action,
+          passId: flags['pass-id'],
+          attemptId: flags['attempt-id'],
+          recritiqueOnly: cliBoolean(flags, 'recritique-only', false),
+          converged: cliBoolean(flags, 'converged', undefined),
+          state: flags.state,
+          runId: flags['run-id'],
+          host: flags.host,
+        });
+        process.stdout.write(`${JSON.stringify(out)}\n`);
+        return 0;
+      }
+
+      case 'refine-run-status': {
+        cliRequire(flags, ['workflow-path']);
+        process.stdout.write(`${JSON.stringify(await readRefineRuns({ workflowPath: flags['workflow-path'] }))}\n`);
         return 0;
       }
 

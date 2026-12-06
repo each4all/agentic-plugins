@@ -6,7 +6,7 @@
 // written as the runner writes it. Each case reads the workflow file.
 
 import { describe, it } from 'node:test';
-import { deepStrictEqual, ok, rejects, strictEqual } from 'node:assert/strict';
+import { deepStrictEqual, match, notStrictEqual, ok, rejects, strictEqual } from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -939,6 +939,14 @@ for (const persona of personasFor('scripts/lib/review-attempts.mjs')) {
             const dispatchDir = made.stdout.trim();
             ok(existsSync(dispatchDir), dispatchDir);
             const script = fill(await blockOf(verb), { TEXT_DIR: textDir, DISPATCH_DIR: '', DISPATCH_TEXT_DIR: dispatchDir, VERDICT: '', ENSEMBLE_TYPE: type, NO_RUN_REASON: 'peer-unavailable' });
+            // With no run, the local synthesis is the only evidence: no résumé
+            // written (or a directory gone), nothing is settled.
+            const refused = runBlock(script, ctx.repoRoot);
+            notStrictEqual(refused.status, 0);
+            match(refused.stderr, /summary\.txt in TEXT_DIR .* is missing, blank or not UTF-8 text/);
+            strictEqual((await view(ctx.workflowPath)).attempts.length, 0);
+            await writeFile(join(textDir, 'summary.txt'), 'local only: the peer was not found\n');
+            await writeFile(join(laterDir, 'summary.txt'), 'local only by design\n');
             for (let i = 0; i < 2; i++) {
               const r = runBlock(script, ctx.repoRoot);
               strictEqual(r.status, 0, r.stderr);
@@ -1026,6 +1034,7 @@ for (const persona of personasFor('scripts/lib/review-attempts.mjs')) {
         strictEqual(await readFile(ctx.workflowPath, 'utf8'), before, 'nothing was written');
         const textDir = await mkdtemp(join(tmpdir(), 'review-settle-'));
         try {
+          await writeFile(join(textDir, 'summary.txt'), 'the owner chose no review\n');
           const r = runBlock(fill(await blockOf('critique'), { TEXT_DIR: textDir, DISPATCH_DIR: '', VERDICT: '', ENSEMBLE_TYPE: 'adversarial-scan', NO_RUN_REASON: 'owner-skip' }), ctx.repoRoot);
           strictEqual(r.status, 0, r.stderr);
           const v = await view(ctx.workflowPath);
@@ -1101,11 +1110,28 @@ for (const persona of personasFor('scripts/lib/review-attempts.mjs')) {
             ok(rule.test(r.stderr), r.stderr);
             ok(/nothing was settled/.test(r.stderr), r.stderr);
           }
+          // A launched run's settle needs the synthesis résumé too: one whose
+          // peer was never reached counts on the synthesis made locally.
+          const blank = await mkdtemp(join(tmpdir(), 'review-settle-'));
+          try {
+            await writeFile(join(blank, 'summary.txt'), '   \n');
+            for (const script of [
+              fill(await blockOf('critique'), { TEXT_DIR: blank, DISPATCH_DIR: dispatchDir, VERDICT: 'agreed', ENSEMBLE_TYPE: 'review', NO_RUN_REASON: '' }),
+              fill(await passBlockOf(), { TEXT_DIR: blank, DISPATCH_DIR: dispatchDir, VERDICT: 'resolved', NO_RUN_REASON: '', HOST: 'codex' }),
+            ]) {
+              const r = runBlock(script, ctx.repoRoot);
+              strictEqual(r.status, 1, r.stderr);
+              match(r.stderr, /summary\.txt in TEXT_DIR .* is missing, blank or not UTF-8 text/);
+            }
+          } finally {
+            await rm(blank, { recursive: true, force: true });
+          }
           strictEqual(await readFile(ctx.workflowPath, 'utf8'), before, 'nothing was written');
           // Only a value that opens as its placeholder does is unfilled: a
           // real directory holding "<" further on settles.
           const angled = await mkdtemp(join(tmpdir(), 'review<settle-'));
           try {
+            await writeFile(join(angled, 'summary.txt'), 'the synthesis\n');
             const r = runBlock(fill(await blockOf('critique'), { TEXT_DIR: angled, DISPATCH_DIR: '', VERDICT: '', ENSEMBLE_TYPE: 'review', NO_RUN_REASON: 'local-only' }), ctx.repoRoot);
             strictEqual(r.status, 0, r.stderr);
             deepStrictEqual((await view(ctx.workflowPath)).attempts.map((a) => [a.type, a.outcome, a.reason]), [['review', 'skipped', 'local-only']]);
@@ -1183,6 +1209,7 @@ for (const persona of personasFor('scripts/lib/review-attempts.mjs')) {
           // No run of phase refine is left open, so a later settle that names
           // none (a local-only refine) records its outcome.
           const text3 = await dir('refine-pass-text-');
+          await writeFile(join(text3, 'summary.txt'), 'local only by design\n');
           r = runBlock(fill(await blockOf('refine'), { TEXT_DIR: text3, DISPATCH_DIR: '', VERDICT: '', ENSEMBLE_TYPE: 'refine-verify', NO_RUN_REASON: 'local-only' }), ctx.repoRoot);
           strictEqual(r.status, 0, r.stderr);
           strictEqual((await view(ctx.workflowPath)).attempts.length, 3);
@@ -1204,9 +1231,15 @@ for (const persona of personasFor('scripts/lib/review-attempts.mjs')) {
           // Pass 1: the peer was not found, so no run launched; the pass
           // settle records it before the loop goes back.
           const text1 = await dir('refine-pass-text-');
-          await writeFile(join(text1, 'summary.txt'), 'pass 1: local only, the peer was not found\n');
           const pass1 = fill(await passBlockOf(), { TEXT_DIR: text1, DISPATCH_DIR: '', VERDICT: '', NO_RUN_REASON: 'peer-unavailable', HOST: 'codex' });
+          // With no run, the local synthesis is the pass's only evidence: no
+          // résumé written (or a directory gone), nothing is settled.
           let r = runBlock(pass1, ctx.repoRoot);
+          notStrictEqual(r.status, 0);
+          match(r.stderr, /summary\.txt in TEXT_DIR .* is missing, blank or not UTF-8 text/);
+          strictEqual((await view(ctx.workflowPath)).attempts.length, 0);
+          await writeFile(join(text1, 'summary.txt'), 'pass 1: local only, the peer was not found\n');
+          r = runBlock(pass1, ctx.repoRoot);
           strictEqual(r.status, 0, r.stderr);
           // Pass 2: the privacy gate held, so again no run; the pass settle.
           const text2 = await dir('refine-pass-text-');
