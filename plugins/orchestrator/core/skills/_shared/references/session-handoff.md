@@ -131,8 +131,8 @@ The input is a JSON object, `advice.json`, with these keys:
 A context reading and `chainContinues` are refused in the file. The command
 and the reasons are text, so they reach `state.mjs` as a file written with
 the file-writing tool, never on the command line (ADR-0059, amendment of
-2026-10-10), into a private text directory this block makes and marks
-(ADR-0059 Decision 9); note the path it prints. Fill `<plugin-root>` with
+2026-10-10), into a private text directory. Step 1, this block, makes and
+marks it (ADR-0059 Decision 9); note the path it prints. Fill `<plugin-root>` with
 this plugin's installed root, the path you read this reference from, cut
 before its `/core/skills/` directory:
 
@@ -182,8 +182,8 @@ esac
 printf '%s\n' "$MADE_DIR"
 ```
 
-Write `advice.json` there, then run this block with `--host` set to the
-host you run on (`claude` or `codex`). It prints the field's two lines,
+Step 2: with your file-writing tool, write `advice.json` in the directory
+from step 1, then run this block with `--host` set to the host you run on (`claude` or `codex`). It prints the field's two lines,
 whose text the proposal carries, aligned as its template, and releases the directory. A refused
 input stops it with the directory kept: fix `advice.json` and run it again.
 Run only this block again, never a block before it whose write succeeded. A
@@ -191,7 +191,7 @@ Run only this block again, never a block before it whose write succeeded. A
 field by the rules above.
 
 ```bash
-TEXT_DIR='<the directory holding advice.json>'
+TEXT_DIR='<directory from step 1>'
 case "$TEXT_DIR" in
   ''|'<'*) echo "✗ TEXT_DIR is empty or not filled in; nothing was computed." >&2; exit 1 ;;
 esac
