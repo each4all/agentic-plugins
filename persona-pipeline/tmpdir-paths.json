@@ -1005,6 +1005,31 @@
     },
     {
       "templates": [
+        "regions/routing-proposal.md"
+      ],
+      "blocks": {
+        "release": "^TEXT_DIR='<the directory holding advice.json>'$"
+      },
+      "directories": [
+        {
+          "variable": "TEXT_DIR",
+          "made": "step",
+          "consumers": [
+            "release"
+          ],
+          "release": {
+            "block": "release",
+            "at": "end"
+          },
+          "paths": {
+            "the advice is printed (session-advice, which reads advice.json), or the state.mjs predates the subcommand": "release",
+            "the input refused, state.mjs unreadable, or TEXT_DIR left unfilled": "keep: the rerun of this block reads advice.json"
+          }
+        }
+      ]
+    },
+    {
+      "templates": [
         "regions/skill-peer-now-label.md"
       ],
       "blocks": {
@@ -1399,6 +1424,31 @@
             "the writeback block exits before the writeback (a missing carried file, no mark file, a check that did not pass, no active child, an admission gone)": "keep: its message names what is left; the mark file or the admission id stays readable for that cleanup",
             "the writeback is refused or fails": "keep: the cleanup its leftover lines name reads the admission id and the mark file",
             "the writeback landed, but the withdrawal did not show who holds the mark, or the admission release failed": "keep: the block exits 1 and names each leftover with its id; recovery is that cleanup, never a rerun of the block"
+          }
+        }
+      ]
+    },
+    {
+      "files": [
+        "plugins/orchestrator/core/skills/_shared/references/session-handoff.md"
+      ],
+      "blocks": {
+        "release": "^TEXT_DIR='<the directory holding advice.json>'$"
+      },
+      "directories": [
+        {
+          "variable": "TEXT_DIR",
+          "made": "step",
+          "consumers": [
+            "release"
+          ],
+          "release": {
+            "block": "release",
+            "at": "end"
+          },
+          "paths": {
+            "the advice is printed (session-advice, which reads advice.json), or the state.mjs predates the subcommand": "release",
+            "the input refused, state.mjs unreadable, or TEXT_DIR left unfilled": "keep: the rerun of this block reads advice.json"
           }
         }
       ]

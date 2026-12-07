@@ -98,3 +98,6 @@ branch context" and never recommends a fresh session (ADR-0018 §sub-2); the
 path-targeted terminal sidecar renders the footer as on a branch, its
 continue-vs-fresh advice included. Wiring details:
 `core/skills/_shared/references/session-handoff.md`.
+
+After the footer, state the step that follows, the owner's save and commit,
+with its `session` field (`entry-routing-contract.md` § Session advice).

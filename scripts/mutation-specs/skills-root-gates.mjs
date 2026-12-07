@@ -277,7 +277,7 @@ export const MUTATIONS = [
     why: 'T5 site 3 (shared references) — the canonical section gone from a core/skills copy',
   },
   {
-    id: 'B5', tests: [G2], killed_by: /^engineer: every six-field block is canonical/,
+    id: 'B5', tests: [G2], killed_by: /^engineer: every seven-field block is canonical/,
     prepare: (c, t) => {
       mixed(t, c);
       t.applyEdit(c, {
@@ -318,7 +318,7 @@ export const MUTATIONS = [
     why: 'T5 site 1 (pinned implicit-terminal paths) — defect in a file at the CONVENTIONAL root must be reported',
   },
   {
-    id: 'B9', tests: [G2], killed_by: /^designer: every six-field block is canonical/,
+    id: 'B9', tests: [G2], killed_by: /^designer: every seven-field block is canonical/,
     prepare: (c, t) => {
       mixed(t, c);
       t.applyEdit(c, {

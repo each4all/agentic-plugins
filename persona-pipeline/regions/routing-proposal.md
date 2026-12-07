@@ -55,6 +55,10 @@ derived from the verb's actual result and the current workflow state:
   runs; for `done`, none; for `owner decision`, surfacing the decision to
   the owner rather than a command to run. There is no `/{{persona}}:commit`.
 {{/capability}}
+- **session**: where the proposed step should run, `same` (this
+  session), `new` (a new session) or `either`, with a one-line reason, and
+  on its second line the command a new session types to take the step, or
+  `none: <why>`; § Session advice below fills it.
 
 **A conflict verdict (ADR-0067 Decision 8, amending ADR-0029 §3).** When
 the synthesis verdict of `/{{persona}}:decide`, `/{{persona}}:critique` or
@@ -86,6 +90,114 @@ The durable next-action write SHOULD carry the compact form
 never spliced into the command: ADR-0059, amendment of 2026-10-10); the
 fuller proposal (alternatives + evidence + confidence) belongs in the
 completion output and the phase note.
+
+### Session advice (ADR-0074 Decision 6)
+
+Every proposal carries the `session` field: a verb's end, a stop that
+prints no footer (an owner gate, a pause of a `/{{persona}}:start`
+lifecycle), the close, and `/{{persona}}:start`'s entry.
+{{#capability commit_surface}}
+Phase 7's confirmation and its close are such stops too.
+{{/capability}}
+One function decides it,
+`scripts/lib/session-advice.mjs`, whose header states its rules in order,
+first match wins; a proposal never decides it by hand. In short: a step whose
+resolution needs this conversation (an owner gate, a question the owner is
+answering now) or that waits on a background task this session launched
+stays in the `same` session; a clean seam (the workflow is ready to
+archive, or the next step is a new deliverable) is `new`; anything else is
+`either`, since every input the next step reads is in files. The function's
+other two inputs do not exist here yet: no context sensor supplies a
+reading, so the advice never cites the context, and no continuation runs
+(`interactive_continue` is off), so it never says "continuing
+automatically".
+
+The input is a JSON object, `advice.json`, with these keys:
+
+- `command`: the step's command, with what it needs (its profile, the
+  workflow or subtask): the verb;
+{{#capability commit_surface}}
+  `/{{persona}}:commit` for a commit or for `done` (it closes the workflow
+  without a commit when there is nothing to commit);
+{{/capability}}
+{{^capability commit_surface}}
+  for a `commit` next step, which leaves the owner's save and commit,
+  `/{{persona}}:resume`, which re-enters the closed workflow with that next
+  action; for `done`, `/{{persona}}:resume archive`, which archives the
+  closed workflow at once (`/{{persona}}:start` refuses while it waits for
+  its archive);
+{{/capability}}
+  for an owner decision, the command that resolves it: the verb whose step
+  clears the gate when § Owner gates names one in its resolved-by column, otherwise `/{{persona}}:resume`, which re-enters the workflow with
+  its next action naming the decision; once the deliverable is archived,
+  `/{{persona}}:start` for the next one, with `cleanSeam`. Never `none`,
+  which the function would print as a command. Either host's spelling is
+  respelled for the host.
+- `resumes`: the workflow id the command resumes, when there is one. It is
+  a label: `/{{persona}}:resume` finds the workflow by the branch of the
+  checkout the new-session line names, so that checkout matters.
+- `needsConversation`: what the resolution needs from this conversation,
+  on one line, for an owner gate or a question; left out otherwise.
+- `backgroundTask`: a task this session launched and the step waits on (a
+  peer run it dispatched and has not collected); a `pending_ensemble`
+  record alone is not one. The new-session line then reads `none: …`.
+- `cleanSeam`: `ready-to-archive` or `new-deliverable`, when one holds.
+- `checkout`: only when the step runs in another checkout than this one.
+
+A context reading and `chainContinues` are refused in the file. The command
+and the reasons are text, so they reach `state.mjs` as a file written with
+the file-writing tool, never on the command line (ADR-0059, amendment of
+2026-10-10), into a private text directory this block makes and marks
+(ADR-0059 Decision 9); note the path it prints. Fill `<plugin-root>` with
+this plugin's installed root, the path you read this reference from, cut
+before its `/core/skills/` directory:
+
+```bash
+# A private text directory, marked so that the step that reads it
+# last releases it (ADR-0059 Decisions 9 and 10).
+MAKE_KIND='text'
+MAKE_PARENT=''
+{{> tmpdir-make-skill}}
+printf '%s\n' "$MADE_DIR"
+```
+
+Write `advice.json` there, then run this block with `--host` set to the
+host you run on (`claude` or `codex`). It prints the field's two lines,
+whose text the proposal carries, aligned as its template, and releases the directory. A refused
+input stops it with the directory kept: fix `advice.json` and run it again.
+Run only this block again, never a block before it whose write succeeded. A
+`state.mjs` older than the subcommand says so, and the proposal fills the
+field by the rules above.
+
+```bash
+TEXT_DIR='<the directory holding advice.json>'
+case "$TEXT_DIR" in
+  ''|'<'*) echo "✗ TEXT_DIR is empty or not filled in; nothing was computed." >&2; exit 1 ;;
+esac
+# grep exits 0 on a match, 1 on none, and 2 when it cannot read the file.
+grep -q -e "'session-advice'" "<plugin-root>/scripts/state.mjs" 2>/dev/null && SCAN_RC=0 || SCAN_RC=$?
+if [ "$SCAN_RC" -eq 0 ]; then
+  node "<plugin-root>/scripts/state.mjs" session-advice --host '<claude|codex>' --input-file "$TEXT_DIR/advice.json" || exit $?
+elif [ "$SCAN_RC" -eq 1 ]; then
+  echo "session-advice: this state.mjs has no session-advice; fill the field by the rules in § Session advice" >&2
+else
+  echo "✗ Cannot read <plugin-root>/scripts/state.mjs; no advice was computed, and the directory is kept." >&2
+  exit 1
+fi
+# ADR-0059 Decision 10, item 1 — the advice is printed: no block, rerun or
+# continuation reads advice.json again.
+RELEASE_PATH="$TEXT_DIR"
+{{> tmpdir-release-skill}}
+```
+
+The verb's last write records, for a `commit` next step, the session any
+session would get (`next_step_session`, `either` only; § The workflow's
+recorded session), and the footer renders it; the advice printed here is
+computed in this session, may also say `same` or `new`, and governs where
+the two differ (ADR-0074 Decision 6, item 5). For the same reason a phase
+note records no advice: its `session` line says the field is live and
+printed at completion, and the completion output prints the computed lines
+in its place.
 
 **Closed-enum projection: `next_step` (ADR-0063 D6, amending ADR-0029
 §3; every persona since ADR-0066 Stage 2).** A verb command's last write,

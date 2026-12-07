@@ -891,3 +891,20 @@ Proposed 2026-10-07.
 - Until then the status lines it adds to ADR-0063 and ADR-0029 only announce
   the proposal. No decision text of either changes. ADR-0019 gets no status
   line before acceptance: the subtask's scope names only those two.
+
+## Amendment 2026-12-07 — seven proposal fields
+
+**Why.** [ADR-0074](../0074-interactive-continuation-and-session-advice.md)
+Decision 7, item 5: ADR-0029's proposal gains a seventh field, `session`
+(Decision 6), so this ADR's statement that the six fields stay becomes seven;
+its consensus proposal on a conflict verdict stays as it is. Subtask
+A2-session-field of macro 13 implements it.
+
+**What changed.** Decision 8's opening counts seven fields. Item 2's lane
+advice follows the seven fields, after the `session` field's `new session:`
+line. The § Context "Conflicts" bullet that counts six fields describes the
+state this ADR was written against and is left as written.
+
+**The text it replaced:** "The six-field proposal (ADR-0029 §1) and the closed
+`next_step_kind` enum stay." and "**2. Lane advice (L4 at plan and approve): a
+line after the six fields.**"

@@ -6,7 +6,9 @@ Not converged, the last write is an `append` that records the next step
 resolving the flagged item (`refine`, `decide` or `investigate`) and turns off
 a terminal marker an earlier write left, so the workflow stays open, the Stop
 hook cannot archive it, and no footer prints. Write `next-action.txt` for that
-case: the flagged item, and the next step that resolves it.
+case: the flagged item, and the next step that resolves it; the stop states
+that step with its `session` field (`entry-routing-contract.md` § Session
+advice).
 
 The last write, `finish-verb`, records the lifecycle's next step in
 closed-enum form, `--next-step-kind commit`: the owner saves and commits the
@@ -124,3 +126,6 @@ branch context" and never recommends a fresh session (ADR-0018 §sub-2); the
 path-targeted terminal sidecar renders the footer as on a branch, its
 continue-vs-fresh advice included. Wiring details:
 `core/skills/_shared/references/session-handoff.md`.
+
+After the footer, state the step that follows, the owner's save and commit,
+with its `session` field (`entry-routing-contract.md` § Session advice).

@@ -27,6 +27,8 @@ is local-only:
 {{#capability commit_surface}}
 - next_command:          <exact next step: /{{persona}}:<verb> … or ${{persona}}:<verb> for a verb; /{{persona}}:commit for commit or done; the owner-decision action otherwise>
 {{/capability}}
+- session:               <in this note: "live — printed at completion, not recorded (ADR-0074 Decision 6, item 5)"; in the completion output: same | new | either — the reason, as state.mjs session-advice prints it (entry-routing-contract.md § Session advice)>
+                         new session: <in this note: "printed with it"; in the completion output: the command a new session types to take the step, or "none: <why>">
 ```
 
 The note, and the two texts the block records with it, reach the scripts as

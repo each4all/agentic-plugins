@@ -1764,8 +1764,9 @@ cutover (the tuple on both hosts, any move, then the shared-creation switch)
 
 ### Decision 8. Proposals: where worktree, lane and consensus advice appears
 
-The six-field proposal (ADR-0029 §1) and the closed `next_step_kind` enum
-stay. No proposal below needs a new kind. The driver never executes a
+The seven-field proposal (ADR-0029 §1; ADR-0074 Decision 6 added `session`)
+and the closed `next_step_kind` enum stay. No proposal below needs a new kind.
+*Amended 2026-12-07 (seven fields): [history](history/0067-autopilot-worktree-lanes-and-proposals.md#amendment-2026-12-07--seven-proposal-fields).* The driver never executes a
 consensus round, a worktree or a lane change from a next step, so a new kind
 would have no machine consumer: it would only add a value every reader must
 refuse.
@@ -1864,7 +1865,8 @@ refuse.
     the file's existence, never its content. No stored text becomes a
     command (R5).
 
-**2. Lane advice (L4 at plan and approve): a line after the six fields.**
+**2. Lane advice (L4 at plan and approve): a line after the seven fields,
+after the `session` field's `new session:` line.** *Amended 2026-12-07 (seven fields): [history](history/0067-autopilot-worktree-lanes-and-proposals.md#amendment-2026-12-07--seven-proposal-fields).*
 - Example:
   `- lane_advice: A and B are independent, C waits on both: /orchestrator:autopilot start --execute --macro <macro-id> --lanes 2`.
 - **Computed each time** from `plan.subtasks[].blocked_by`: a critical-path
@@ -2376,3 +2378,4 @@ The records behind this decision, in [the history file](history/0067-autopilot-w
 - 2026-10-20, amendment: [main-session instructions and rebinding (ADR-0068, slice 4)](history/0067-autopilot-worktree-lanes-and-proposals.md#amendment-2026-10-20--main-session-instructions-and-rebinding-adr-0068-slice-4)
 - 2026-10-27, amendment: [a branch a consumed release recorded (ADR-0062)](history/0067-autopilot-worktree-lanes-and-proposals.md#amendment-2026-10-27--a-branch-a-consumed-release-recorded-adr-0062)
 - 2026-11-17, superseded text: [the Status section before the ADR-0070 migration](history/0067-autopilot-worktree-lanes-and-proposals.md#superseded-text-2026-11-17--the-status-section-before-the-adr-0070-migration)
+- 2026-12-07, amendment: [seven proposal fields](history/0067-autopilot-worktree-lanes-and-proposals.md#amendment-2026-12-07--seven-proposal-fields)

@@ -3,7 +3,7 @@
 //
 // Pins:
 //   1. Every `- selected_next:` block across the four personas' commands and
-//      skills carries the six canonical field keys in canonical order
+//      skills carries the seven canonical field keys in canonical order
 //      (structure is shared; placeholder text / persona gates are free slots).
 //   2. Per-persona site floors — the template cannot silently disappear from a
 //      persona's completion surfaces.
@@ -53,11 +53,13 @@ const PERSONA_FLOORS = {
   engineer: 14,
   founder: 12,
   designer: 12,
-  orchestrator: 7,
+  // 7 + the Codex approve skill's block (ADR-0074 Decision 6, item 1) + one
+  // counted where approve.md's block gained its session lines.
+  orchestrator: 9,
 };
 
 // Required-surface manifest: each named surface file MUST exist and carry at
-// least one conformant six-field block. Aggregate floors alone would let one
+// least one conformant seven-field block. Aggregate floors alone would let one
 // required surface silently drop once counts rise elsewhere (peer finding).
 const PERSONA_REQUIRED_SURFACES = {
   // ADR-0063 D3 — `commit`, the verb-chain commit surface, completes a
@@ -65,7 +67,7 @@ const PERSONA_REQUIRED_SURFACES = {
   engineer: ['investigate', 'frame', 'decide', 'compose', 'critique', 'refine', 'commit'],
   founder: ['investigate', 'frame', 'decide', 'compose', 'critique', 'refine'],
   designer: ['investigate', 'frame', 'decide', 'compose', 'critique', 'refine'],
-  orchestrator: ['plan', 'next', 'done'],
+  orchestrator: ['plan', 'next', 'done', 'approve'],
 };
 
 function requiredSurfaceFiles(persona) {
@@ -111,7 +113,7 @@ async function listMarkdownFiles(persona) {
 
 describe('completion-output contract — cross-persona template conformance', () => {
   for (const [persona, floor] of Object.entries(PERSONA_FLOORS)) {
-    it(`${persona}: every six-field block is canonical and the site floor holds`, async () => {
+    it(`${persona}: every seven-field block is canonical and the site floor holds`, async () => {
       const files = await listMarkdownFiles(persona);
       ok(files.length > 0, `no markdown surfaces found for ${persona}`);
       const violations = [];
@@ -121,7 +123,7 @@ describe('completion-output contract — cross-persona template conformance', ()
         const content = await readFile(file, 'utf8');
         const rel = relative(REPO_ROOT, file);
         // Contract: the agent completing a verb or macro step hands off by
-        // filling this six-field block — a block with a field missing or out of
+        // filling this seven-field block — a block with a field missing or out of
         // order drops the next step, its rationale or the command to run, and a
         // prose list of the fields beside it gives the agent a second, drifting
         // field list.
@@ -141,7 +143,7 @@ describe('completion-output contract — cross-persona template conformance', ()
         if (!sitesByFile.has(required)) {
           violations.push(`${rel} — required completion surface is missing`);
         } else if ((sitesByFile.get(required) ?? 0) < 1) {
-          violations.push(`${rel} — required completion surface has no conformant six-field block`);
+          violations.push(`${rel} — required completion surface has no conformant seven-field block`);
         }
       }
       strictEqual(
@@ -151,8 +153,30 @@ describe('completion-output contract — cross-persona template conformance', ()
       );
       ok(
         totalSites >= floor,
-        `${persona} has ${totalSites} conformant six-field blocks; floor is ${floor} — a completion surface lost its template`,
+        `${persona} has ${totalSites} conformant seven-field blocks; floor is ${floor} — a completion surface lost its template`,
       );
+    });
+  }
+});
+
+// ADR-0074 Decision 6, item 1 — `/<persona>:start` asks with the decision
+// prompt shape, not the seven-field block, at its entry and at each approval
+// pause; the shape names the session field, and each start surface asks for it
+// there and at its close.
+// Contract: the agent running a lifecycle — an approval pause without the
+// session advice leaves the owner no word on whether to answer here or later.
+describe('completion-output contract — the start lifecycle names the session field', () => {
+  for (const persona of ['engineer', 'founder', 'designer']) {
+    it(`${persona}: start's command and skill ask for the Session at the entry and the close, and the prompt shape defines it`, async () => {
+      for (const file of [join(REPO_ROOT, 'plugins', persona, 'commands', 'start.md'), skillsPath(pluginDir(persona), 'start', 'SKILL.md')]) {
+        const text = await readFile(file, 'utf8');
+        ok(/Default next command(?:\*\*)? (?:\/ Session|and the \*\*Session\*\*)/.test(text), `${relative(REPO_ROOT, file)} — the decision prompt does not ask for the Session`);
+        // The close prints the footer, then the step that follows with its field.
+        ok(/after the footer, state the step that follows,[^]{0,240}?with its `session` field/i.test(text), `${relative(REPO_ROOT, file)} — the close states no session field after the footer`);
+      }
+      const contract = await readFile(skillsPath(pluginDir(persona), '_shared', 'references/entry-routing-contract.md'), 'utf8');
+      ok(/^- \*\*Session\*\*: the `session` field's two lines/m.test(contract), 'the decision prompt shape defines no Session');
+      ok(/^### Session advice \(ADR-0074 Decision 6\)$/m.test(contract), 'the contract has no Session advice section');
     });
   }
 });

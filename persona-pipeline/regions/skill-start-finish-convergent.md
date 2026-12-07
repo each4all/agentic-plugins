@@ -92,6 +92,11 @@ footer as on a branch, its continue-vs-fresh advice included.
 `${{persona}}:start` on Codex surfaces the footer as `/{{persona}}:start`
 does. Wiring: `core/skills/_shared/references/session-handoff.md`.
 
+Converged, after the footer, state the step that follows, the owner's save and commit,
+with its `session` field (`entry-routing-contract.md` § Session advice).
+Not converged, the stop states the next step that resolves the flagged item
+with its `session` field (`entry-routing-contract.md` § Session advice).
+
 On Claude the Stop hook fires at **every turn end**, so that terminal write puts
 the workflow in front of the archive gates at the end of **that same turn**, not
 at session close — it archives then if every gate passes, and otherwise stays

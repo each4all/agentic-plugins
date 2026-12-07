@@ -31,7 +31,8 @@ import { substituteClaudeArguments } from './_claude-command-substitution.mjs';
 // ── Completion-output contract ──────────────────────────────────────────────
 // plugins/runtime/docs/completion-output-contract.md §5.3/§5.4.
 
-/** The six keys of a completion block, in canonical order. */
+/** The seven keys of a completion block, in canonical order (ADR-0074 Decision 6
+ * added `session`, whose second line is SESSION_CONTINUATION). */
 export const COMPLETION_FIELD_KEYS = [
   'selected_next',
   'rejected_alternatives',
@@ -39,10 +40,15 @@ export const COMPLETION_FIELD_KEYS = [
   'evidence_pointers',
   'confidence',
   'next_command',
+  'session',
 ];
 
-// Validate every `- selected_next:` anchor: the five remaining keys must
-// follow on the immediately subsequent lines, in canonical order. Returns the
+/** The `session` field's second line: the command a new session types. */
+export const SESSION_CONTINUATION = /^\s+new session\s*:/;
+
+// Validate every `- selected_next:` anchor: the six remaining keys must
+// follow on the immediately subsequent lines, in canonical order, and the
+// `session` line must be followed by its `new session:` line. Returns the
 // conformant-site count and the violations; also returns the set of line
 // indices occupied by conformant blocks (for the prose re-enumeration rule).
 export function completionBlocks(text, label) {
@@ -65,7 +71,20 @@ export function completionBlocks(text, label) {
       }
       idx++;
     }
+    if (conformant && !SESSION_CONTINUATION.test(lines[idx] ?? '')) {
+      violations.push(
+        `${label}:${i + 1} — block missing the session field's 'new session:' line (expected at line ${idx + 1}, got: ${JSON.stringify((lines[idx] ?? '').slice(0, 60))})`,
+      );
+      conformant = false;
+    }
+    // The session field and its second line each carry a value: a bare key
+    // would hand the owner no advice.
+    if (conformant && (!/^\s*-\s*session\s*:\s*\S/.test(lines[idx - 1]) || !/^\s+new session\s*:\s*\S/.test(lines[idx]))) {
+      violations.push(`${label}:${i + 1} — the session field or its 'new session:' line is empty (line ${idx})`);
+      conformant = false;
+    }
     if (conformant) {
+      idx++;
       sites++;
       for (let j = i; j < idx; j++) blockLines.add(j);
     }
@@ -77,6 +96,8 @@ export function completionBlocks(text, label) {
 // 3-line window is a re-enumeration of the template (the drift vector) —
 // windowed so hard-wrapped markdown prose cannot dodge the rule. `blockLines`
 // is completionBlocks' set for the same text, computed here when omitted.
+const REENUMERATION_KEYS = COMPLETION_FIELD_KEYS.filter((key) => key !== 'session');
+
 export function completionReenumerations(text, label, blockLines = completionBlocks(text, label).blockLines) {
   const lines = text.split('\n');
   const violations = [];
@@ -90,7 +111,9 @@ export function completionReenumerations(text, label, blockLines = completionBlo
     const joined = window.join('\n');
     // A key inside a CLI flag (`--next-step-confidence`) names a flag, not the
     // field, so a hyphen before it does not count as a word boundary here.
-    const distinct = COMPLETION_FIELD_KEYS.filter((key) => new RegExp(`(?<![-\\w])${key}\\b`).test(joined));
+    // `session` is a plain word of prose (a new session, this session), so it
+    // names no field here; the six snake_case keys do.
+    const distinct = REENUMERATION_KEYS.filter((key) => new RegExp(`(?<![-\\w])${key}\\b`).test(joined));
     if (distinct.length >= 3 && !flagged.has(i)) {
       violations.push(
         `${label}:${i + 1} — prose re-enumeration of ${distinct.length} template fields (${distinct.join(', ')}); point at the template block / contract section instead`,
