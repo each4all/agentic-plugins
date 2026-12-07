@@ -228,7 +228,7 @@ Two limits of the rebinding, stated as they are (ADR-0068 Decision 8, item 7):
 Then emit an **Active Next-Action Proposal** instead of a fixed next command, per
 `core/skills/_shared/references/session-handoff.md § Active Next-Action Proposal`
 (canonical: `entry-routing-contract.md § Active Next-Action Proposal` in the
-engineer plugin) — the canonical six-field template (runtime
+engineer plugin) — the canonical seven-field template (runtime
 completion-output contract):
 
 ```
@@ -238,6 +238,8 @@ completion-output contract):
 - evidence_pointers:     <macro plan / subtask states / phase notes — pointers only>
 - confidence:            <HIGH | MEDIUM | LOW>
 - next_command:          <exact next step: /orchestrator:<command> … — or the wait / owner-decision action>
+- session:               <same | new | either> — <one-line reason, as state.mjs session-advice prints it (session-handoff.md § Session advice)>
+                         new session: <the command a new session types to take the step, or "none: <why>">
 ```
 
 For an approved plan the typical `selected_next` is `/orchestrator:next`, which
@@ -245,7 +247,8 @@ dispatches the first ready subtask; for a refusal it is the recovery above.
 Derive it from the macro state (`state.mjs next-ready` reports readiness and
 approval together), not from a fixed table.
 
-After the six fields of an approved plan's proposal, repeat the `- lane_advice:`
+After the seven fields of an approved plan's proposal (the `session` field's
+`new session:` line last), repeat the `- lane_advice:`
 line the block printed, when it printed one (ADR-0067 Decision 8, item 2): the
 subtasks that could run side by side, and the
 `/orchestrator:autopilot start --execute --macro <id> --lanes 2` that would run

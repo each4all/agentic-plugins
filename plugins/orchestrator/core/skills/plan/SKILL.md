@@ -268,11 +268,11 @@ fi
 
 ### Step 7: Present and confirm
 
-Follow the Presentation Mode Protocol before presenting. Present the synthesized plan as one macro decision item. Wait for user approval before reporting completion.
+Follow the Presentation Mode Protocol before presenting. Present the synthesized plan as one macro decision item. Wait for user approval before reporting completion. The stop that waits for it prints no footer: its decision item carries the `session` field (`same`: the owner is deciding now; `core/skills/_shared/references/session-handoff.md` § Session advice), with the command of the step the macro waits on now: the consensus round's command while `plan-conflict` is set (Step 6 printed it), otherwise `$orchestrator:approve`.
 
 When the verdict was `conflict`, Step 5's write left the plan at `awaiting_owner_gate=plan-conflict` (ADR-0063 D6). `plan-approve` refuses while `plan-conflict` is set. The owner either revises the plan (a fresh `$orchestrator:plan`, which makes its own text directory: Step 6 released this one), or decides the conflict, clears the gate with `state.mjs awaiting-owner-clear --gate plan-conflict` (which returns the plan to `plan-approval`), and approves. The owner's approval is recorded with `orchestrator:approve`; do not approve on the owner's behalf.
 
-A `conflict` also proposes a bounded consensus round before the owner decides (ADR-0067 Decision 8). Step 6's block, once it has recorded the run, passes `contested.md` to `state.mjs consensus-task --workflow-path <path> --host <claude|codex> --run-id <macro-plan-…> --text-file <file>`, which writes `.agentic-plugins/state/orchestrator/consensus/<macro-id>.<run-id>.md` and prints the round: `/runtime:consensus plan --task-file <its absolute path> --peers claude,codex --max-rounds 2`. That command is the proposal's `next_command`, with "the owner decides now" among its `rejected_alternatives`; the owner runs it, nothing else does. Clearing `plan-conflict`, or a re-plan, retires the file.
+A `conflict` also proposes a bounded consensus round before the owner decides (ADR-0067 Decision 8). Step 6's block, once it has recorded the run, passes `contested.md` to `state.mjs consensus-task --workflow-path <path> --host <claude|codex> --run-id <macro-plan-…> --text-file <file>`, which writes `.agentic-plugins/state/orchestrator/consensus/<macro-id>.<run-id>.md` and prints the round: `/runtime:consensus plan --task-file <its absolute path> --peers claude,codex --max-rounds 2`. While `plan-conflict` is set, that command is the proposal's `next_command`, with "the owner decides now" among its `rejected_alternatives`; the owner runs it, nothing else does. Once the owner has cleared the gate (a replay of Step 6 finds it so and prints no command), the proposal is the approval, whatever the recorded verdict. Clearing `plan-conflict`, or a re-plan, retires the file.
 
 ### Step 8: Session-level handoff preflight
 
@@ -296,7 +296,7 @@ After the plan is approved and the session-level preflight is surfaced, emit an
 `../_shared/references/session-handoff.md § Active Next-Action Proposal`
 (canonical: `entry-routing-contract.md § Active Next-Action Proposal` in the
 engineer plugin — cited by name, ADR-0010 §5 copy-not-import). Surface the
-canonical six-field template (runtime completion-output contract):
+canonical seven-field template (runtime completion-output contract):
 
 ```
 - selected_next:         <macro action | owner decision>
@@ -305,6 +305,8 @@ canonical six-field template (runtime completion-output contract):
 - evidence_pointers:     <macro plan / subtask states / phase notes — pointers only>
 - confidence:            <HIGH | MEDIUM | LOW>
 - next_command:          <exact next step: $orchestrator:<command> … — or the wait / owner-decision action>
+- session:               <same | new | either> — <one-line reason, as state.mjs session-advice prints it (session-handoff.md § Session advice)>
+                         new session: <the command a new session types to take the step, or "none: <why>">
 ```
 
 For a freshly written macro plan the typical `selected_next` is the owner's
@@ -318,7 +320,7 @@ routes to the honest next step (closing the plan, or an owner decision), never a
 hardcoded literal.
 
 The proposal takes the first that applies: conflict resolution, then approval
-(ADR-0067 Decision 8, item 2). After its six fields, add the line
+(ADR-0067 Decision 8, item 2). After its seven fields (the `session` field's `new session:` line last), add the line
 `state.mjs lane-advice --workflow-path <macro> --repo-root <checkout> --format line`
 prints, when it prints one: the subtasks that could run side by side and the
 autopilot command that would run them so, or that the state-root cutover comes

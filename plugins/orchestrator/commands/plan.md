@@ -373,6 +373,8 @@ directory. `note.md` is the phase note, every `<…>` filled in:
 - evidence_pointers:     <subtask table / phase notes / artifacts — pointers only>
 - confidence:            <HIGH | MEDIUM | LOW>
 - next_command:          <exact next step: /orchestrator:next … (dispatch first ready subtask) or $orchestrator:next on Codex; the finalize / owner-decision action otherwise>
+- session:               <in this note: "live — printed at completion, not recorded (ADR-0074 Decision 6, item 5)"; in the completion output: same | new | either — the reason, as state.mjs session-advice prints it (session-handoff.md § Session advice)>
+                         new session: <in this note: "printed with it"; in the completion output: the command a new session types to take the step, or "none: <why>">
 <the - lane_advice: line lane-advice printed above, verbatim, or nothing when it printed none>
 ```
 
@@ -569,12 +571,19 @@ After user approval of the synthesized plan, output the macro plan and one of:
 
 Every completed plan is **pending approval** until the owner runs `/orchestrator:approve`.
 
+The stop that waits for the owner's approval, or on a conflict for the owner's
+decision, prints no footer: its decision item carries the `session` field
+(`same`: the owner is deciding now; `core/skills/_shared/references/session-handoff.md`
+§ Session advice), with the command of the step the macro waits on now:
+the consensus round's command while `plan-conflict` is set (the Phase 2
+block printed it), otherwise `/orchestrator:approve`.
+
 Always include the workflow path.
 
 Then emit an **Active Next-Action Proposal** instead of a fixed next command, per
 `core/skills/_shared/references/session-handoff.md § Active Next-Action Proposal`
 (canonical: `entry-routing-contract.md § Active Next-Action Proposal` in the
-engineer plugin) — the canonical six-field template (runtime
+engineer plugin) — the canonical seven-field template (runtime
 completion-output contract):
 
 ```
@@ -584,6 +593,8 @@ completion-output contract):
 - evidence_pointers:     <macro plan / subtask states / phase notes — pointers only>
 - confidence:            <HIGH | MEDIUM | LOW>
 - next_command:          <exact next step: /orchestrator:<command> … — or the wait / owner-decision action>
+- session:               <same | new | either> — <one-line reason, as state.mjs session-advice prints it (session-handoff.md § Session advice)>
+                         new session: <the command a new session types to take the step, or "none: <why>">
 ```
 
 For a freshly written plan the typical `selected_next` is the owner's approval,
@@ -604,14 +615,16 @@ item 2): conflict resolution, then approval. A plan pending approval selects
 `/orchestrator:approve`, rejecting `/orchestrator:next` (an autopilot dispatches
 only an approved plan, and an interactive one only warns); a plan whose approval
 still holds selects `/orchestrator:next`. The `- lane_advice:` line, when
-`lane-advice` printed one, follows the six fields of either: it names the
+`lane-advice` printed one, follows the seven fields of either (after the `session` field's `new session:` line): it names the
 subtasks that could run side by side and the
 `/orchestrator:autopilot start --execute --macro <id> --lanes 2` that would run
 them so, or says the state-root cutover comes first. It never replaces the
 selection.
 
-**The conflict branch (ADR-0067 Decision 8).** A Plan-verify verdict of
-`conflict` takes precedence over approval: `selected_next` is the owner's
+**The conflict branch (ADR-0067 Decision 8).** While the macro's
+`plan-conflict` gate is set (a Plan-verify verdict of `conflict` sets it;
+the owner's clear, which retires the task file, lifts it), it takes
+precedence over approval: `selected_next` is the owner's
 decision after a bounded consensus round; `next_command` is the command the
 Phase 2 block printed, `/runtime:consensus plan --task-file <the absolute
 path of the macro's task file> --peers claude,codex --max-rounds 2` (the
