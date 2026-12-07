@@ -362,7 +362,7 @@ peer path has no `--image` flag.
 ### Entry routing recommendation (before Phase 1)
 
 Present a short routing recommendation with **Options / Tradeoffs / Risks /
-Recommendation / Confidence / Evidence pointers / Default next command**
+Recommendation / Confidence / Evidence pointers / Default next command / Session**
 (the routes, the prompt shape and the quality-first defaults are defined in
 `../_shared/references/entry-routing-contract.md` § Routing Recommendation
 and the sections after it):
@@ -409,7 +409,7 @@ automatically per `../_shared/references/ensemble-protocol.md` (always-max).
 
 **Do not proceed to Phase 2 until the user approves a direction.** Every
 direction-approval prompt carries Options / Tradeoffs / Risks /
-Recommendation / Confidence / Evidence pointers / Default next command, plus
+Recommendation / Confidence / Evidence pointers / Default next command / Session, plus
 the accessibility gate verdict (PASS / CONDITIONAL / CANDIDATE-FAIL /
 UNKNOWN — the vocabulary of
 `../_shared/references/ensemble-protocol.md` § Brainstorm, where
@@ -641,6 +641,11 @@ session (ADR-0018 §sub-2); the path-targeted terminal sidecar renders the
 footer as on a branch, its continue-vs-fresh advice included.
 `$designer:start` on Codex surfaces the footer as `/designer:start`
 does. Wiring: `core/skills/_shared/references/session-handoff.md`.
+
+Converged, after the footer, state the step that follows, the owner's save and commit,
+with its `session` field (`entry-routing-contract.md` § Session advice).
+Not converged, the stop states the next step that resolves the flagged item
+with its `session` field (`entry-routing-contract.md` § Session advice).
 
 On Claude the Stop hook fires at **every turn end**, so that terminal write puts
 the workflow in front of the archive gates at the end of **that same turn**, not

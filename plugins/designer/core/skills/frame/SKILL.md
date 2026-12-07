@@ -313,6 +313,8 @@ derived from this frame, not a fixed table:
 - evidence_pointers:     <UX-problem-model fields / brief path — pointers only>
 - confidence:            <HIGH | MEDIUM | LOW>
 - next_command:          <exact next step: /designer:<verb> … or $designer:<verb> for a verb; the owner's save and commit for commit; none for done; the owner's decision otherwise>
+- session:               <same | new | either> — <one-line reason, as state.mjs session-advice prints it (entry-routing-contract.md § Session advice)>
+                         new session: <the command a new session types to take the step, or "none: <why>">
 ```
 
 Typical `selected_next` candidates for frame: `/designer:decide` when 2+
