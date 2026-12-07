@@ -228,6 +228,8 @@ not a fixed table:
 - evidence_pointers:     <brief path / sub-questions / Open Questions — pointers only>
 - confidence:            <HIGH | MEDIUM | LOW>
 - next_command:          <exact next step: /founder:<verb> … or $founder:<verb> for a verb; the owner's save and commit for commit; none for done; the owner's decision otherwise>
+- session:               <same | new | either> — <one-line reason, as state.mjs session-advice prints it (entry-routing-contract.md § Session advice)>
+                         new session: <the command a new session types to take the step, or "none: <why>">
 ```
 
 Typical `selected_next` candidates for business-brief: `/founder:frame`
