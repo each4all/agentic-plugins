@@ -148,7 +148,7 @@ import {
   validateNextStepSession,
   validateRevision,
 } from './lib/continuation-records.mjs';
-import { sessionAdvice } from './lib/session-advice.mjs';
+import { sessionAdvice, sessionAdviceFromInput } from './lib/session-advice.mjs';
 import {
   HOLD_PERSONA_CAPABILITY,
   HOLDS_PROTOCOL,
@@ -9925,6 +9925,19 @@ function cliDispatchSelection(value) {
   }
 }
 
+// ADR-0074 Decision 6, item 1 — the checkout the command runs in (the linked
+// worktree included), for session-advice's default; null when git cannot say.
+function cliCommandToplevel() {
+  try {
+    const out = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).replace(/\n$/, '');
+    // Only git's newline goes: a checkout whose name ends in a space or a
+    // carriage return keeps it.
+    return out === '' ? null : out;
+  } catch {
+    return null;
+  }
+}
+
 function cliRequire(flags, names) {
   const missing = names.filter((n) => !(n in flags));
   if (missing.length > 0) {
@@ -9932,8 +9945,8 @@ function cliRequire(flags, names) {
   }
 }
 
-// A tmpdir subcommand takes only its own flags: any other, --repo-root
-// included, is refused before any file system call.
+// A subcommand that takes only its own flags (the tmpdir ones, session-advice):
+// any other, --repo-root included, is refused before it acts.
 function cliTmpdirOnly(flags, allowed) {
   const extra = Object.keys(flags).filter((n) => !allowed.includes(n));
   if (extra.length > 0) throw new Error(`unexpected flag --${extra[0]}`);
@@ -11486,6 +11499,23 @@ async function cliRun(subcommand, flags) {
         const line = releaseLine(report);
         if (line !== null) process.stderr.write(`${line}\n`);
         return RELEASE_EXIT[report.outcome] ?? RELEASE_EXIT.error;
+      }
+
+      // ADR-0074 Decision 6, item 1 — the proposal's seventh field, from the
+      // one advice function: read-only, it reads the input file the agent
+      // wrote and the checkout the command runs in, and prints the field's two
+      // lines (or the advice as JSON). It never reads or writes a workflow.
+      case 'session-advice': {
+        cliTmpdirOnly(flags, ['host', 'input-file', 'format']);
+        cliRequire(flags, ['host', 'input-file']);
+        const out = sessionAdviceFromInput({
+          host: flags.host,
+          inputText: readTextArgumentFile(flags['input-file'], '--input-file'),
+          defaultCheckout: cliCommandToplevel,
+          format: flags.format ?? 'text',
+        });
+        process.stdout.write(`${out}\n`);
+        return 0;
       }
 
       // ADR-0059 Decision 10, item 6 — the listing, and the owner's --execute.

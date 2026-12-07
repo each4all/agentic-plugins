@@ -438,8 +438,8 @@ name the selected route and the plausible alternatives:
 Whenever `/engineer:start` asks the user to proceed, abort, approve a
 direction, approve a plan, or switch to another route, use this
 decision prompt shape: **Options**, **Tradeoffs**, **Risks**,
-**Recommendation**, **Confidence**, **Evidence pointers**, and the
-**Default next command**.
+**Recommendation**, **Confidence**, **Evidence pointers**, the
+**Default next command** and the **Session** (`entry-routing-contract.md` § Session advice).
 
 Surface the **ADR-0031 session-level continue-vs-fresh preflight here**, at
 Phase 0 before sequencing the lifecycle, per
@@ -1035,6 +1035,13 @@ branch context" and never recommends a fresh session (ADR-0018 §sub-2); the
 path-targeted terminal sidecar renders the footer as on a branch, its
 continue-vs-fresh advice included. Wiring details:
 `core/skills/_shared/references/session-handoff.md`.
+
+After the footer, state the step that follows, the owner's landing (the push
+and the pull request; for a macro subtask, `/orchestrator:done <subtask>` once
+it has merged), with its `session` field (`entry-routing-contract.md`
+§ Session advice). Phase 7's confirmation before the commit is a stop that
+prints no footer: its decision prompt carries the field too (`same`, the owner
+is deciding now).
 <!-- pipeline:end start-commit -->
 
 When the deliverable boundary is reached, include PR handling readiness

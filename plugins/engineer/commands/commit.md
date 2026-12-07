@@ -327,6 +327,11 @@ node "$CLAUDE_PLUGIN_ROOT/scripts/phase7-commit.mjs" --mode plan \
   --workflow-path "$ACTIVE" --repo-root "$REPO_ROOT" --host "${AGENTIC_HOST:-claude}"
 ```
 
+Each confirmation below (a close without a commit, the staging set and its
+subjects) is a stop that prints no footer: it carries the `session` field
+(`same`: the user is deciding now; `entry-routing-contract.md` § Session
+advice).
+
 Read the plan JSON and follow `core/skills/commit/SKILL.md` § Phase 1 — Plan:
 
 - `branch: no-changes` → `no_changes.path` decides:
@@ -561,7 +566,7 @@ Report one of:
 
 Then emit an **Active Next-Action Proposal**, per
 `core/skills/_shared/references/entry-routing-contract.md`
-§ Active Next-Action Proposal — the canonical six-field template (runtime
+§ Active Next-Action Proposal — the canonical seven-field template (runtime
 completion-output contract):
 
 ```
@@ -571,6 +576,8 @@ completion-output contract):
 - evidence_pointers:     <phase notes / files / artifacts — pointers only>
 - confidence:            <HIGH | MEDIUM | LOW>
 - next_command:          <exact next step: the landing action, /orchestrator:done …, or /engineer:<verb> …>
+- session:               <same | new | either> — <one-line reason, as state.mjs session-advice prints it (entry-routing-contract.md § Session advice)>
+                         new session: <the command a new session types to take the step, or "none: <why>">
 ```
 
 Typical `selected_next` after a commit is the owner's landing: push the

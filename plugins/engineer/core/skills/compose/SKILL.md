@@ -526,6 +526,8 @@ table:
 - evidence_pointers:     <phase notes / files / artifacts — pointers only>
 - confidence:            <HIGH | MEDIUM | LOW>
 - next_command:          <exact next step: /engineer:<verb> … or $engineer:<verb> for a verb; /engineer:commit or $engineer:commit for commit or done; the owner-decision action otherwise>
+- session:               <same | new | either> — <one-line reason, as state.mjs session-advice prints it (entry-routing-contract.md § Session advice)>
+                         new session: <the command a new session types to take the step, or "none: <why>">
 ```
 
 Typical `selected_next` candidates for compose: `/engineer:critique` to
