@@ -33,14 +33,15 @@ system already computes. Two gaps sit at the root:
    (ADR-0031 §7). With nothing supplied the footer prints
    `context state: unmeasured (no budget sensor)`
    (`plugins/runtime/docs/footer-contract.md:173`), and "a real read-only
-   budget sensor remains separate, future work" (`:224`).
+   budget sensor remains separate, future work" (`:235`).
 2. **No actuator.** Runtime "never mutates/compacts/switches/starts host
    session context" (ADR-0031 §6). A fresh session can be *recommended*
    (`recommended_session: fresh_or_resumed`) but not *started*. The
    2026-06-22 amendment names the residual limit exactly: a markdown
    command "cannot guarantee a workflow is driven to completion at all"
    (ADR-0031 Amendment item 7,
-   `docs/adr/0031-session-level-active-handoff-layer.md:349-360`).
+   `docs/adr/history/0031-session-level-active-handoff-layer.md:122-136`;
+   its rule now stands as ADR-0031 Decision item 5, rule 7).
 
 ### Owner requirements (2026-09-24)
 

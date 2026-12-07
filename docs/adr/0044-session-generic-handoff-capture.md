@@ -86,11 +86,11 @@ ADR-0031's Amendment already proved what prose-only firing is worth:
 > "In practice the session-level continue-vs-fresh handoff has **zero
 > active triggers** — it depends entirely on the LLM choosing to honor
 > a markdown instruction at the end of a verb."
-> (`0031-session-level-active-handoff-layer.md:210-213`)
+> (`history/0031-session-level-active-handoff-layer.md:19-22`)
 
 and rejected "add a runbook step" as a fix because "a runbook step is
 *also* markdown prose, so (A) does not escape the very prose-dependence
-this amendment exists to remove" (`:349-352`). The Amendment then wired
+this amendment exists to remove" (`:158-160`). The Amendment then wired
 the **in-workflow** path (realized by ADR-0039). The out-of-workflow
 path is the same disease in the remaining limb, and it needs the same
 cure: a firing point that is code on a path that actually runs.
@@ -717,7 +717,7 @@ frequently, and a hook-bearing runtime would re-impose the Codex
 exists precisely to prevent this.
 
 **B. Strengthen the prose (better runbook steps, louder SKILL
-instructions).** Rejected on ADR-0031 Amendment grounds (`:349-352`): a
+instructions).** Rejected on ADR-0031 Amendment grounds (`history/0031-session-level-active-handoff-layer.md:158-160`): a
 runbook step is also markdown prose; it re-states the passive gap. The
 measured result of prose-only firing is zero callers.
 

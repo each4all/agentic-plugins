@@ -4,7 +4,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
 
 import { runConsensus } from './consensus.mjs';
-import { buildHandoffGuidance, evaluateSessionHandoff, loadWorkflowProjection, sessionHandoffNextAction } from './context.mjs';
+import { buildHandoffGuidance, evaluateSessionHandoff, loadWorkflowProjection, sessionHandoffNextAction, sessionHandoffSessionLine } from './context.mjs';
 import {
   isLocalizationHost,
   localizeCommandFields,
@@ -122,6 +122,10 @@ export async function runFooter(options = {}) {
         // decision is unchanged while the claim becomes honest.
         riskLevel: contextState,
         riskSupplied: contextStateResolution.supplied,
+        // ADR-0074 Decision 6, item 4 — only a reading this session measured
+        // may outrank a projected next-step session; a declared or recorded
+        // risk may not.
+        riskMeasured: contextStateResolution.measurement === 'measured',
         projection,
         // runtime-unsupported-kind: prefer the rejected projection's own routing
         // before any standalone --routing-recommendation, so a fresh handoff on
@@ -146,7 +150,7 @@ export async function runFooter(options = {}) {
     contextState,
     // C16 — only a valid projection's decision outranks a stored action; a
     // rejected projection's handoff is a risk-only fallback.
-    projectedSession: projection && sessionHandoff ? sessionHandoff.recommended_session : null,
+    projectedHandoff: projection && sessionHandoff ? sessionHandoff : null,
   });
   const prHandling = shouldIncludePrHandling(options)
     ? buildPrHandlingReadiness({ contextState, contextMeasurement: contextStateResolution.measurement, options })
@@ -460,7 +464,7 @@ export function formatText(report) {
   }
   if (report.session_handoff) {
     lines.push('session handoff (continue-vs-fresh):');
-    lines.push(`- recommended session: ${report.session_handoff.recommended_session}`);
+    lines.push(sessionHandoffSessionLine(report.session_handoff));
     lines.push(`- reason: ${report.session_handoff.reason}`);
     if (report.session_handoff.context_risk_supplied === false) {
       lines.push(`- context risk: ${report.session_handoff.context_risk} is runtime's conservative fallback, not a supplied or measured value`);
@@ -743,17 +747,23 @@ function defaultRecommendedNextWork() {
 }
 
 // C16 — precedence: an explicit --next-session-action, then a closed
-// completion state, then a valid projection's recommended_session (which
-// outranks a stored context next_session.recommended_action: saved captures mix
+// completion state, then a valid projection's session decision (its
+// next-step session when it carries one, else its recommended_session), which
+// outranks a stored context next_session.recommended_action (saved captures mix
 // caller-authored and generated actions), then the stored action, then the
 // context-risk default.
-function normalizeNextSession({ host, context, consensus, options, contextState, projectedSession = null }) {
+function normalizeNextSession({ host, context, consensus, options, contextState, projectedHandoff = null }) {
   const action = options.nextSessionAction
     ? requireSingleLine(options.nextSessionAction, '--next-session-action')
     : options.completionState === 'closed'
       ? 'No next session is required from this footer evidence.'
-      : projectedSession
-        ? sessionHandoffNextAction(projectedSession, 'footer')
+      : projectedHandoff
+        // ADR-0074 Decision 6, item 5 — a projected next-step session decides
+        // the action when the handoff carries one.
+        // The route it quotes is host-localized as the handoff's own routing
+        // and next command are, so a Codex footer never tells the user to
+        // follow a Claude command.
+        ? localizePluginCommands(sessionHandoffNextAction(projectedHandoff.recommended_session, 'footer', projectedHandoff), host)
         : context?.nextSession.action ?? defaultNextAction(contextState);
   const command = options.nextSessionCommand
     ? requireSingleLine(options.nextSessionCommand, '--next-session-command')

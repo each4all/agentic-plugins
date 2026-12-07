@@ -1158,3 +1158,127 @@ async function rejectsAsync(promise, pattern) {
   }
   throw new Error('Expected promise to reject');
 }
+
+// ADR-0074 Decision 6, item 5 — the footer renders a version-2 projection's
+// next_step_session in place of recommended_session's two values, and its
+// next-session action follows it; a projection without it renders as today.
+describe('runtime footer projection version 2 (ADR-0074 D6.5)', () => {
+  const v1 = (overrides = {}) => ({
+    workflow_kind: 'engineer',
+    workflow_id: 'w1',
+    workflow_path: '.agentic-plugins/state/engineer/workflows/w1.md',
+    phase: 'phase-2-presented',
+    next_action: 'critique',
+    archive_gate: 'ready_to_archive',
+    routing_recommendation: '/engineer:resume',
+    ...overrides,
+  });
+  const v2 = (overrides = {}) => v1({ projection_version: 2, ...overrides });
+  const write = async (root, name, body) => {
+    const path = join(root, name);
+    await writeFile(path, typeof body === 'string' ? body : JSON.stringify(body));
+    return path;
+  };
+  const EITHER_ACTION = 'Continue here, or in a new session: every input the next step reads is in files; in the new session, follow the workflow\'s route (/engineer:resume) and it resumes.';
+  const NEW_ACTION = 'Start a new session for the next step, as the workflow records; in the new session, follow the workflow\'s route (/engineer:resume) and it resumes.';
+
+  it('renders the projected value and an action that follows it, where the matrix would differ', async () => {
+    const root = newTmp('runtime-footer-v2-');
+    // yellow (the conservative fallback) + ready_to_archive: the matrix says fresh.
+    const either = await runFooter({ repoRoot: root, host: 'claude', workflowProjectionFile: await write(root, 'either.json', v2({ next_step_session: 'either' })) });
+    strictEqual(either.projection_error, undefined);
+    strictEqual(either.session_handoff.next_step_session, 'either');
+    strictEqual(either.session_handoff.recommended_session, 'current_or_resumed');
+    strictEqual(either.next_session.action, EITHER_ACTION);
+    let text = formatText(either);
+    ok(text.includes('- next-step session: either\n'), text);
+    strictEqual(text.includes('- recommended session:'), false);
+    ok(text.includes(`next-session action: ${EITHER_ACTION}\n`), text);
+
+    // green + new: the matrix says current.
+    const fresh = await runFooter({ repoRoot: root, host: 'claude', contextState: 'green', workflowProjectionFile: await write(root, 'new.json', v2({ next_step_session: 'new', archive_gate: 'not_terminal' })) });
+    strictEqual(fresh.session_handoff.next_step_session, 'new');
+    strictEqual(fresh.session_handoff.recommended_session, 'fresh_or_resumed');
+    strictEqual(fresh.next_session.action, NEW_ACTION);
+    ok(formatText(fresh).includes('- next-step session: new\n'));
+  });
+
+  it('lets only a measured red reading outrank either, and says so', async () => {
+    const root = newTmp('runtime-footer-v2-red-');
+    const path = await write(root, 'either.json', v2({ next_step_session: 'either' }));
+    const declared = await runFooter({ repoRoot: root, host: 'claude', contextState: 'red', workflowProjectionFile: path });
+    strictEqual(declared.session_handoff.next_step_session, 'either', 'a declared red is no measurement');
+    strictEqual(declared.next_session.action, EITHER_ACTION);
+    const measured = await runFooter({ repoRoot: root, host: 'claude', contextState: 'red', contextStateSource: 'measured', workflowProjectionFile: path });
+    strictEqual(measured.session_handoff.next_step_session, 'new');
+    strictEqual(measured.session_handoff.next_step_session_source, 'measured_context');
+    strictEqual(measured.next_session.action,
+      'Start a new session for the next step: context use was measured red in this session; in the new session, follow the workflow\'s route (/engineer:resume) and it resumes.');
+    ok(formatText(measured).includes('- next-step session: new (measured context use; the workflow records either)\n'));
+  });
+
+  it('never lets a red recorded in a stored capture outrank either: it was read in another session', async () => {
+    const root = newTmp('runtime-footer-v2-stored-red-');
+    await runContext({
+      command: 'capture',
+      repoRoot: root,
+      runId: RUN_ID,
+      now: new Date('2026-05-13T01:00:00.000Z'),
+      summary: 'stored red',
+      risk: 'red',
+    });
+    const report = await runFooter({ repoRoot: root, host: 'claude', contextRunId: RUN_ID, workflowProjectionFile: await write(root, 'either.json', v2({ next_step_session: 'either' })) });
+    strictEqual(report.context_state, 'red', 'the stored reading is read');
+    strictEqual(report.context_state_measurement, 'unknown');
+    strictEqual(report.session_handoff.next_step_session, 'either');
+    strictEqual(report.session_handoff.next_step_session_source, 'projection');
+    strictEqual(report.next_session.action, EITHER_ACTION);
+  });
+
+  it('localizes the route the action quotes for the host, as the handoff\'s own command', async () => {
+    const root = newTmp('runtime-footer-v2-codex-');
+    const report = await runFooter({ repoRoot: root, host: 'codex', workflowProjectionFile: await write(root, 'either.json', v2({ next_step_session: 'either' })) });
+    strictEqual(report.session_handoff.next_command, '$engineer:resume');
+    strictEqual(report.next_session.action,
+      'Continue here, or in a new session: every input the next step reads is in files; in the new session, follow the workflow\'s route ($engineer:resume) and it resumes.');
+    strictEqual(report.next_session.action.includes('/engineer:resume'), false);
+  });
+
+  it('renders unversioned, explicit version 1 and fieldless version 2 identically', async () => {
+    const root = newTmp('runtime-footer-v2-same-');
+    const render = async (name, body) => runFooter({ repoRoot: root, host: 'claude', contextState: 'yellow', workflowProjectionFile: await write(root, name, body) });
+    const plain = await render('v1.json', v1());
+    const explicit = await render('v1-explicit.json', v1({ projection_version: 1 }));
+    const fieldless = await render('v2.json', v2());
+    deepStrictEqual(explicit, plain);
+    deepStrictEqual(fieldless, plain);
+    deepStrictEqual(formatText(fieldless), formatText(plain));
+    ok(formatText(plain).includes('- recommended session: fresh_or_resumed\n'));
+  });
+
+  it('keeps an explicit action and a closed completion first, and the stored action under a refused projection', async () => {
+    const root = newTmp('runtime-footer-v2-precedence-');
+    await runContext({
+      command: 'capture',
+      repoRoot: root,
+      runId: RUN_ID,
+      now: new Date('2026-05-13T01:00:00.000Z'),
+      summary: 'stored handoff',
+      risk: 'yellow',
+      nextAction: 'Stored caller-authored action.',
+    });
+    const base = { repoRoot: root, host: 'claude', contextRunId: RUN_ID };
+    const path = await write(root, 'either.json', v2({ next_step_session: 'either' }));
+    strictEqual((await runFooter({ ...base, workflowProjectionFile: path })).next_session.action, EITHER_ACTION);
+    strictEqual((await runFooter({ ...base, workflowProjectionFile: path, nextSessionAction: 'Explicit action.' })).next_session.action, 'Explicit action.');
+    strictEqual((await runFooter({ ...base, workflowProjectionFile: path, completionState: 'closed' })).next_session.action,
+      'No next session is required from this footer evidence.');
+    // A future version, bare or in an ok envelope, is refused: the stored action stands.
+    for (const body of [v1({ projection_version: 3 }), { projection: v2({ next_step_session: 'same' }), status: 'ok', routing: '/engineer:resume', gate_failures: [] }]) {
+      const refused = await runFooter({ ...base, workflowProjectionFile: await write(root, 'refused.json', body) });
+      ok(refused.projection_error, JSON.stringify(body));
+      strictEqual(refused.next_session.action, 'Stored caller-authored action.');
+      strictEqual(formatText(refused).includes('next-step session'), false);
+    }
+  });
+});

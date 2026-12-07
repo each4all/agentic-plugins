@@ -220,6 +220,17 @@ An artifact that records no `risk_level` is reported as `runtime-default`, not a
 `context-artifact` — reading an absent risk as a recorded one would manufacture
 exactly the fabricated value this contract exists to expose.
 
+**Only `measured` outranks a projected next-step session.** A version-2
+workflow projection may carry `next_step_session` (`new` or `either`), which
+the session handoff renders in place of its two `recommended_session` values
+(ADR-0074 Decision 6, item 5; the fields are in
+[`completion-output-contract.md`](completion-output-contract.md)). The footer
+passes `evaluateSessionHandoff` `riskMeasured` as `context_state_measurement
+=== 'measured'`, and only a measured `red` turns a projected `either` into
+`new` (`next_step_session_source: measured_context`); a declared, recorded or
+defaulted risk never does, since an unmeasured risk is not cited as a reason
+(Decision 6, item 4).
+
 This is an honesty contract, not a sensor: nothing here measures context usage.
 A real read-only budget sensor remains separate, future work.
 
