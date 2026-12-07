@@ -485,7 +485,7 @@ const IMPORTS = {
   'scripts/dispatch-peer.mjs': ['LANE_WRITER_REFUSED', 'recordPendingEnsemble'],
   'scripts/peer-runner.mjs': ['ENSEMBLE_RESULTS_RETENTION_CAP', 'LANE_WRITER_REFUSED', 'assertWorkflowWritable', 'commitEnsemble', 'parseWorkflowFile', 'readTextArgumentFile', 'recordPendingEnsemble', 'recordReviewAttempt', 'resolveWorkflowStorage', 'workflowStorage'],
   'scripts/phase7-commit.mjs': ['appendPhase', 'archiveWorkflow', 'autopilotMode', 'beginCommit', 'clearParentWritebackMarker', 'endChildOperation', 'manifestPathsOf', 'noActiveChildrenCheck', 'noPendingEnsembleCheck', 'parseWorkflowFile', 'readCritiqueOutcome', 'readTextArgumentFile', 'recordCommittedComparison', 'reviewBindingCheck', 'reviewBindingHoldText', 'reviewGateCheck', 'reviewHoldText', 'setParentWritebackMarker', 'setTerminal'],
-  'scripts/session-handoff.mjs': ['branchTip', 'checkedOutBranch', 'currentGitBranch', 'findActiveWorkflowByBranch', 'legacyStateDirRel', 'readWorkflow', 'terminalPhases', 'workflowDir', 'workflowStateRoot'],
+  'scripts/session-handoff.mjs': ['branchTip', 'checkedOutBranch', 'continuationProjection', 'currentGitBranch', 'findActiveWorkflowByBranch', 'legacyStateDirRel', 'readWorkflow', 'terminalPhases', 'workflowDir', 'workflowStateRoot'],
   'scripts/stop-archive.mjs': ['archiveWorkflow', 'branchRefState', 'branchTip', 'checkedOutBranch', 'closeArchivedCommit', 'descendsFrom', 'laneWriterRefusal', 'listWorkflowFilesAllHomes', 'noActiveChildrenCheck', 'parseWorkflowFile', 'snapshot', 'sweepLeavesChild', 'terminalMarkerCheck', 'terminalPhaseCheck'],
   'adapters/claude/hooks/pre-compact.mjs': ['findActiveWorkflow', 'snapshot'],
   'adapters/claude/hooks/session-start.mjs': ['findActiveWorkflow', 'readWorkflow'],
