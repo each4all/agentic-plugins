@@ -1,4 +1,4 @@
-# Completion Output Contract — flag minimum content, provenance, and the six-field proposal split
+# Completion Output Contract — flag minimum content, provenance, and the seven-field proposal split
 
 Normative contract for **what persona completion surfaces must pass** into the
 runtime completion footer (`scripts/footer.mjs render`) and **how the footer
@@ -18,7 +18,7 @@ Scope boundaries with the sibling contracts (single source, no restatement):
   schema, firing rules, and continue-vs-fresh policy** (ADR-0031).
 - **This document** owns the **minimum content / depth criteria** of the
   completion flags, the **per-field provenance schema**, and the
-  **six-field Active Next-Action Proposal split** between code emission and
+  **seven-field Active Next-Action Proposal split** between code emission and
   prose (ADR-0029 §1).
 
 Line references are anchors observed at decision time (`plugin-runtime`
@@ -75,7 +75,7 @@ Line references are anchors observed at decision time (`plugin-runtime`
 - **Name disambiguation.** The footer report's `session_handoff.next_command`
   and `next_session.command` are runtime **session-level** pointers (resume /
   `runtime:context status` / `runtime:consensus status` commands). They are
-  distinct from the six-field proposal's `next_command` field (§4), which
+  distinct from the seven-field proposal's `next_command` field (§4), which
   travels inside the compact `next_action` string. Same identifier, two
   contracts — do not conflate them when asserting output.
 
@@ -248,9 +248,10 @@ semantics**, not by copying another persona's mapper.
   action:` line against a contract-era runtime. The remedy is upgrading the
   persona plugin, not suppressing the marker.
 
-## 4. The six-field proposal split (code-backed floor vs prose)
+## 4. The seven-field proposal split (code-backed floor vs prose)
 
-The ADR-0029 §1 Active Next-Action Proposal has six fields. Under the frozen
+The ADR-0029 §1 Active Next-Action Proposal has seven fields (ADR-0074
+Decision 6 added `session`). Under the frozen
 schemas (§1), they split honestly as follows:
 
 | Field | Durable home | Code-emitted at terminal | Limit |
@@ -261,6 +262,7 @@ schemas (§1), they split honestly as follows:
 | `evidence_pointers` | workflow path + `latest_checkpoint.summary` | ✅ via `workflow path` artifact + `workflow checkpoint` line | only pointer-shaped evidence; inline evidence lists are prose-only |
 | `rejected_alternatives` | none | ❌ | prose-only — no durable home without a schema change (forbidden, ADR-0029 §3) |
 | `confidence` | none | ❌ | prose-only — same reason |
+| `session` | `next_step_session`, beside a fresh `next_step_detail` (ADR-0074 Decision 6, item 5) | ✅ from projection version 2, the value recorded | the persona writer records only `either` (for a `commit` next step), the orchestrator nothing; `same` and `new` are live only, computed in the completing session by `state.mjs session-advice`, and a phase note records the field as live; the live advice governs where it differs from the footer |
 
 **Honest limit (ADR-0031 lesson: prose-only = zero active triggers).** The
 prose-only fields (`rejected_alternatives`, `confidence`, the full
@@ -274,7 +276,8 @@ floor is display-layer obligation, pinned by shape tests
 
 Every persona completion surface (command `.md` and skill `SKILL.md`
 completion sections, and the state-write phase-note blocks) emits the
-proposal with **these six field keys, in this order**:
+proposal with **these seven field keys, in this order**, `session` followed
+by its `new session:` line:
 
 ```
 - selected_next:         <the recommended next step>
@@ -283,6 +286,8 @@ proposal with **these six field keys, in this order**:
 - evidence_pointers:     <pointers only — phase notes / files / artifacts>
 - confidence:            <HIGH | MEDIUM | LOW>
 - next_command:          <exact runnable next step>
+- session:               <same | new | either> — <one-line reason, as state.mjs session-advice prints it>
+                         new session: <the command a new session types to take the step, or "none: <why>">
 ```
 
 Allowed per-persona/per-verb variation (**slots**, not structure):
@@ -299,7 +304,8 @@ Allowed per-persona/per-verb variation (**slots**, not structure):
 - surrounding prose (typical candidates, routing guidance) stays
   persona-authored.
 
-Forbidden: dropping/renaming/reordering the six keys, and **re-enumerating
+Forbidden: dropping/renaming/reordering the seven keys or the `new session:`
+line, and **re-enumerating
 the field list in surrounding prose** (a second enumeration is the drift
 vector this template exists to remove — point at the block or the persona's
 contract section instead).
@@ -321,7 +327,8 @@ contract section instead).
 3. **Cross-persona template conformance**
    (`tests/plugin-shape/test-completion-output-contract.mjs`): every
    `- selected_next:` block across the four personas' commands/skills carries
-   the six keys in canonical order; per-persona site floors hold; no
+   the seven keys in canonical order, `session` followed by its `new session:`
+   line; per-persona site floors hold; no
    surrounding-prose re-enumeration of 3+ field tokens on one line.
 4. ~~**Doc ↔ code lockstep**~~ — retired 2026-10-07 with the check that this
    document's own template block stays in lockstep (E1's rule, owner-approved
