@@ -1433,7 +1433,7 @@
         "plugins/orchestrator/core/skills/_shared/references/session-handoff.md"
       ],
       "blocks": {
-        "release": "^TEXT_DIR='<the directory holding advice.json>'$"
+        "release": "^TEXT_DIR='<directory from step 1>'$"
       },
       "directories": [
         {
