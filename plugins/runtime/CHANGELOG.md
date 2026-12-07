@@ -20,6 +20,14 @@
 - The `designer` inventory addition affects `runtime:doctor` proof reuse. The reuse gate does not compare plugin-set membership; it compares a per-plugin `{source, claude_cache, codex_installed}` version triple for every name in `PLUGIN_NAMES`. A proof recorded before designer joined has no designer entry, so its triple reads all-null: reuse is invalidated exactly when designer is observable (its source manifest is present in the repo, or it is installed/cached on the host) and remains valid when designer is absent everywhere. In the normal dogfood case — running doctor inside this repo — the source manifest is present, so re-record the proof.
 - `cutover-audit.mjs`'s package map also omits `plugins/designer` (same reason as founder: the omcc cutover predates both personas). Unchanged here.
 
+## [0.106.0](https://github.com/each4all/agentic-plugins/compare/plugin-runtime-v0.105.3...plugin-runtime-v0.106.0) (2026-12-07)
+
+
+### Features
+
+* **plugin/runtime:** add the interactive_continue setting and the land grant ([#1131](https://github.com/each4all/agentic-plugins/issues/1131)) ([28cd44a](https://github.com/each4all/agentic-plugins/commit/28cd44af57d770396eeb08b001610bf6f2f49ad9))
+* **plugin/runtime:** read the version-2 workflow projection and its next-step session ([#1130](https://github.com/each4all/agentic-plugins/issues/1130)) ([d8baef6](https://github.com/each4all/agentic-plugins/commit/d8baef6bf00c1e9410c818cebf57e1a9c55bce2d))
+
 ## [0.105.3](https://github.com/each4all/agentic-plugins/compare/plugin-runtime-v0.105.2...plugin-runtime-v0.105.3) (2026-12-02)
 
 
