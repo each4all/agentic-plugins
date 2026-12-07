@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 
 import {
   buildHandoffGuidance,
+  guidanceSessionNote,
   evaluateSessionHandoff,
   formatText,
   normalizeProjection,
@@ -851,3 +852,263 @@ async function rejectsAsync(promise, pattern) {
   }
   throw new Error('Expected promise to reject');
 }
+
+// ADR-0074 Decision 6, item 5 and Decision 7, item 2 — the runtime reads a
+// version-2 projection, whose optional next_step_session (new | either) is
+// rendered in place of recommended_session's two values, before any producer
+// writes one. The unversioned projection reads exactly as before.
+describe('runtime projection version 2 (ADR-0074 D6.5)', () => {
+  const v1 = (overrides = {}) => ({
+    workflow_kind: 'engineer',
+    workflow_id: 'w1',
+    workflow_path: '.agentic-plugins/state/engineer/workflows/w1.md',
+    phase: 'phase-2-presented',
+    next_action: 'critique',
+    archive_gate: 'not_terminal',
+    routing_recommendation: '/engineer:resume',
+    ...overrides,
+  });
+  const v2 = (overrides = {}) => v1({ projection_version: 2, ...overrides });
+
+  it('normalizes version 1 unchanged, absent or explicit, and version 2 with its field', () => {
+    const absent = normalizeProjection(v1());
+    strictEqual(absent.error, null);
+    deepStrictEqual(normalizeProjection(v1({ projection_version: 1 })), absent);
+    strictEqual('projection_version' in absent.projection, false, 'a version-1 projection normalizes with no new key');
+    strictEqual('next_step_session' in absent.projection, false);
+    const fieldless = normalizeProjection(v2());
+    strictEqual(fieldless.error, null);
+    strictEqual(fieldless.projection.projection_version, 2);
+    strictEqual('next_step_session' in fieldless.projection, false, 'a fieldless version 2 keeps the key absent');
+    // A normalized projection reads back through the normalizer unchanged.
+    for (const raw of [v1(), v2(), v2({ next_step_session: 'either' })]) {
+      const once = normalizeProjection(raw).projection;
+      deepStrictEqual(normalizeProjection(once).projection, once, JSON.stringify(raw));
+    }
+    for (const value of ['new', 'either']) {
+      const accepted = normalizeProjection(v2({ next_step_session: value }));
+      strictEqual(accepted.error, null, value);
+      strictEqual(accepted.projection.next_step_session, value);
+    }
+  });
+
+  it('refuses a version it does not read, a field value it does not know, and the field in version 1', () => {
+    const cases = [
+      [v1({ projection_version: 3 }), /projection_version must be absent or one of 1, 2/],
+      [v1({ projection_version: '2' }), /projection_version/],
+      [v1({ projection_version: 0 }), /projection_version/],
+      [v1({ projection_version: null }), /projection_version/],
+      [v1({ projection_version: 2.5 }), /projection_version/],
+      [v2({ next_step_session: 'same' }), /same is live advice only/],
+      [v2({ next_step_session: 'fresh' }), /next_step_session must be absent or one of new, either/],
+      [v2({ next_step_session: null }), /next_step_session/],
+      [v2({ next_step_session: 1 }), /next_step_session/],
+      [v1({ next_step_session: 'new' }), /next_step_session needs projection_version 2/],
+      [v1({ projection_version: 1, next_step_session: 'either' }), /needs projection_version 2/],
+      [{ ...v2(), unexpected_key: 1 }, /unknown field\(s\): unexpected_key/],
+      // The versioned fields are judged before an unknown key, so a newer
+      // producer's projection is refused as a version, not as a stray key.
+      [{ ...v1({ projection_version: 3 }), newer_key: 1 }, /projection_version must be absent or one of 1, 2/],
+      [{ ...v2({ next_step_session: 'same' }), newer_key: 1 }, /same is live advice only/],
+    ];
+    for (const [raw, pattern] of cases) {
+      const { projection, error } = normalizeProjection(raw);
+      strictEqual(projection, null, JSON.stringify(raw));
+      ok(pattern.test(error), `${error} should match ${pattern}`);
+    }
+  });
+
+  it('keeps the routing of a valid version-2 unsupported kind and drops it when a versioned field is invalid', () => {
+    const valid = normalizeProjection(v2({ workflow_kind: 'image', next_step_session: 'either', routing_recommendation: '/image:frame' }));
+    strictEqual(valid.unsupportedKind, 'image');
+    strictEqual(valid.unsupportedRouting, '/image:frame');
+    for (const raw of [
+      v2({ workflow_kind: 'image', next_step_session: 'same', routing_recommendation: '/image:frame' }),
+      v1({ workflow_kind: 'image', projection_version: 9, routing_recommendation: '/image:frame' }),
+    ]) {
+      const refused = normalizeProjection(raw);
+      strictEqual(refused.unsupportedKind ?? null, null, JSON.stringify(raw));
+      strictEqual(refused.unsupportedRouting ?? null, null, JSON.stringify(raw));
+    }
+    // A missing or malformed kind names no workflow: version 2 lends no route,
+    // where version 1 keeps its behavior.
+    for (const kind of [undefined, '', 7]) {
+      const body = { ...v2({ next_step_session: 'either' }), workflow_kind: kind };
+      if (kind === undefined) delete body.workflow_kind;
+      const refused = normalizeProjection(body);
+      ok(refused.error, String(kind));
+      strictEqual(refused.unsupportedRouting, null, String(kind));
+    }
+    const legacy = { ...v1() };
+    delete legacy.workflow_kind;
+    strictEqual(normalizeProjection(legacy).unsupportedRouting, '/engineer:resume');
+  });
+
+  it('decides from the projected next-step session where the version-1 matrix would differ', () => {
+    // green + new: the matrix says current_or_resumed; the projection says new.
+    const greenNew = evaluateSessionHandoff({ riskLevel: 'green', projection: normalizeProjection(v2({ next_step_session: 'new' })).projection });
+    strictEqual(greenNew.next_step_session, 'new');
+    strictEqual(greenNew.next_step_session_source, 'projection');
+    strictEqual(greenNew.recommended_session, 'fresh_or_resumed');
+    strictEqual(greenNew.next_command, '/engineer:resume');
+    // yellow + ready_to_archive + either: the matrix says fresh_or_resumed.
+    const either = evaluateSessionHandoff({
+      riskLevel: 'yellow',
+      projection: normalizeProjection(v2({ archive_gate: 'ready_to_archive', next_step_session: 'either' })).projection,
+    });
+    strictEqual(either.next_step_session, 'either');
+    strictEqual(either.recommended_session, 'current_or_resumed');
+    strictEqual(either.next_command, '/engineer:resume', 'either names the route too: a new session works there');
+    ok(/new session works too/.test(either.reason), either.reason);
+    // A version-2 projection without the field decides by the matrix, with no new key.
+    const fieldless = evaluateSessionHandoff({ riskLevel: 'yellow', projection: normalizeProjection(v2({ archive_gate: 'ready_to_archive' })).projection });
+    strictEqual(fieldless.recommended_session, 'fresh_or_resumed');
+    strictEqual('next_step_session' in fieldless, false);
+  });
+
+  it('lets only a measured red reading outrank a projected either', () => {
+    const projection = normalizeProjection(v2({ next_step_session: 'either' })).projection;
+    for (const args of [{ riskLevel: 'red' }, { riskLevel: 'red', riskSupplied: true }, { riskLevel: 'red', riskMeasured: 'yes' }]) {
+      const unmeasured = evaluateSessionHandoff({ ...args, projection });
+      strictEqual(unmeasured.next_step_session, 'either', JSON.stringify(args));
+      strictEqual(unmeasured.recommended_session, 'current_or_resumed', JSON.stringify(args));
+      strictEqual(/context/.test(unmeasured.reason), false, 'an unmeasured risk is never cited');
+    }
+    const measured = evaluateSessionHandoff({ riskLevel: 'red', riskSupplied: true, riskMeasured: true, projection });
+    strictEqual(measured.next_step_session, 'new');
+    strictEqual(measured.next_step_session_source, 'measured_context');
+    strictEqual(measured.projected_next_step_session, 'either');
+    strictEqual(measured.recommended_session, 'fresh_or_resumed');
+    // A measured red beside a projected new agrees with it: the workflow's own value.
+    const agreeing = evaluateSessionHandoff({ riskLevel: 'red', riskMeasured: true, projection: normalizeProjection(v2({ next_step_session: 'new' })).projection });
+    strictEqual(agreeing.next_step_session, 'new');
+    strictEqual(agreeing.next_step_session_source, 'projection');
+    strictEqual('projected_next_step_session' in agreeing, false);
+    // A measured yellow or green leaves the projected value in place.
+    strictEqual(evaluateSessionHandoff({ riskLevel: 'yellow', riskMeasured: true, projection }).next_step_session, 'either');
+  });
+
+  it('renders one result in check: the session line, the next action quoting the route, and identical version-1 output', async () => {
+    const root = newTmp('runtime-check-v2-');
+    const write = async (name, body) => {
+      const path = join(root, name);
+      await writeFile(path, JSON.stringify(body));
+      return path;
+    };
+    const check = (path) => runContext({ command: 'check', repoRoot: root, risk: 'yellow', workflowProjectionFile: path });
+
+    const either = await check(await write('either.json', v2({ next_step_session: 'either' })));
+    strictEqual(either.projection_error, undefined);
+    strictEqual(either.next_session.recommended_action,
+      'Continue here, or in a new session: every input the next step reads is in files; in the new session, follow the workflow\'s route (/engineer:resume) and it resumes.');
+    let text = formatText(either);
+    ok(text.includes('- next-step session: either\n'), text);
+    strictEqual(text.includes('- recommended session:'), false, 'the projected value replaces the two values');
+    ok(text.includes('- next command: /engineer:resume'), text);
+
+    const fresh = await check(await write('new.json', v2({ next_step_session: 'new' })));
+    strictEqual(fresh.next_session.recommended_action,
+      'Start a new session for the next step, as the workflow records; in the new session, follow the workflow\'s route (/engineer:resume) and it resumes.');
+    ok(formatText(fresh).includes('- next-step session: new\n'));
+
+    // Unversioned, explicit 1 and fieldless 2 render the same text and JSON.
+    const plain = await check(await write('v1.json', v1()));
+    const explicit = await check(await write('v1-explicit.json', v1({ projection_version: 1 })));
+    const fieldless = await check(await write('v2-fieldless.json', v2()));
+    deepStrictEqual(explicit, plain);
+    deepStrictEqual(fieldless, plain);
+    text = formatText(plain);
+    ok(text.includes('- recommended session: current_or_resumed'), text);
+    strictEqual(text.includes('next-step session'), false);
+
+    // A future version inside an ok envelope is refused with the versions named.
+    const future = await check(await write('future.json', { projection: v1({ projection_version: 3 }), status: 'ok', routing: '/engineer:resume', gate_failures: [] }));
+    ok(/one of 1, 2/.test(future.projection_error), future.projection_error);
+    strictEqual('next_step_session' in future.session_handoff, false);
+    ok(future.next_session.recommended_action.startsWith('Prefer a fresh or resumed session'), 'the risk default stands');
+  });
+
+  it('keeps the stored handoff\'s freshness checks beside a projected either in status', async () => {
+    const root = newTmp('runtime-status-v2-');
+    await runContext({
+      command: 'capture',
+      repoRoot: root,
+      runId: RUN_ID,
+      now: new Date('2026-05-13T00:00:00.000Z'),
+      summary: 'Stored handoff for the v2 freshness test.',
+      risk: 'yellow',
+      nextSessionPrompt: 'Continue from the artifact.',
+    });
+    const projPath = join(root, 'either.json');
+    await writeFile(projPath, JSON.stringify(v2({ next_step_session: 'either' })));
+    const status = (now) => runContext({ command: 'status', repoRoot: root, runId: RUN_ID, now: new Date(now), workflowProjectionFile: projPath });
+
+    const fresh = await status('2026-05-13T00:05:00.000Z');
+    strictEqual(fresh.handoff.guidance.session_handoff.next_step_session, 'either');
+    const freshText = formatText(fresh);
+    ok(freshText.includes('- next-step session: either'));
+    // The capture's own action and prompt read as saved, the freshness value
+    // as the stored handoff's, never as a second recommendation.
+    ok(freshText.includes('\nsaved next action (recorded at capture; the next-step session above is the current advice): '), freshText);
+    strictEqual(freshText.includes('\nrecommended next action:'), false, freshText);
+    ok(freshText.includes('\nsaved next-session prompt (recorded at capture):\n'), freshText);
+    // This capture's source cannot be verified, so its freshness asks for a new
+    // capture, and the guidance credits that, not the projection.
+    strictEqual(fresh.handoff.guidance.state, 'inspect_context');
+    ok(freshText.includes("- recommended_session: fresh_or_resumed (the stored handoff's freshness: capture again before reusing it; the next-step session below is the workflow's advice)\n"), freshText);
+    // A version-1 projection renders the old labels.
+    await writeFile(join(root, 'v1.json'), JSON.stringify(v1()));
+    const v1Text = formatText(await runContext({ command: 'status', repoRoot: root, runId: RUN_ID, now: new Date('2026-05-13T00:05:00.000Z'), workflowProjectionFile: join(root, 'v1.json') }));
+    ok(v1Text.includes('\nrecommended next action: '), v1Text);
+    strictEqual(v1Text.includes('saved next action'), false);
+    strictEqual(v1Text.includes('the next-step session below'), false);
+    strictEqual(v1Text.includes('decided by the next-step session'), false);
+
+    // The guidance's session names what decided it, over a reusable capture.
+    const reusable = { status: 'verified', current_dirty: false };
+    const guide = (session, stale = false) => buildHandoffGuidance({
+      runId: RUN_ID, stale, sourceFreshness: reusable,
+      sessionHandoff: evaluateSessionHandoff({ riskLevel: 'green', projection: normalizeProjection(v2({ next_step_session: session })).projection }),
+    });
+    const decided = guide('new');
+    strictEqual(decided.state, 'session_handoff_fresh');
+    strictEqual(guidanceSessionNote(decided), ' (decided by the next-step session below)');
+    strictEqual(guidanceSessionNote(guide('either')), " (the stored handoff is reusable; the next-step session below is the workflow's advice)");
+    strictEqual(guidanceSessionNote(guide('either', true)), " (the stored handoff's freshness: capture again before reusing it; the next-step session below is the workflow's advice)");
+    strictEqual(guidanceSessionNote(buildHandoffGuidance({ runId: RUN_ID, stale: false, sourceFreshness: reusable, sessionHandoff: evaluateSessionHandoff({ riskLevel: 'red', projection: normalizeProjection(v1()).projection }) })), '', 'a version-1 guidance has no note');
+
+    // Past the stale bound the stored handoff still forces a fresh capture,
+    // whatever the projection records.
+    const stale = await status('2026-05-15T00:05:00.000Z');
+    strictEqual(stale.handoff.stale, true);
+    strictEqual(stale.handoff.guidance.recommended_session, 'fresh_or_resumed');
+    strictEqual(stale.handoff.guidance.state, 'capture_new_context');
+    strictEqual(stale.handoff.guidance.session_handoff.next_step_session, 'either');
+    ok(formatText(stale).includes("- recommended_session: fresh_or_resumed (the stored handoff's freshness: capture again before reusing it; the next-step session below is the workflow's advice)\n"), formatText(stale));
+  });
+
+  it('lends no route from a version-2 kind that would break a line, bare or in an envelope, and counts check figures as no measurement', async () => {
+    const root = newTmp('runtime-check-v2-kind-');
+    const bad = { ...v2({ next_step_session: 'either' }), workflow_kind: 'ima\nge' };
+    strictEqual(normalizeProjection(bad).unsupportedKind ?? null, null);
+    strictEqual(normalizeProjection(bad).unsupportedRouting, null);
+    // Version 1 keeps its behavior.
+    strictEqual(normalizeProjection({ ...v1(), workflow_kind: 'ima\nge' }).unsupportedRouting, '/engineer:resume');
+    for (const [name, body] of [['bare.json', bad], ['envelope.json', { projection: bad, status: 'ok', routing: '/engineer:resume', gate_failures: [] }]]) {
+      const path = join(root, name);
+      await writeFile(path, JSON.stringify(body));
+      const red = await runContext({ command: 'check', repoRoot: root, risk: 'red', workflowProjectionFile: path });
+      ok(red.projection_error, name);
+      strictEqual(red.session_handoff?.next_command ?? null, null, name);
+      strictEqual(formatText(red).includes('ima\nge'), false, name);
+    }
+    // check's token figures are caller numbers with no provenance: a red
+    // reading from them leaves a projected either standing.
+    const eitherPath = join(root, 'either.json');
+    await writeFile(eitherPath, JSON.stringify(v2({ next_step_session: 'either' })));
+    const figures = await runContext({ command: 'check', repoRoot: root, tokenBudget: 1000, usedTokens: 950, workflowProjectionFile: eitherPath });
+    strictEqual(figures.risk_level, 'red');
+    strictEqual(figures.session_handoff.next_step_session, 'either');
+    strictEqual(figures.session_handoff.next_step_session_source, 'projection');
+  });
+});

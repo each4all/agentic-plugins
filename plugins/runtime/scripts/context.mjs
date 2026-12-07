@@ -53,12 +53,21 @@ const NOTE_HOSTS = new Set(['claude', 'codex']);
 // kind still degrades honestly through the unsupported-kind path.
 const VALID_WORKFLOW_KINDS = new Set(['engineer', 'orchestrator', 'founder', 'designer']);
 const VALID_ARCHIVE_GATES = new Set(['ready_to_archive', 'blocked', 'not_terminal']);
-// The bounded projection carries ONLY these fields (ADR-0031 §schema);
-// `checkpoint` is the only optional one — every other field is required.
-const PROJECTION_FIELDS = new Set([
+// The bounded projection carries ONLY these fields (ADR-0031 Decision 2);
+// `checkpoint` is the only optional one of version 1 — every other field is
+// required. A projection without `projection_version` is version 1, as is an
+// explicit 1. Version 2 (ADR-0074 Decision 6, item 5) adds one optional
+// field, `next_step_session`, the session the workflow records for its next
+// step: `new` or `either`, never `same`, which only live advice computed in a
+// session says.
+const PROJECTION_FIELDS_V1 = new Set([
   'workflow_kind', 'workflow_id', 'workflow_path', 'phase',
   'next_action', 'checkpoint', 'archive_gate', 'routing_recommendation',
+  'projection_version',
 ]);
+const PROJECTION_FIELDS_V2 = new Set([...PROJECTION_FIELDS_V1, 'next_step_session']);
+const PROJECTION_VERSIONS = [1, 2];
+const PROJECTED_NEXT_STEP_SESSIONS = new Set(['new', 'either']);
 const PROJECTION_REQUIRED_STRINGS = ['workflow_id', 'workflow_path', 'phase', 'next_action', 'routing_recommendation'];
 const RUN_ID_RE = /^context-\d{8}T\d{6}Z-[0-9a-f]{6}$/;
 const ARTIFACT_KIND_RE = /^[A-Za-z0-9._-]+$/;
@@ -278,7 +287,7 @@ export async function checkContext(options = {}) {
       // C16 — a valid projection's session decision outranks the risk-only
       // default, so the two lines of the report advise the same session.
       recommended_action: projection && sessionHandoff
-        ? sessionHandoffNextAction(sessionHandoff.recommended_session, 'check')
+        ? sessionHandoffNextAction(sessionHandoff.recommended_session, 'check', sessionHandoff)
         : defaultCheckNextAction(budgetCheck.riskLevel),
       prompt_pointer: null,
       prompt_preview: null,
@@ -1726,11 +1735,17 @@ export function formatText(report) {
       lines.push(`- ${artifact.kind}: ${artifact.pointer}`);
     }
   }
+  // A projected next-step session is the current advice (ADR-0031 Decision
+  // item 2): the capture's own action and prompt are what was saved then, and
+  // read as such beside it, never as a second recommendation.
+  const projectedSession = Boolean(report.handoff?.guidance?.session_handoff?.next_step_session);
   if (report.next_session?.recommended_action) {
-    lines.push('', `recommended next action: ${report.next_session.recommended_action}`);
+    lines.push('', projectedSession
+      ? `saved next action (recorded at capture; the next-step session above is the current advice): ${report.next_session.recommended_action}`
+      : `recommended next action: ${report.next_session.recommended_action}`);
   }
   if (report.next_session?.prompt_preview) {
-    lines.push('', 'recommended next-session prompt:', report.next_session.prompt_preview);
+    lines.push('', projectedSession ? 'saved next-session prompt (recorded at capture):' : 'recommended next-session prompt:', report.next_session.prompt_preview);
   }
   pushLimits(lines, report.limits);
   return lines.join('\n');
@@ -1745,7 +1760,7 @@ function pushLimits(lines, limits) {
 
 function pushSessionHandoff(lines, sessionHandoff) {
   lines.push('', 'session handoff (continue-vs-fresh):');
-  lines.push(`- recommended session: ${sessionHandoff.recommended_session}`);
+  lines.push(sessionHandoffSessionLine(sessionHandoff));
   lines.push(`- reason: ${sessionHandoff.reason}`);
   lines.push(`- archive gate: ${sessionHandoff.archive_gate} — ${sessionHandoff.archive_gate_report}`);
   if (sessionHandoff.unsupported_workflow_kind) {
@@ -1971,13 +1986,44 @@ function oneLineDiagnostic(value) {
 // current_or_resumed" with an action that says to start a fresh session. The
 // check words the fresh case with capture, since it has no handoff artifact;
 // the footer names no prompt, which its sidecars do not supply.
-export function sessionHandoffNextAction(recommendedSession, surface) {
+//
+// ADR-0074 Decision 6, item 5 — when the handoff carries a projected
+// next-step session, the action follows it, quoting the workflow's route as
+// the projection gives it (a route may be prose, so it is never called a
+// command), and never attributing to the workflow a `new` that a measured
+// reading decided.
+export function sessionHandoffNextAction(recommendedSession, surface, handoff = null) {
+  const nextStepSession = handoff?.next_step_session ?? null;
+  if (nextStepSession) {
+    const route = handoff.routing_recommendation;
+    const there = route ? `; in the new session, follow the workflow's route (${route}) and it resumes` : '';
+    if (nextStepSession === 'new') {
+      return handoff.next_step_session_source === 'measured_context'
+        ? `Start a new session for the next step: context use was measured red in this session${there}.`
+        : `Start a new session for the next step, as the workflow records${there}.`;
+    }
+    return `Continue here, or in a new session: every input the next step reads is in files${there}.`;
+  }
   if (recommendedSession === 'fresh_or_resumed') {
     return surface === 'check'
       ? 'Start a fresh or resumed session, as the session handoff recommends, before substantial follow-up work; run runtime:context capture first if no handoff artifact exists.'
       : 'Start a fresh or resumed session, as the session handoff recommends, before substantial follow-up work.';
   }
   return 'Continue in the current or a resumed session, as the session handoff recommends; keep artifact pointers available.';
+}
+
+// The text line naming a session handoff's session, shared by the status and
+// check report and the footer so both render one result: a projected
+// next-step session in place of recommended_session's two values (ADR-0074
+// Decision 6, item 5), else the two values as before.
+export function sessionHandoffSessionLine(sessionHandoff) {
+  if (sessionHandoff.next_step_session) {
+    const measured = sessionHandoff.next_step_session_source === 'measured_context'
+      ? ` (measured context use; the workflow records ${sessionHandoff.projected_next_step_session})`
+      : '';
+    return `- next-step session: ${sessionHandoff.next_step_session}${measured}`;
+  }
+  return `- recommended session: ${sessionHandoff.recommended_session}`;
 }
 
 function hostHandoffCommands(runId) {
@@ -2244,7 +2290,7 @@ export function buildHandoffGuidance({ runId, stale, sourceFreshness, sessionHan
 // else the standalone `routing` arg) and shapes the next-session command, not
 // the binary decision. Returns null only when none of the three inputs is
 // present (nothing to decide).
-export function evaluateSessionHandoff({ riskLevel = null, riskSupplied = null, projection = null, routing = null, unsupportedKind = null } = {}) {
+export function evaluateSessionHandoff({ riskLevel = null, riskSupplied = null, riskMeasured = false, projection = null, routing = null, unsupportedKind = null } = {}) {
   // ADR-0031 (runtime-unsupported-kind) — an active workflow whose kind runtime
   // cannot model (e.g. image, or a typo) reaches the seam as projection=null +
   // unsupportedKind=<name>. The honest path fires only for a real, named-but-
@@ -2278,7 +2324,34 @@ export function evaluateSessionHandoff({ riskLevel = null, riskSupplied = null, 
   const routingRecommendation = (projection && projection.routing_recommendation) || stringOrNull(routing) || null;
   let recommendedSession;
   let reason;
-  if (risk === 'red') {
+  // ADR-0074 Decision 6, item 5 — a version-2 projection that carries the
+  // session its workflow records for the next step decides in place of the
+  // matrix below: `new` (a clean seam) or `either` (every input the next step
+  // reads is in files). Only a measured reading outranks it (Decision 6,
+  // items 2 and 4): a red context use measured in this session turns a
+  // projected `either` into `new`; a projected `new` stays the workflow's.
+  // A declared, recorded or defaulted risk is no measurement and is never
+  // cited here. recommended_session keeps its two values for machine
+  // consumers and the stored handoff's freshness merge (buildHandoffGuidance).
+  const projected = projection && PROJECTED_NEXT_STEP_SESSIONS.has(projection.next_step_session)
+    ? projection.next_step_session
+    : null;
+  let nextStepSession = null;
+  let nextStepSessionSource = null;
+  if (projected) {
+    if (projected === 'either' && riskRecognized && risk === 'red' && riskMeasured === true) {
+      nextStepSession = 'new';
+      nextStepSessionSource = 'measured_context';
+      reason = 'context use measured red in this session — start a new session, though the workflow records either for its next step';
+    } else {
+      nextStepSession = projected;
+      nextStepSessionSource = 'projection';
+      reason = projected === 'new'
+        ? 'the workflow records new for its next step — a clean seam: start the next step in a new session'
+        : 'the workflow records either for its next step — every input it reads is in files, so a new session works too';
+    }
+    recommendedSession = nextStepSession === 'new' ? 'fresh_or_resumed' : 'current_or_resumed';
+  } else if (risk === 'red') {
     recommendedSession = 'fresh_or_resumed';
     reason = 'context budget risk is red — hand off to a fresh session regardless of archive-gate state';
   } else if (risk === 'green') {
@@ -2308,7 +2381,9 @@ export function evaluateSessionHandoff({ riskLevel = null, riskSupplied = null, 
     routing_recommendation: routingRecommendation,
     // Concrete next command when handing off — the routing recommendation IS
     // the command to start/resume the next session's work (ADR-0031 output).
-    next_command: recommendedSession === 'fresh_or_resumed' ? routingRecommendation : null,
+    // A projected next-step session names it for `either` too: a new session
+    // works there as well (ADR-0074 Decision 6, item 2, rule 5).
+    next_command: recommendedSession === 'fresh_or_resumed' || nextStepSession ? routingRecommendation : null,
     workflow: projection
       ? {
           kind: projection.workflow_kind,
@@ -2324,6 +2399,13 @@ export function evaluateSessionHandoff({ riskLevel = null, riskSupplied = null, 
       'Archive readiness is a pure-evaluator REPORT, not an archive action — runtime is non-mutating (ADR-0024).',
     ],
   };
+  // ADR-0074 Decision 6, item 5 — present only when a version-2 projection
+  // carried the field, so a version-1 handoff's JSON is unchanged.
+  if (nextStepSession) {
+    result.next_step_session = nextStepSession;
+    result.next_step_session_source = nextStepSessionSource;
+    if (nextStepSessionSource === 'measured_context') result.projected_next_step_session = projected;
+  }
   // ADR-0031 (runtime-unsupported-kind) — name the unmodelable kind explicitly
   // and record the boundary (modeling new kinds is a separate enablement
   // change) rather than silently presenting it as no-active-workflow.
@@ -2362,7 +2444,36 @@ export function normalizeProjection(raw) {
   if (typeof raw !== 'object' || Array.isArray(raw)) {
     return { projection: null, error: 'workflow projection must be a JSON object' };
   }
-  const unknown = Object.keys(raw).filter((key) => !PROJECTION_FIELDS.has(key));
+  // ADR-0074 Decision 6, item 5 — the version and its one new field are read
+  // first, before the unknown-key check (so a newer version is named as such)
+  // and before the unsupported-kind path, whose routing becomes a next
+  // command: a projection whose versioned fields cannot be trusted keeps none
+  // of its routing.
+  let version = 1;
+  if (Object.hasOwn(raw, 'projection_version')) {
+    if (!PROJECTION_VERSIONS.includes(raw.projection_version)) {
+      return {
+        projection: null,
+        error: `workflow projection projection_version must be absent or one of ${PROJECTION_VERSIONS.join(', ')} (the versions this runtime reads)`,
+      };
+    }
+    version = raw.projection_version;
+  }
+  let nextStepSession = null;
+  if (Object.hasOwn(raw, 'next_step_session')) {
+    if (version < 2) {
+      return { projection: null, error: 'workflow projection next_step_session needs projection_version 2' };
+    }
+    if (!PROJECTED_NEXT_STEP_SESSIONS.has(raw.next_step_session)) {
+      return {
+        projection: null,
+        error: `workflow projection next_step_session must be absent or one of ${[...PROJECTED_NEXT_STEP_SESSIONS].join(', ')} (same is live advice only, never projected)`,
+      };
+    }
+    nextStepSession = raw.next_step_session;
+  }
+  const fields = version >= 2 ? PROJECTION_FIELDS_V2 : PROJECTION_FIELDS_V1;
+  const unknown = Object.keys(raw).filter((key) => !fields.has(key));
   if (unknown.length > 0) {
     return { projection: null, error: `workflow projection has unknown field(s): ${unknown.join(', ')}` };
   }
@@ -2383,8 +2494,14 @@ export function normalizeProjection(raw) {
     // as an unsupported kind — that report would contradict its own
     // supported-kind list ("unsupported kind 'founder'" next to a list
     // naming founder).
-    const rejectedKind =
+    const unsupportedName =
       trimmedKind && !VALID_WORKFLOW_KINDS.has(trimmedKind) ? trimmedKind : null;
+    // Version 2 names an unsupported kind only by a single-line name: a kind
+    // that would break a report line is malformed, not unsupported, and lends
+    // no route (version 1 keeps its behavior).
+    const rejectedKind = version >= 2 && unsupportedName && /[\x00-\x1f\x7f]/.test(unsupportedName)
+      ? null
+      : unsupportedName;
     return {
       projection: null,
       error: `workflow projection workflow_kind must be one of ${[...VALID_WORKFLOW_KINDS].join(', ')}`,
@@ -2394,7 +2511,10 @@ export function normalizeProjection(raw) {
       // wiring carries routing only inside the projection file (it does not
       // also pass --routing-recommendation standalone), so dropping it here
       // would leave a fresh handoff with no next_command.
-      unsupportedRouting: singleLineStringOrNull(raw.routing_recommendation),
+      // Version 2 lends its routing only beside a named unsupported kind: a
+      // missing or malformed kind is no workflow this runtime can name, so
+      // its route is not a next command (version 1 keeps its behavior).
+      unsupportedRouting: version >= 2 && !rejectedKind ? null : singleLineStringOrNull(raw.routing_recommendation),
     };
   }
   if (!VALID_ARCHIVE_GATES.has(raw.archive_gate)) {
@@ -2423,7 +2543,14 @@ export function normalizeProjection(raw) {
       error: 'workflow projection workflow_path must be a repo-relative pointer (no absolute path, drive letter, UNC, or ..)',
     };
   }
-  out.checkpoint = stringOrNull(raw.checkpoint); // the only optional field
+  out.checkpoint = stringOrNull(raw.checkpoint); // the only optional field of version 1
+  // Version 1 normalizes as it always did; only version 2 adds its keys.
+  // A fieldless version 2 keeps the key absent, so a normalized projection
+  // reads back through this normalizer unchanged.
+  if (version >= 2) {
+    out.projection_version = version;
+    if (nextStepSession) out.next_step_session = nextStepSession;
+  }
   return { projection: out, error: null };
 }
 
@@ -2527,6 +2654,17 @@ function runIdTimestampMs(runId) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+// Under a version-2 projected next-step session (ADR-0031 Decision item 2) the
+// merged guidance's session says what decided it: the projected session, or
+// the stored handoff's freshness beside it. A version-1 guidance has no note.
+export function guidanceSessionNote(guidance) {
+  if (!guidance?.session_handoff?.next_step_session) return '';
+  if (guidance.state === 'session_handoff_fresh') return ' (decided by the next-step session below)';
+  return guidance.recommended_session === 'fresh_or_resumed'
+    ? ' (the stored handoff\'s freshness: capture again before reusing it; the next-step session below is the workflow\'s advice)'
+    : ' (the stored handoff is reusable; the next-step session below is the workflow\'s advice)';
+}
+
 function formatHandoffLookup(handoff) {
   const selected = handoff.selected_at ?? 'unknown';
   const age = handoff.age_minutes === null ? 'unknown' : `${handoff.age_minutes} minutes`;
@@ -2545,7 +2683,7 @@ function formatHandoffLookup(handoff) {
   if (handoff.guidance) {
     lines.push(
       `handoff guidance: ${handoff.guidance.state}`,
-      `- recommended_session: ${handoff.guidance.recommended_session}`,
+      `- recommended_session: ${handoff.guidance.recommended_session}${guidanceSessionNote(handoff.guidance)}`,
       `- reason: ${handoff.guidance.reason}`,
       `- recommended_action: ${handoff.guidance.recommended_action}`,
     );

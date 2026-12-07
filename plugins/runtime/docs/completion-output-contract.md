@@ -51,9 +51,11 @@ Line references are anchors observed at decision time (`plugin-runtime`
   fatigue); the marker exists to make *silent degradation* visible, not to
   annotate every default.
 - **The durable `next_action` string stays schema-frozen** (ADR-0029 §3: no
-  durable next_action schema change; the ADR-0031 8-field projection is
-  likewise frozen — the runtime seam rejects unknown keys). Everything this
-  contract adds rides flag values, return values, and report fields.
+  durable next_action schema change; the ADR-0031 projection is bounded —
+  the runtime seam rejects unknown keys, and a field is added only with a new
+  `projection_version`, as version 2 adds `next_step_session`, ADR-0074
+  Decision 6, item 5). Everything this contract adds rides flag values,
+  return values, and report fields.
 - **S9 is additive-visible, not semantics-defining (ADR-0043 §4
   determination).** This slice adds no footer flags and no flag semantics a
   persona emission depends on: the enriched sidecar flags render correctly
@@ -120,7 +122,7 @@ semantics**, not by copying another persona's mapper.
 - `--completion-reason` names the projection `phase`, and for `blocked` the
   failed gate tokens. The gate tokens travel from the pure stop-archive
   evaluator's `gateFailures` via the projection-compute **return value**
-  (`gate_failures`), never inside the frozen 8-field projection JSON. Gate
+  (`gate_failures`), never inside the bounded projection JSON (its 8 fields, plus the two version 2 adds). Gate
   tokens are **fail-closed collapses**: `head_moved` also covers a failed
   git probe, and `no_active_engineer_children` also covers a failed child
   scan (the conservative sentinel) — unblocking-action wording must not
@@ -180,19 +182,49 @@ semantics**, not by copying another persona's mapper.
   proposal's `evidence_pointers`, §4). The renderer single-line-sanitizes it
   (control characters and newlines collapse to spaces): the projection file
   accepts free text, and interpolating it raw could fabricate footer lines.
+- A version-2 projection (`projection_version: 2`) may carry
+  `next_step_session`, `new` or `either`: the session its workflow records
+  for the next step (ADR-0074 Decision 6, item 5). When it does, the handoff
+  reports `next_step_session` with `next_step_session_source`
+  (`projection`, or `measured_context` when a red context use measured in
+  this session, the footer's `--context-state-source measured`, outranks a
+  projected `either`), `recommended_session` follows it (`new` →
+  `fresh_or_resumed`, `either` → `current_or_resumed`) for machine consumers
+  and the stored handoff's freshness merge, `next_command` names the routing
+  for both values, and the text prints `- next-step session: <value>` in
+  place of `- recommended session:`. A declared, recorded or defaulted risk
+  never outranks it. A projection without the field (unversioned, an
+  explicit `projection_version: 1`, or version 2 without it) renders as
+  before. Any other version, a `same` (live advice only), any other value,
+  and the field in version 1 reject the projection, before the
+  unsupported-kind path, so a rejected projection lends no routing. A
+  producer that falls back to version 1 writes it unversioned: a runtime
+  older than this reader refuses an explicit `projection_version`. A
+  version-2 projection with a missing or malformed `workflow_kind` (a kind
+  holding a newline or other control character included) lends no routing
+  either; only a named unsupported kind does. The footer's action
+  quotes the route localized for its host; `check`, which takes no host,
+  quotes it as written, and its `--token-budget` figures are caller numbers
+  with no provenance, never a measurement. `status` prints the stored
+  capture's action and prompt as `saved next action (recorded at capture; …)`
+  and `saved next-session prompt (recorded at capture):`, and notes on the
+  guidance's `recommended_session` what decided it: the next-step session,
+  or the stored handoff's freshness beside it.
 - The footer's `next-session action:` is, in order (C16): an explicit
   `--next-session-action`; the closed line when the completion state is
-  `closed`; the action that follows a valid projection's
-  `recommended_session`, so it advises the same session as the handoff's
-  `recommended session:` line (it outranks a stored context
+  `closed`; the action that follows a valid projection's session decision —
+  its `next_step_session` when it carries one (quoting the workflow's route,
+  which may be prose, never calling it a command), else its
+  `recommended_session` — so it advises the same session as the handoff's
+  session line (it outranks a stored context
   `next_session.recommended_action`, since saved captures mix
   caller-authored and generated actions); the stored action; and the default
   for the one resolved context state. The first two tiers win over the
   projection, so with them the two lines may differ (a closed footer can show
   `fresh_or_resumed` beside "No next session is required").
   `runtime:context check` has two branches for its `recommended next
-  action:`: the action that follows a valid projection's
-  `recommended_session`, and otherwise the context-risk default. A projection
+  action:`: the action that follows a valid projection's session decision
+  (as in the footer), and otherwise the context-risk default. A projection
   that was rejected decides nothing for the action on either surface.
 - `--workflow-projection-file` reads either the bare projection or the
   session-handoff envelope the persona and orchestrator scripts print,
@@ -300,8 +332,8 @@ contract section instead).
 
 ## 6. Non-goals
 
-- No durable `next_action` schema change and no new projection fields
-  (ADR-0029 §3 / ADR-0031 — both schemas stay frozen).
+- No durable `next_action` schema change (ADR-0029 §3), and no projection
+  field outside a declared `projection_version` (ADR-0031 Decision 2).
 - No new footer flags and no new runtime command surface
   (footer-contract.md "script, not a command" posture stands).
 - No parsing of the compact `next_action` string back into structured
