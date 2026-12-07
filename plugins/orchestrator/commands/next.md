@@ -922,7 +922,7 @@ the Stop hook runs only once the operator has trusted the plugin hooks
 Then emit an **Active Next-Action Proposal** instead of a fixed next command, per
 `core/skills/_shared/references/session-handoff.md § Active Next-Action Proposal`
 (canonical: `entry-routing-contract.md § Active Next-Action Proposal` in the
-engineer plugin) — the canonical six-field template (runtime
+engineer plugin) — the canonical seven-field template (runtime
 completion-output contract):
 
 ```
@@ -932,6 +932,8 @@ completion-output contract):
 - evidence_pointers:     <macro plan / subtask states / phase notes — pointers only>
 - confidence:            <HIGH | MEDIUM | LOW>
 - next_command:          <exact next step: /orchestrator:<command> … — or the wait / owner-decision action>
+- session:               <same | new | either> — <one-line reason, as state.mjs session-advice prints it (session-handoff.md § Session advice)>
+                         new session: <the command a new session types to take the step, or "none: <why>">
 ```
 
 Derive from the post-dispatch macro state: when more

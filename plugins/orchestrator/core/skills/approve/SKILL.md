@@ -207,9 +207,26 @@ the reason when:
 ## Completion
 
 Report the approved hash (first 12 hex characters), the subtask count, and the
-workflow path, then the next step derived from the macro state — for an
-approved plan, typically `orchestrator:next` (`/orchestrator:next` on
-Claude, `$orchestrator:next` on Codex). After it, add the line
+workflow path, then an **Active Next-Action Proposal** derived from the macro
+state, per `core/skills/_shared/references/session-handoff.md § Active
+Next-Action Proposal` — the canonical seven-field template (runtime
+completion-output contract):
+
+```
+- selected_next:         <macro action | owner decision>
+- rejected_alternatives: <1-2 alternatives, each + one-line why-not>
+- rationale:             <why best — 본질/근본 (essence/foundation) + Standards/Root-Cause gate>
+- evidence_pointers:     <macro plan / subtask states / phase notes — pointers only>
+- confidence:            <HIGH | MEDIUM | LOW>
+- next_command:          <exact next step: $orchestrator:<command> … (/orchestrator:<command> on Claude) — or the wait / owner-decision action>
+- session:               <same | new | either> — <one-line reason, as state.mjs session-advice prints it (session-handoff.md § Session advice)>
+                         new session: <the command a new session types to take the step, or "none: <why>">
+```
+
+For an approved plan the typical `selected_next` is `orchestrator:next`
+(`$orchestrator:next` on Codex, `/orchestrator:next` on Claude); for a
+refusal it is the recovery above. For an approved plan, after the proposal's
+`session` field and its `new session:` line, add the line
 `state.mjs lane-advice --workflow-path "$MACRO_PATH" --repo-root "$REPO_ROOT" --format line`
 prints, when it prints one (ADR-0067 Decision 8, item 2): the subtasks that
 could run side by side and the autopilot command that would run them so, or

@@ -19,11 +19,11 @@ Its **canonical contract** is `entry-routing-contract.md § Active Next-Action
 Proposal (standalone verb completion)` in the engineer plugin (the single
 source, cited by name per ADR-0010 §5). A **forward-decision** macro surface —
 one whose completion leaves a genuine "what next?" choice: `/orchestrator:plan`,
-`/orchestrator:next`, `/orchestrator:done`, and the `/orchestrator:audit` alias
+`/orchestrator:approve`, `/orchestrator:next`, `/orchestrator:done`, and the `/orchestrator:audit` alias
 (which reuses the `plan.md` runbook) — MUST NOT end with a **fixed lifecycle
 literal** (e.g. always "recommend `/orchestrator:next`"). It emits an
 **evidence-based proposal** derived from the macro's actual state — which
-subtasks are ready, blocked, or terminal — with the six contract fields:
+subtasks are ready, blocked, or terminal — with the seven contract fields:
 
 - **selected_next**: the recommended next step, chosen from the macro state — a
   macro command (`/orchestrator:next` when a subtask is ready;
@@ -38,6 +38,9 @@ subtasks are ready, blocked, or terminal — with the six contract fields:
 - **next_command**: the exact next step matching `selected_next` — the
   `/orchestrator:<verb> …` (Claude) or `$orchestrator:<verb>` (Codex) mention for
   a macro command; the concrete action for `commit` / `owner decision`.
+- **session**: where the proposed step should run, `same`, `new` or `either`,
+  with a one-line reason, and on its second line the command a new session
+  types to take the step, or `none: <why>`; § Session advice below fills it.
 
 The default macro sequence (a ready subtask → `/orchestrator:next`; all subtasks
 terminal → `/orchestrator:finalize` or the Stop-hook auto-archive) remains the
@@ -51,22 +54,22 @@ output and the phase note. A next action the agent words is text: it reaches
 of 2026-10-10). The inline `--next-action` takes a fixed literal only.
 
 **Forward-decision vs terminal-close.** Only forward-decision surfaces carry the
-six-field prose proposal, because only they leave a genuine forward branch to
+seven-field prose proposal, because only they leave a genuine forward branch to
 reason about. The **terminal-close** surfaces — `/orchestrator:finalize` and
 `/orchestrator:abort` — close the macro; they carry **no fixed literal** either,
-but they do **not** hand-author the six-field proposal (a close has no
+but they do **not** hand-author the seven-field proposal (a close has no
 rejected-alternatives / confidence branch to populate). Their state-derived next
 action is surfaced by the **ADR-0039 code-emitted runtime footer** instead — a
-proportionality boundary, not a claim that the footer reproduces the six fields
+proportionality boundary, not a claim that the footer reproduces the seven fields
 (forcing the full proposal onto a terminal close would be the same
 over-application ADR-0029 warns against for a trivial reversible step).
 `/orchestrator:done` is a **hybrid**: when subtasks remain it is forward-decision
-(emit the six-field proposal); when its completion auto-terminalizes the macro's
+(emit the seven-field proposal); when its completion auto-terminalizes the macro's
 final subtask it is a terminal close (the footer fires, no hand-authored proposal).
 
 **Meta / guard exception.** A **guard path** — one that exits early because there
 is nothing to act on, not a verb completion with a result — is **not** bound by
-the six-field proposal (mirroring the engineer meta skills, which ADR-0029 §1
+the seven-field proposal (mirroring the engineer meta skills, which ADR-0029 §1
 likewise does not bind). A guard surfaces a **compact pointer to the single
 honest recovery for its state**, which legitimately names a command: this is not
 the W1 "fixed lifecycle table masking an evidence-based decision", because the
@@ -84,7 +87,148 @@ The guard paths are:
   completion without a child is unsupported — `subtask-update` requires the
   `engineer_workflow_id`).
 
-None carry the full six-field proposal.
+None carry the full seven-field proposal.
+
+### Session advice (ADR-0074 Decision 6)
+
+Every forward-decision proposal above carries the `session` field
+(`/orchestrator:plan`, `/orchestrator:approve`, `/orchestrator:next`,
+`/orchestrator:done` with subtasks left), and so does a stop that prints no
+footer (`plan-approval`, `plan-conflict`). One function decides it,
+`scripts/lib/session-advice.mjs` (a copy of the persona pipeline's, so a macro
+and a persona give the same advice), whose header states its rules in order,
+first match wins; a proposal never decides it by hand. In short: a step whose
+resolution needs this conversation (an owner gate, a question the owner is
+answering now) or that waits on a background task this session launched (an
+engineer dispatch it is driving, a peer run it has not collected) stays in
+the `same` session; a clean seam (the macro is ready to archive, or the next
+step is a new deliverable, such as the next subtask once one has landed) is
+`new`; anything else is `either`, since every input the next step reads is
+in files. No context sensor supplies a reading and no continuation runs yet
+(`interactive_continue` is off), so the advice never cites the context and
+never says "continuing automatically".
+
+The input is a JSON object, `advice.json`, with these keys:
+
+- `command`: the step's command with what it needs (the macro and the
+  subtask): `/orchestrator:next --workflow=<macro id>`,
+  `/orchestrator:done <subtask> --workflow=<macro id>`,
+  `/orchestrator:approve`; for an owner decision, the command that resolves
+  it: while `plan-conflict` is set, the consensus round's command plan
+  printed, and otherwise `/orchestrator:resume`, which re-enters the macro
+  with its next action naming the decision.
+  Either host's spelling is respelled for the host.
+- `resumes`: the macro or subtask id the command resumes.
+- `needsConversation`: what the resolution needs from this conversation,
+  on one line, for an owner gate or a question; left out otherwise.
+- `backgroundTask`: a task this session launched and the step waits on; a
+  `pending_ensemble` record alone is not one. The new-session line then
+  reads `none: …`.
+- `cleanSeam`: `ready-to-archive` or `new-deliverable`, when one holds.
+- `checkout`: only when the step runs in another checkout than this one (a
+  subtask dispatched into its own worktree).
+
+A context reading and `chainContinues` are refused in the file. The command
+and the reasons are text, so they reach `state.mjs` as a file written with
+the file-writing tool, never on the command line (ADR-0059, amendment of
+2026-10-10), into a private text directory this block makes and marks
+(ADR-0059 Decision 9); note the path it prints. Fill `<plugin-root>` with
+this plugin's installed root, the path you read this reference from, cut
+before its `/core/skills/` directory:
+
+```bash
+# A private text directory, marked so that the step that reads it
+# last releases it (ADR-0059 Decisions 9 and 10).
+MAKE_KIND='text'
+MAKE_PARENT=''
+# ADR-0059 Decision 9: make and mark the directory MAKE_KIND names (text or
+# op; MAKE_PARENT, when set, for an op nested in it); its path is MADE_DIR.
+# The fallbacks of Decision 10, item 4 make it the old way: an older
+# state.mjs, lacking tmpdir-make, and a platform where the make is unsupported
+# with mktemp -d, a nested op in a parent made the old way with mkdir. A fallback's path is
+# checked for what a single-quoted shell literal cannot carry, as the make
+# checks its own. Each status is read in a condition, so errexit changes
+# nothing here.
+MADE_DIR=''
+if grep -q -e "'tmpdir-make'" "<plugin-root>/scripts/state.mjs" 2>/dev/null; then
+  if [ -n "${MAKE_PARENT:-}" ]; then
+    MADE_DIR="$(node "<plugin-root>/scripts/state.mjs" tmpdir-make --kind op --parent "$MAKE_PARENT")" && MAKE_RC=0 || MAKE_RC=$?
+  else
+    MADE_DIR="$(node "<plugin-root>/scripts/state.mjs" tmpdir-make --kind "$MAKE_KIND")" && MAKE_RC=0 || MAKE_RC=$?
+  fi
+elif [ -r "<plugin-root>/scripts/state.mjs" ]; then
+  MAKE_RC=old
+else
+  echo "✗ Cannot read <plugin-root>/scripts/state.mjs; no directory was made." >&2
+  exit 1
+fi
+case "$MAKE_RC" in
+  0) ;;
+  3|4|old)
+    if [ -n "${MAKE_PARENT:-}" ]; then
+      MADE_DIR="$MAKE_PARENT/op"
+      mkdir -m 700 "$MADE_DIR" || { echo "✗ $MADE_DIR already holds an operation directory, or cannot be made: run from a fresh directory. No directory was made." >&2; exit 1; }
+    else
+      MADE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agentic-$MAKE_KIND.XXXXXX")" || exit 1
+      [ "$MAKE_RC" != 3 ] || echo "agentic-dir make: unsupported on this platform; $MADE_DIR was made with mktemp -d and will not be released" >&2
+    fi
+    node -e 'process.exit(/[\x00-\x1f\x7f\x27]/.test(process.argv[1])?1:0)' "$MADE_DIR" \
+      || { echo "✗ The directory made holds a quote or a control character, which a single-quoted shell literal cannot carry; set TMPDIR to a path without one." >&2; exit 1; }
+    ;;
+  5) echo "✗ TMPDIR (${TMPDIR:-/tmp}) holds a quote or a control character, which a single-quoted shell literal cannot carry; set TMPDIR to a path without one. No directory was made." >&2; exit 1 ;;
+  *) exit 1 ;;
+esac
+[ -n "$MADE_DIR" ] || { echo "✗ The make printed no directory; nothing can be written." >&2; exit 1; }
+printf '%s\n' "$MADE_DIR"
+```
+
+Write `advice.json` there, then run this block with `--host` set to the
+host you run on (`claude` or `codex`). It prints the field's two lines,
+whose text the proposal carries, aligned as its template, and releases the directory. A refused
+input stops it with the directory kept: fix `advice.json` and run it again.
+Run only this block again, never a block before it whose write succeeded. A
+`state.mjs` older than the subcommand says so, and the proposal fills the
+field by the rules above.
+
+```bash
+TEXT_DIR='<the directory holding advice.json>'
+case "$TEXT_DIR" in
+  ''|'<'*) echo "✗ TEXT_DIR is empty or not filled in; nothing was computed." >&2; exit 1 ;;
+esac
+# grep exits 0 on a match, 1 on none, and 2 when it cannot read the file.
+grep -q -e "'session-advice'" "<plugin-root>/scripts/state.mjs" 2>/dev/null && SCAN_RC=0 || SCAN_RC=$?
+if [ "$SCAN_RC" -eq 0 ]; then
+  node "<plugin-root>/scripts/state.mjs" session-advice --host '<claude|codex>' --input-file "$TEXT_DIR/advice.json" || exit $?
+elif [ "$SCAN_RC" -eq 1 ]; then
+  echo "session-advice: this state.mjs has no session-advice; fill the field by the rules in § Session advice of session-handoff.md" >&2
+else
+  echo "✗ Cannot read <plugin-root>/scripts/state.mjs; no advice was computed, and the directory is kept." >&2
+  exit 1
+fi
+# ADR-0059 Decision 10, item 1 — the advice is printed: no block, rerun or
+# continuation reads advice.json again.
+RELEASE_PATH="$TEXT_DIR"
+# ADR-0059 Decision 10, item 4: release RELEASE_PATH (nothing when it is
+# empty), cleanup only. On standard error the CLI's own line, or one of these
+# when its result cannot be read; the block's standard output and exit status
+# stay what its own work set, errexit or not.
+if [ -n "${RELEASE_PATH:-}" ]; then
+  if grep -q -e "'tmpdir-release'" "<plugin-root>/scripts/state.mjs" 2>/dev/null; then
+    RELEASE_REPORT="$(node "<plugin-root>/scripts/state.mjs" tmpdir-release --path "$RELEASE_PATH")" || :
+    node -e 'let r=null;try{r=JSON.parse(process.argv[1])}catch{}process.exit(r!==null&&typeof r==="object"&&typeof r.outcome==="string"?0:1)' "$RELEASE_REPORT" 2>/dev/null \
+      || echo "agentic-dir release: the result is unknown; the directory may remain at $RELEASE_PATH or at its .removing- path" >&2
+  elif [ -r "<plugin-root>/scripts/state.mjs" ]; then
+    echo "agentic-dir release: no tmpdir-release in this state.mjs; the directory is kept at $RELEASE_PATH" >&2
+  else
+    echo "agentic-dir release: the result is unknown (cannot read <plugin-root>/scripts/state.mjs); the directory may remain at $RELEASE_PATH" >&2
+  fi
+fi
+```
+
+The macro's projection records no session of its own: the advice printed here
+is the one that counts, and the runtime footer, which renders before it,
+shows `recommended_session` as before (ADR-0074 Decision 6, item 5).
+
 
 ## Archive timing — Claude same-turn Stop vs Codex
 
