@@ -323,3 +323,89 @@ so the writer that adds one keeps the frontmatter within that bound (C2-F6).
 
 **Implementation.** Notes on the code are in
 [ADR-0063's history](0063-autopilot-fresh-session-driver.md#amendment-2026-12-07--the-continuation-records-adr-0074).
+
+## Implementation note 2026-12-07 — the session field on every proposal (A2-session-field)
+
+Subtask A2-session-field of macro 13 (`macro-plan-20261206T135803Z-befc3c`)
+implements Decision 6, item 1, with `interactive_continue` off.
+
+- **The field.** Every Active Next-Action Proposal template carries
+  `- session:` after `next_command`, followed by its `new session:` line:
+  the persona verb runbooks (generated from the `verb-finalize` regions),
+  every persona skill, `/engineer:commit`, the orchestrator's plan, approve,
+  next and done on both hosts (the Codex approve skill gained the full block
+  its Claude command had), and the runtime contract's template.
+  `/<persona>:start` asks with the decision prompt shape, which gained a
+  **Session** item, at its entry and at each approval pause; Phase 7 and the
+  founder and designer lifecycle finish state the landing or save step with
+  its field after the footer (a designer lifecycle that has not converged, the
+  step that resolves the flagged item); the owner-gate section says a gate's
+  stop, which prints no footer, carries it (`same`), as do the confirmations
+  of `/engineer:commit` and Phase 7 and the orchestrator plan's wait for
+  approval or for the owner's decision on a conflict.
+- **Filled from the one function.** `state.mjs session-advice --host
+  <claude|codex> --input-file <advice.json> [--format text|json]`, read-only,
+  in each persona and in the orchestrator (a COPIED
+  `scripts/lib/session-advice.mjs`, held by the parity test), prints the
+  field's two lines. Both CLIs call the same bridge,
+  `sessionAdviceFromInput`, so their refusals agree. The input is a file the
+  agent writes (ADR-0059): `command`, `resumes`, `needsConversation`,
+  `backgroundTask`, `cleanSeam`, `checkout`; the checkout defaults to the one
+  the command runs in. The fill block lives once per plugin, in
+  `entry-routing-contract.md` § Session advice and the orchestrator's
+  `session-handoff.md` § Session advice, with a private text directory it
+  releases after the print, and a fallback line for a `state.mjs` that
+  predates the subcommand (the rules are then applied by hand).
+- **Never persisted (Decision 6, item 5).** A verb's phase note records the
+  field as live ("live — printed at completion, not recorded"), and the
+  completion output prints the computed lines in its place, so no workflow
+  file holds a `same` true only for the session that wrote it.
+- **What this slice refuses.** A context reading in the file (Decision 6,
+  item 4: a reading is never read back from a file; the sensor is A3's) and
+  `chainContinues` (no continuation runs before W1a, which passes it).
+  The checkout default keeps a name's trailing spaces (only the line end
+  is cut) and is asked of git only when the file names none.
+- **A stop with no runnable step** names the command that resolves it: an
+  owner decision, the verb whose step clears the gate, else
+  `/<persona>:resume` (`/orchestrator:resume`; while `plan-conflict` is set,
+  the consensus round's command), which re-enters with its next action
+  naming the decision; engineer `done`, `/engineer:commit`; a founder or
+  designer `commit`, `/<persona>:resume`, and `done`, `/<persona>:resume
+  archive` (`start` refuses until the closed workflow is archived); an archived
+  deliverable, the next deliverable's command with `cleanSeam`. Never
+  `none`. The function is unchanged. A checkout whose name ends in a
+  carriage return is refused (A1's path check), never silently shortened.
+- **Tests.** The completion checker requires seven keys and the `new
+  session:` line (`session` is left out of the prose re-enumeration rule, a
+  plain word there); the orchestrator floor rose to 9 with approve required;
+  each persona's start surfaces and prompt shape name the Session; the
+  bridge is tested in process for every copy (a non-terminal owner-gate stop
+  is `same` in each host's syntax), and each dispatcher once.
+
+**Known limits.**
+- `resumes` is a label: `/<persona>:resume` and `/orchestrator:resume` find
+  the workflow by the branch of the checkout the new-session line names.
+- A repeated `--input-file` or `--host`, the `--flag=value` spelling, and an
+  unsupported text-file flag (read before the subcommand refuses it) behave
+  as for every subcommand of the same parser; none is new here.
+- [ADR-0043](../0043-founder-designer-footer-enablement.md) says the persona
+  shape converges on "the ADR-0029 six-field proposal": the decision is the
+  convergence on ADR-0029's proposal, which now has seven fields; ADR-0043 is
+  not amended for the count.
+- ADR-0029 moved to the ADR-0070 layout with its amendment of the same day
+  (ADR-0070 item 7): its in-file amendments are folded into §Context, §3 and
+  the References, and its records are in its new history file.
+- `/<persona>:resume`'s next-verb recommendation carries no `session`
+  field: resume is outside Decision 6, item 1's list.
+- The completion output's session line is computed from the route the
+  finalize will write. When the finalize changes it (settle records `failed`, a
+  conflict's consensus command), the proposal printed after the last write
+  governs (Decision 6, item 5).
+- Landing stops of a continued chain belong to W1a and L2; the owner-run
+  landing helper's own refusal is a script message, not a proposal.
+- The orchestrator's terminal closes (`finalize`, `abort`, `done` on the last
+  subtask) carry no hand-written proposal, as before; the footer reports
+  them.
+- No program checks that a proposal's field matches what the function would
+  print; shape tests hold the template, and the fill block makes the
+  function the path of least effort.

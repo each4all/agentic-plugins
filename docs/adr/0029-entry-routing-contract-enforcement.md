@@ -4,16 +4,6 @@
 
 Accepted
 
-> Amended 2026-08-08 — see [Amendment 2026-08-08](#amendment-2026-08-08).
-> The registry-resolution host asymmetry this ADR scopes out is real, but
-> the reason recorded for it in three places below is not: it names a Codex
-> auto-activated skill mode that does not exist for these skills. The
-> measured cause is that a Codex skill mention has no plugin-root variable
-> in its environment. The scope-out itself stands.
-
-> Amended 2026-10-08 by [ADR-0067](0067-autopilot-worktree-lanes-and-proposals.md)
-> — see the note at the end of §3.
-
 ## Context
 
 The engineer plugin's six-verb decomposition (ADR-0010 §2) gave each
@@ -103,11 +93,11 @@ which ADR-0012 condition 3 and the engineer charter explicitly support
 (A host-asymmetry concern was considered and **dropped** as a driver
 for this ADR: the contract is consulted identically on both hosts via
 the shared SKILL.md runbooks. The only host difference is that
-command-mode `decide` reaches `decide-registry.mjs` while Codex's
-auto-activated `decide` falls back to the in-code default — that is the
-registry-resolution asymmetry already deferred under
-[ADR-0013](README.md#status), not a contract-enforcement gap this ADR
-owns.)
+command-mode `decide` reaches `decide-registry.mjs`, while a Codex skill
+mention falls back to the in-code default when it cannot build the
+resolver's path: its environment has no plugin-root variable. That is a
+registry-resolution asymmetry, not a contract-enforcement gap this ADR
+owns.) *Amended 2026-08-08 (the registry asymmetry's cause): [history](history/0029-entry-routing-contract-enforcement.md#amendment-2026-08-08).*
 
 ### Decision forces (constraints)
 
@@ -166,7 +156,16 @@ consults `entry-routing-contract.md` and replaces the fixed
 - evidence_pointers:     [<workflow phase / artifact pointer>, ...]
 - confidence:            HIGH | MEDIUM | LOW
 - next_command:          <exact next step: /engineer:<verb> ... / $engineer:<verb> for a verb; the commit / owner-decision action otherwise>
+- session:               same | new | either — <one-line reason>
+                         new session: <the command to type there, or "none: <why>">
 ```
+
+*Amended 2026-12-07 (the seventh field, [ADR-0074](0074-interactive-continuation-and-session-advice.md) Decision 6):
+[history](history/0029-entry-routing-contract-enforcement.md#amendment-2026-12-07--the-session-field).*
+`session` says where the proposed step should run, as one advice function
+computes it (`scripts/lib/session-advice.mjs`, filled through `state.mjs
+session-advice`); every proposal carries it, a stop that prints no footer
+included.
 
 The routing table remains the **fallback** when evidence is genuinely
 neutral (the contract already frames it this way); the change is that a
@@ -214,31 +213,39 @@ single source of axis truth; no second axis list is created.
 - **No line-ending change** — the contract file is already LF; there is
   no hygiene defect to fix (an earlier unverified claim of a CR-only
   file was disproven before this ADR was finalized).
-- **Registry host-asymmetry stays out of scope** — the command-mode
-  vs auto-activated `decide-registry` reach difference is ADR-0013
-  territory.
+- **Registry host-asymmetry stays out of scope** — a Codex skill mention
+  reaches `decide-registry.mjs` only when it can build the path, which no
+  plugin-root variable gives it; when it cannot, the contract's fallback
+  (keep the decisive axes, read `decision-axes.yml`) applies. ADR-0013
+  still owns the absent Codex command file that would run this resolution
+  automatically; it does not own filesystem or CLI reachability.
+  *Amended 2026-08-08 (the registry asymmetry's cause): [history](history/0029-entry-routing-contract-enforcement.md#amendment-2026-08-08).*
 
-> **Amendment ([ADR-0063](0063-autopilot-fresh-session-driver.md)):** the compact
-> durable next-action (selected_next + one-line rationale + next_command) keeps
-> its free-text form for humans. Forward-decision verb completions additionally
-> persist its closed-enum projection as flat scalars `next_step_kind`
-> (`verb | commit | owner-decision | done`), `next_step_verb` (present iff
-> kind=verb) and `next_step_confidence` (`HIGH | MEDIUM | LOW`). Confidence
-> otherwise has no durable home. Machine consumers read only the closed-enum keys
-> and never parse `next_action`.
-
-> **Amendment ([ADR-0067](0067-autopilot-worktree-lanes-and-proposals.md)):**
-> the six fields and the closed-enum projection are unchanged. On a synthesis
-> verdict of `conflict` in decide, critique, investigate or orchestrator
-> plan-verify, `selected_next` is the owner's decision after a bounded
-> consensus round, `next_command` is `/runtime:consensus plan --task-file <the
-> verb's contested-items file> --peers claude,codex --max-rounds 2`, and "the
-> owner decides now" is a rejected alternative; the projection stays
-> `owner-decision`, and critique and investigate record the `peer-conflict`
-> gate. Orchestrator plan and approve completions may add one display-only
-> line after the six fields, `lane_advice`, derived from the plan's
-> dependency graph each time; it is never projected into `next_step` and
-> never read by a machine.
+- **The closed-enum projection.** The compact durable next-action
+  (selected_next + one-line rationale + next_command) keeps its free-text
+  form for humans. Forward-decision verb completions also persist its
+  closed-enum projection as flat scalars `next_step_kind`
+  (`verb | commit | owner-decision | done`), `next_step_verb` (present iff
+  kind=verb) and `next_step_confidence` (`HIGH | MEDIUM | LOW`). Machine
+  consumers read only the closed-enum keys and never parse `next_action`
+  ([ADR-0063](0063-autopilot-fresh-session-driver.md) D6).
+  *Amended 2026-09-29 (ADR-0063, the closed-enum projection): [history](history/0029-entry-routing-contract-enforcement.md#superseded-text-2026-12-07--before-the-adr-0070-migration).*
+- **A conflict verdict and lane advice.** A conflict verdict changes neither
+  the seven fields nor the closed-enum projection. On a synthesis verdict of
+  `conflict` in decide, critique, investigate or orchestrator plan-verify,
+  `selected_next` is the owner's decision after a bounded consensus round,
+  `next_command` is `/runtime:consensus plan --task-file <the verb's
+  contested-items file> --peers claude,codex --max-rounds 2`, and "the owner
+  decides now" is a rejected alternative; the projection stays
+  `owner-decision`, and critique and investigate record the
+  `peer-conflict` gate. Orchestrator plan and approve completions may add
+  one display-only line after the seven fields (after the `session` field's
+  `new session:` line), `lane_advice`, derived from the plan's dependency
+  graph each time; it is never projected into `next_step` and never read by
+  a machine ([ADR-0067](0067-autopilot-worktree-lanes-and-proposals.md)
+  Decision 8).
+  *Amended 2026-10-08 (ADR-0067, conflicts and lane advice): [history](history/0029-entry-routing-contract-enforcement.md#superseded-text-2026-12-07--before-the-adr-0070-migration).*
+  *Amended 2026-12-07 (seven fields): [history](history/0029-entry-routing-contract-enforcement.md#amendment-2026-12-07--the-session-field).*
 
 ### §4 — Implementation roadmap (trigger-driven, not a committed timeline)
 
@@ -336,59 +343,6 @@ top of §1 (the completion-proposal fix) rather than taken alone.
 already rejected `plugins/workflow` (Alternatives §B) as premature
 extraction.
 
-### Correction note (process transparency)
-
-The first draft of this ADR asserted the contract was "orphaned (0
-consumers)" and that the file needed CR→LF normalization. Both claims
-came from subagent/peer reports adopted without first-party
-verification, and both were **disproven** by direct file reads before
-this ADR was finalized: the contract is consulted at
-`commands/start.md:282` + `skills/decide/SKILL.md`, and the file is
-already LF (CR=0). The diagnosis was corrected to "enforcement reaches
-`/engineer:start` but not standalone verbs," the false hygiene section
-was removed, and the host-asymmetry claim was downgraded out of scope.
-This note is retained so a future reader sees the decision rests on the
-verified state, not the first pass.
-
-### Amendment 2026-08-08
-
-Three passages in this ADR attribute the `decide-registry` host asymmetry
-to a **Codex auto-activated skill mode**: the §Context parenthetical
-("Codex's auto-activated `decide` falls back to the in-code default"), the
-§3 boundary ("the command-mode vs auto-activated `decide-registry` reach
-difference is ADR-0013 territory"), and the References entry for ADR-0013.
-Their original text is preserved above; this amendment qualifies all three
-rather than rewriting them.
-
-**What was measured (2026-08-08, Codex CLI `0.147.0`):**
-
-- Every one of the ten `plugins/engineer/skills/*/agents/openai.yaml`
-  files sets `policy.allow_implicit_invocation: false` — zero absent, zero
-  non-`false`. The Codex binary parses `allow_implicit_invocation`,
-  `policy.allow_implicit_invocation`, and `agents/openai.yaml`, so the key
-  is honored rather than decorative. **There is no auto-activated mode for
-  these skills to fall back from.**
-- A Codex agent shell exposes no plugin-root variable:
-  `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_DATA`, `PLUGIN_ROOT` and
-  `PLUGIN_DATA` all read empty. `${PLUGIN_ROOT}` substitution exists only
-  for hook commands, which do receive it. So the documented
-  `$CLAUDE_PLUGIN_ROOT/scripts/decide-registry.mjs` invocation resolves to
-  an empty path on a Codex skill mention.
-- `decide-registry.mjs` and `skills/decide/references/decision-axes.yml`
-  are both present and runnable inside the Codex install. The script is
-  reachable; what fails is building its path from an unset variable.
-
-**What changes and what does not.** The conditional rule — when the
-resolver is not reachable, keep the decisive axes and read the YAML — is
-sound and stays. Its stated reason is replaced across the contract and the
-five verb SKILLs with the measured one, plus a pointer to the Codex
-install root already documented in `skills/checkpoint/SKILL.md`, which
-narrows the fallback from "always on Codex" to "only when the path cannot
-be built". The scope-out stands: ADR-0013 still owns the absent Codex
-command file that would run this resolution automatically. It does not own
-filesystem or CLI reachability, and the three passages above should be read
-with that distinction.
-
 ## References
 
 - [ADR-0010](0010-plugin-boundary-policy.md) — §5 cross-plugin import
@@ -397,8 +351,9 @@ with that distinction.
 - [ADR-0012](0012-omcc-removal-preconditions.md) — condition 3
   ("engineer alone is sufficient") covers standalone verb usage, which
   is exactly the surface §1 fixes.
-- [ADR-0013](README.md#status) — Codex command-schema deferral; owns
-  the registry-resolution host asymmetry kept out of scope here.
+- [ADR-0013](README.md#index) — Codex command-schema deferral; owns the
+  absent Codex command file that would run the registry resolution
+  automatically (§3). *Amended 2026-08-08 (the registry asymmetry's cause): [history](history/0029-entry-routing-contract-enforcement.md#amendment-2026-08-08).*
 - [ADR-0020](0020-engineer-integrated-workflow-umbrella.md) —
   `/engineer:start` lifecycle macro (already consults the contract);
   rejected `plugins/workflow` L2; `VALID_VERBS` fixed at six.
@@ -423,3 +378,12 @@ with that distinction.
   verified finding — the contract reaches `/engineer:start` but not
   standalone verbs), `feedback_decision_methodology_quality_axes`,
   `feedback_user_value_terms`.
+
+## History
+
+The records behind this decision, in [the history file](history/0029-entry-routing-contract-enforcement.md):
+
+- Before acceptance, observation: [Correction note (process transparency)](history/0029-entry-routing-contract-enforcement.md#correction-note-process-transparency)
+- 2026-08-08, amendment: [Amendment 2026-08-08](history/0029-entry-routing-contract-enforcement.md#amendment-2026-08-08)
+- 2026-12-07, superseded text: [before the ADR-0070 migration](history/0029-entry-routing-contract-enforcement.md#superseded-text-2026-12-07--before-the-adr-0070-migration)
+- 2026-12-07, amendment: [the session field](history/0029-entry-routing-contract-enforcement.md#amendment-2026-12-07--the-session-field)

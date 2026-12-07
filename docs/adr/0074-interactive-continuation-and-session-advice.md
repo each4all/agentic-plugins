@@ -699,3 +699,6 @@ These are mechanics; the invariants above bind them.
 The records behind this decision, in [the history file](history/0074-interactive-continuation-and-session-advice.md):
 
 - 2026-12-07, amendment: [the continuation records (R1, readers)](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-07--the-continuation-records-r1-readers)
+- 2026-12-07, implementation note: [the setting and the land grant (S1-settings-grant)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-07--the-setting-and-the-land-grant-s1-settings-grant)
+- 2026-12-07, implementation note: [the session advice and its first writer (A1-session-advice)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-07--the-session-advice-and-its-first-writer-a1-session-advice)
+- 2026-12-07, implementation note: [the session field on every proposal (A2-session-field)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-07--the-session-field-on-every-proposal-a2-session-field)

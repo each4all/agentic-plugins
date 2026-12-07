@@ -9,6 +9,11 @@ node "<plugin-root>/scripts/phase7-commit.mjs" --mode plan \
 
 The plan is informational: execute and close re-derive everything.
 
+Each confirmation this phase asks for (a close without a commit, the staging
+set and its subjects) is a stop that prints no footer: it carries the
+`session` field (`same`: the user is deciding now;
+`core/skills/_shared/references/entry-routing-contract.md` § Session advice).
+
 - **`branch: no-changes`** — `no_changes.path` says what a clean tree means
   here. The same classifier runs in execute and close, so it is what they
   will do:

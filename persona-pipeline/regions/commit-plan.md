@@ -10,6 +10,11 @@ node "$CLAUDE_PLUGIN_ROOT/scripts/phase7-commit.mjs" --mode plan \
   --workflow-path "$ACTIVE" --repo-root "$REPO_ROOT" --host "${AGENTIC_HOST:-claude}"
 ```
 
+Each confirmation below (a close without a commit, the staging set and its
+subjects) is a stop that prints no footer: it carries the `session` field
+(`same`: the user is deciding now; `entry-routing-contract.md` § Session
+advice).
+
 Read the plan JSON and follow `core/skills/commit/SKILL.md` § Phase 1 — Plan:
 
 - `branch: no-changes` → `no_changes.path` decides:

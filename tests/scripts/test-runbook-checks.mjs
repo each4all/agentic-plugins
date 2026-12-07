@@ -50,11 +50,12 @@ const COMPOSE = 'plugins/founder/commands/compose.md';
 
 // ── Completion-output contract ──────────────────────────────────────────────
 
-const BLOCK = COMPLETION_FIELD_KEYS.map((key) => `- ${key}: <${key}>`);
+// The `session` field's second line follows its key line (ADR-0074 Decision 6).
+const BLOCK = [...COMPLETION_FIELD_KEYS.map((key) => `- ${key}: <${key}>`), '  new session: <the command>'];
 
 test('completionBlocks counts a canonical block and reports a misordered one', () => {
   const passing = completionBlocks(['# Done', '', ...BLOCK, ''].join('\n'), 'doc.md');
-  deepStrictEqual([passing.sites, passing.violations, [...passing.blockLines]], [1, [], [2, 3, 4, 5, 6, 7]]);
+  deepStrictEqual([passing.sites, passing.violations, [...passing.blockLines]], [1, [], [2, 3, 4, 5, 6, 7, 8, 9]]);
 
   const swapped = [...BLOCK];
   [swapped[2], swapped[4]] = [swapped[4], swapped[2]];
@@ -62,14 +63,35 @@ test('completionBlocks counts a canonical block and reports a misordered one', (
   deepStrictEqual([failing.sites, failing.violations], [0, [
     `doc.md:3 — block missing/misordered 'rationale' (expected at line 5, got: "- confidence: <confidence>")`,
   ]]);
+
+  // The session field's key line alone, or its second line alone, is no block.
+  const noSession = completionBlocks(['# Done', '', ...BLOCK.slice(0, 6), BLOCK[7], ''].join('\n'), 'doc.md');
+  deepStrictEqual([noSession.sites, noSession.violations], [0, [
+    `doc.md:3 — block missing/misordered 'session' (expected at line 9, got: "  new session: <the command>")`,
+  ]]);
+  const noLine = completionBlocks(['# Done', '', ...BLOCK.slice(0, 7), ''].join('\n'), 'doc.md');
+  deepStrictEqual([noLine.sites, noLine.violations], [0, [
+    `doc.md:3 — block missing the session field's 'new session:' line (expected at line 10, got: "")`,
+  ]]);
+  // A bare key on either line carries no advice.
+  for (const [at, bare] of [[6, '- session:'], [7, '  new session:  ']]) {
+    const empty = [...BLOCK];
+    empty[at] = bare;
+    const result = completionBlocks(['# Done', '', ...empty, ''].join('\n'), 'doc.md');
+    deepStrictEqual([result.sites, result.violations], [0, [
+      `doc.md:3 — the session field or its 'new session:' line is empty (line 9)`,
+    ]]);
+  }
 });
 
 test('completionReenumerations reports prose that lists the fields, and not the block itself', () => {
+  // `session` is a plain word of prose, so it never counts toward the three.
+  deepStrictEqual(completionReenumerations('Name the confidence and the next_command for this session.\n', 'doc.md', new Set()), []);
   const text = [...BLOCK, '', 'Fill in selected_next, rationale and confidence.', ''].join('\n');
   const { blockLines } = completionBlocks(text, 'doc.md');
   deepStrictEqual(completionReenumerations([...BLOCK, ''].join('\n'), 'doc.md'), []);
   deepStrictEqual(completionReenumerations(text, 'doc.md', blockLines), [
-    'doc.md:7 — prose re-enumeration of 3 template fields (selected_next, rationale, confidence); point at the template block / contract section instead',
+    'doc.md:9 — prose re-enumeration of 3 template fields (selected_next, rationale, confidence); point at the template block / contract section instead',
   ]);
   // Omitting blockLines computes the same set; an empty one counts the block as prose.
   deepStrictEqual(completionReenumerations(text, 'doc.md'), completionReenumerations(text, 'doc.md', blockLines));
@@ -87,7 +109,7 @@ test('completionReenumerations: a key inside a CLI flag is no field mention, the
 
 // Contract: tests/plugin-shape/test-completion-output-contract.mjs runs both
 // helpers over every runbook, and the agent emits its handoff proposal from the
-// six-key block they check (completion-output contract §4.1) — a helper that
+// seven-key block they check (completion-output contract §4.1) — a helper that
 // finds no block in a real runbook, or misses a misspelt key, lets that gate
 // pass a block the agent fills with a field missing; the re-enumeration check
 // keeps a second, drifting list of the fields out of the prose around it.

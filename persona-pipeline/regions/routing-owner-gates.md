@@ -8,6 +8,11 @@ and the next step in one write, with the workflow left open. Recording a gate
 turns an inherited terminal marker off, the Stop hook never archives a
 workflow with a gate pending (on its branch or in the off-branch sweep), and
 the session handoff names the gate's resolving surface as the next action.
+Such a stop prints no footer, and its proposal still carries the `session`
+field (§ Session advice): `same`, since the resolution needs this
+conversation, with `needsConversation` naming the gate and `command` as § Session
+advice says for an owner decision. The same holds for a gate a later invocation finds
+pending, and for a lifecycle pause `awaiting-owner-set` records.
 
 | gate | set when | heading · anchor | resolved by |
 |---|---|---|---|

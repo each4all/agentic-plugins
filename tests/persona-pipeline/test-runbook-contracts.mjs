@@ -912,7 +912,7 @@ describe('runbook regions: the contracts hold for every enrolled persona', { con
             deepStrictEqual(resolver.offenders, []);
             if (PIPELINE_VERB_DESTS.includes(dest)) {
               const blocks = completionBlocks(text, label);
-              deepStrictEqual([blocks.sites, blocks.violations], [1, []], 'one conformant six-field block');
+              deepStrictEqual([blocks.sites, blocks.violations], [1, []], 'one conformant seven-field block');
               deepStrictEqual(completionReenumerations(text, label, blocks.blockLines), []);
               const timing = archiveTimingProblems(text, label);
               // decide's Owner selection step (PC2b DD7) and refine's Owner

@@ -2,7 +2,8 @@
 // command: one function, which the verb's last write calls for the value it
 // persists (state.mjs setTerminal) and every later caller (the seventh
 // proposal field, continue-check) calls with what it knows in its own
-// session. Pure: it reads nothing and writes nothing.
+// session. Pure: it reads nothing and writes nothing; so is the bridge the
+// read-only CLI calls (sessionAdviceFromInput, at the end).
 //
 // Precedence, first match wins (Decision 6, item 2):
 //   1. the resolution needs this conversation (`needsConversation`), or the
@@ -153,4 +154,46 @@ export function sessionAdviceLines(advice) {
     `- session:  ${advice.session} — ${advice.reason}`,
     `            new session: ${advice.new_session}`,
   ];
+}
+
+// ADR-0074 Decision 6, item 1 — the bridge `state.mjs session-advice` calls,
+// in each persona and in the orchestrator, so that every proposal's seventh
+// field is filled from the function above rather than by hand. Pure as well:
+// the CLI reads the input file the agent wrote (ADR-0059: its command and
+// reasons are text, never shell source) and the checkout it runs in, and
+// passes both here. The host comes from the CLI's flag, never from the file.
+//
+// This slice takes the inputs a proposal has in any session today. It
+// refuses two: a context reading, which is never read back from a file
+// (Decision 6, item 4; a sensor hands it to the function in process, A3), and
+// `chainContinues`, since no continuation runs yet (the continuation's own
+// wiring passes it, W1a). The checkout defaults to the one the command runs
+// in, asked for only when the file names none (`defaultCheckout` may be a
+// function, called then); a proposal naming another checkout (a macro's child
+// in a worktree) says so in the file.
+export const CLI_INPUT_KEYS = Object.freeze(['command', 'resumes', 'needsConversation', 'backgroundTask', 'cleanSeam', 'checkout']);
+
+/**
+ * The seventh field's text (or the advice as JSON) from the input file's
+ * text. Throws SessionAdviceError on any input it does not take.
+ */
+export function sessionAdviceFromInput({ host, inputText, defaultCheckout, format = 'text' }) {
+  if (format !== 'text' && format !== 'json') fail(`format must be text or json (got ${JSON.stringify(format)})`);
+  let input;
+  try {
+    input = JSON.parse(inputText);
+  } catch {
+    fail('the input file is not JSON');
+  }
+  if (!isObject(input)) fail('the input file must hold an object');
+  for (const k of Object.keys(input)) {
+    if (k === 'measuredContext') fail('a context reading is never read from a file: only a sensor in this session supplies one');
+    if (k === 'chainContinues') fail('chainContinues is not taken here: no continuation runs yet');
+    if (!CLI_INPUT_KEYS.includes(k)) fail(`unknown input ${JSON.stringify(k)}`);
+  }
+  if (input.checkout === null) fail('checkout must name a directory when given: leave it out for the checkout the command runs in');
+  const checkout = input.checkout ?? (typeof defaultCheckout === 'function' ? defaultCheckout() : defaultCheckout);
+  if (checkout === null || checkout === undefined) fail('the checkout could not be established: name it in the input file');
+  const advice = sessionAdvice({ ...input, host, checkout });
+  return format === 'json' ? JSON.stringify(advice) : sessionAdviceLines(advice).join('\n');
 }
