@@ -2761,6 +2761,7 @@ function usage() {
     '  [--target repo|user|both] [--model <id>] [--effort <level>]',
     '  [--claude-model <id>] [--claude-effort <level>] [--codex-model <id>] [--codex-effort <level>]',
     '  [--session-capture off|stop-hook] [--entry-brief off|startup] [--entry-brief-empty silent|report] [--model-effort-fallback host-native]',
+    '  [--claude-context-window-tokens <n>]',
     '    (entry-brief keys are user-scope-only per ADR-0045 §7: the repo target refuses them; effective value resolves env > user-global > default)',
     '  [--autopilot-model <id>] [--autopilot-effort <level>]',
     '  [--autopilot-investigate-model <id>] [--autopilot-investigate-effort <level>] [--autopilot-frame-model <id>] [--autopilot-frame-effort <level>] [--autopilot-decide-model <id>] [--autopilot-decide-effort <level>]',

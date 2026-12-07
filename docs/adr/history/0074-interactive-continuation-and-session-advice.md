@@ -409,3 +409,75 @@ implements Decision 6, item 1, with `interactive_continue` off.
 - No program checks that a proposal's field matches what the function would
   print; shape tests hold the template, and the fill block makes the
   function the path of least effort.
+
+## Implementation note 2026-12-07 — the context sensor (A3-context-sensor)
+
+Subtask A3-context-sensor of macro 13 (`macro-plan-20261206T135803Z-befc3c`)
+settles Decision 6, item 4's mechanics, which the ADR left to the
+implementation: the sensor, its threshold and its freshness.
+
+- **Pulled, in the runtime.** `runtime:context reading --host <claude|codex>
+  [--session-id <id>] [--format text|json]` (`plugins/runtime/scripts/lib/context-sensor.mjs`)
+  computes the reading each time it is asked and stores nothing. The
+  attention hooks play no part: the Stop hook fires at the end of a turn,
+  after the boundary a continuation check reads, and a reading it pushed
+  would have to be stored for a later reader, which item 4 rules out.
+- **The reading.** On Claude, the newest record of the session transcript
+  (`<CLAUDE_CONFIG_DIR or ~/.claude>/projects/*/<session id>.jsonl`) that is
+  a main-conversation assistant response (not a sidechain, not synthetic):
+  `input_tokens + cache_read_input_tokens + cache_creation_input_tokens`, at
+  its timestamp. Only complete records count; a malformed newest sample, an
+  unparsable line before it or a compaction boundary after it makes the
+  reading unavailable, so an older and larger count is never revived. The
+  read is bounded (4 MiB of tail, once 16 MiB; at most 10000 project
+  directories), through a no-follow, nonblocking handle of a regular file; a
+  link or a FIFO is refused, and no path or transcript text is reported.
+- **The threshold.** 0.7 of the context window, the ratio `context check`
+  already advises a fresh or resumed session at (its `yellowAt` now imports
+  it). The transcript does not record the window, so the operator declares
+  it: `claude_context_window_tokens`, 1000 to 10000000, user-scope-only (a
+  repo value is ignored and reported; an aliased user file counts as
+  repo-side), read by its own loader so an invalid value disables nothing
+  else. Undeclared or unreadable, the tokens are reported and nothing is
+  judged. A session that switches between a 200k and a 1M window keeps being
+  judged against the declared one: a documented limit (owner ruling of
+  2026-12-07, over the peer's preference for a per-session window).
+- **The freshness and the session.** A reading counts for 15 minutes after
+  its timestamp (the shared 60-second skew allowed ahead), and only in the
+  session that measured it: `measured_context`, the advice's input, is
+  supplied only when the transcript read is the caller's own session
+  (`CLAUDE_CODE_SESSION_ID`). `--session-id` naming another session is
+  measured for diagnosis and never supplied. A row a forked session copied
+  from its parent (`forkedFrom` set, or a `requestSessionId` other than its
+  `sessionId`) is skipped as the parent's.
+- **Codex.** No sensor: `reading --host codex` reports `host-unsupported`
+  before reading anything, inherited Claude variables included, and the
+  advice never cites the context there (AGENTS.md principle 5).
+- **Not wired yet.** The `state.mjs session-advice` bridge still refuses a
+  reading from its input file, and no caller passes one: by the owner's
+  ruling of 2026-12-07, C2-continue-check wires the reading into the bridge
+  and the continuation check (persona-pipeline and orchestrator packages),
+  after this runtime release is installed on both hosts. Until then no
+  proposal cites the context. The wiring computes the reading in process
+  when it advises and never accepts `measured_context` from an input file or
+  a pasted value: the command's printed reading lands in the session
+  transcript, which a forked session copies.
+- **Known limits.** A second, zeroed usage row the host may write for a
+  response it already recorded makes the reading `invalid-sample` when it is
+  newest (fail-closed; none in the 17723 assistant records measured on
+  2026-12-07). Windows has no `O_NOFOLLOW`, so there the search's `lstat` is
+  the only guard against a link; a link at the Claude config directory or its
+  `projects` directory is followed, and a directory swapped between the
+  search and the open is not guarded (both need write access to the
+  operator's home). The home is `HOME`, else the platform's; an empty or
+  relative one names no user layer and no transcript. A Windows path rooted
+  on the current drive (`\\home`) counts as absolute there. Shared with every
+  user-scope-only key, not this slice's: `runtime:settings` with an empty
+  `HOME` plans its user target against the working directory, and a repo
+  config replaced by a FIFO blocks every config loader. The binding is the
+  record's `sessionId`, which a resumed session keeps (`claude -p --resume`,
+  measured 2026-12-07); transcripts of Claude Code 2.1.332 also carry rows
+  whose `session_id` differs after a resume. Should the environment name
+  such an id, the reading is unavailable when no transcript bears it, and is
+  that transcript's when one does (the id names another conversation's file,
+  whose newest row the binding then reads).

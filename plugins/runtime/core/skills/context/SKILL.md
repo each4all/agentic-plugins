@@ -1,6 +1,6 @@
 ---
 name: context
-description: "Runtime-owned ADR-0024 context hygiene artifact scaffold, read-only budget check, ADR-0044 session-capture note staging (--text/--file/--clear), validated slot inspection (status --slot), and the ADR-0045 read-only entry-brief arbiter (entry-brief). Use when the user wants a bounded context summary, risk level, artifact pointers, recommended next-session prompt/action, explicit context-budget status, to stage a semantic handoff note, or to inspect the session-capture slot — without mutating host session context."
+description: "Runtime-owned ADR-0024 context hygiene artifact scaffold, read-only budget check, ADR-0044 session-capture note staging (--text/--file/--clear), validated slot inspection (status --slot), the ADR-0045 read-only entry-brief arbiter (entry-brief), and the ADR-0074 context sensor (reading). Use when the user wants a bounded context summary, risk level, artifact pointers, recommended next-session prompt/action, explicit context-budget status, to stage a semantic handoff note, or to inspect the session-capture slot — without mutating host session context."
 ---
 
 # Context (runtime framework primitive)
@@ -23,6 +23,7 @@ node "<runtime-plugin-root>/scripts/context.mjs" --repo-root "$REPO_ROOT" check 
 node "<runtime-plugin-root>/scripts/context.mjs" --repo-root "$REPO_ROOT" note (--text <text>|--file <path>|--clear) [--host claude|codex]
 node "<runtime-plugin-root>/scripts/context.mjs" --repo-root "$REPO_ROOT" status --slot
 node "<runtime-plugin-root>/scripts/context.mjs" --repo-root "$REPO_ROOT" entry-brief --host codex [--surface cli|dashboard]
+node "<runtime-plugin-root>/scripts/context.mjs" --repo-root "$REPO_ROOT" reading --host codex [--format text|json]
 ```
 
 Pass the subcommand and options above through an args file, never on the
@@ -74,6 +75,13 @@ Context reports and manages:
   slot.json/entry.json/note.json against their packaged schemas with
   per-file fail-closed skip, reports the slot/entry generation verdict
   (committed / mixed / absent) and advisory age diagnostics.
+- read-only context reading (`reading`, ADR-0074 Decision 6, item 4): the
+  measured context of the session it runs in, for the session advice. On
+  Codex there is no sensor: `reading --host codex` reports `unavailable`
+  (`host-unsupported`) without reading anything, and the advice never cites
+  the context. On Claude it reads the session transcript's newest assistant
+  token use, judged against the user-scope-only `claude_context_window_tokens`;
+  nothing is stored.
 - read-only entry arbitration (`entry-brief`, ADR-0045 / contract §14-§17):
   one pointer-only brief (schema `runtime-entry-brief-1.0` — closed enums,
   per-family validated ids, ages, counts, derived pointers; no stored free
