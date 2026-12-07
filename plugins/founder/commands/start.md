@@ -430,7 +430,7 @@ See `core/skills/investigate/references/business-brief-spec.md` § Privacy Gate.
 Follow `${CLAUDE_PLUGIN_ROOT}/core/skills/start/SKILL.md` for the cognitive runbook:
 
 1. **Entry routing recommendation** (Options / Tradeoffs / Risks /
-   Recommendation / Confidence / Evidence pointers / Default next command):
+   Recommendation / Confidence / Evidence pointers / Default next command / Session):
    `/founder:start` for one deliverable; the orchestrator persona for a
    multi-deliverable program; a single `/founder:<verb>` for one verb.
 2. **Phase 1 — discover+frame+decide** (investigate business-brief → frame →
@@ -799,6 +799,9 @@ branch context" and never recommends a fresh session (ADR-0018 §sub-2); the
 path-targeted terminal sidecar renders the footer as on a branch, its
 continue-vs-fresh advice included. Wiring details:
 `core/skills/_shared/references/session-handoff.md`.
+
+After the footer, state the step that follows, the owner's save and commit,
+with its `session` field (`entry-routing-contract.md` § Session advice).
 <!-- pipeline:end start-terminal -->
 
 Always include the workflow path:
