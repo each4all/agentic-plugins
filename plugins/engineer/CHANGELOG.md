@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.43.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.42.0...plugin-engineer-v0.43.0) (2026-12-07)
+
+
+### Features
+
+* add the refine-run record that bounds an interactive refine loop (ADR-0073 S2) ([#1126](https://github.com/each4all/agentic-plugins/issues/1126)) ([1b253c7](https://github.com/each4all/agentic-plugins/commit/1b253c735de002805eddc181f055446cc79a7d02))
+* **engineer:** read the ADR-0074 continuation records before any writer emits them ([a8661d4](https://github.com/each4all/agentic-plugins/commit/a8661d42d906612c5b3ea144eacbea0a09e191b6))
+
 ## [0.42.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.41.0...plugin-engineer-v0.42.0) (2026-12-05)
 
 

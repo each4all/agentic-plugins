@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.22.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.21.0...plugin-designer-v0.22.0) (2026-12-07)
+
+
+### Features
+
+* add the refine-run record that bounds an interactive refine loop (ADR-0073 S2) ([#1126](https://github.com/each4all/agentic-plugins/issues/1126)) ([1b253c7](https://github.com/each4all/agentic-plugins/commit/1b253c735de002805eddc181f055446cc79a7d02))
+* **designer:** read the ADR-0074 continuation records before any writer emits them ([05864fb](https://github.com/each4all/agentic-plugins/commit/05864fb9a0f9df469251efe88fbe0b5dd0ec3c19))
+
 ## [0.21.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.20.0...plugin-designer-v0.21.0) (2026-12-05)
 
 
