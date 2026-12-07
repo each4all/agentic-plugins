@@ -546,7 +546,7 @@ footer as on a branch, its continue-vs-fresh advice included.
 does. Wiring: `core/skills/_shared/references/session-handoff.md`.
 
 After the footer, state the step that follows, the owner's save and commit,
-with its `session` field (`entry-routing-contract.md` § Session advice).
+with its `session` field (`../_shared/references/entry-routing-contract.md` § Session advice).
 
 On Claude the Stop hook fires at **every turn end**, so that terminal write puts
 the workflow in front of the archive gates at the end of **that same turn**, not
