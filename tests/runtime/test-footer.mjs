@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { runContext } from '../../plugins/runtime/scripts/context.mjs';
 import { runConsensus } from '../../plugins/runtime/scripts/consensus.mjs';
 import {
+  PROJECTED_SESSION_NOTE,
   formatText,
   parseArgs,
   runFooter,
@@ -1194,6 +1195,8 @@ describe('runtime footer projection version 2 (ADR-0074 D6.5)', () => {
     ok(text.includes('- next-step session: either\n'), text);
     strictEqual(text.includes('- recommended session:'), false);
     ok(text.includes(`next-session action: ${EITHER_ACTION}\n`), text);
+    // ADR-0074 Decision 6, item 5 — a later proposal computed in this session governs.
+    ok(text.includes(`- ${PROJECTED_SESSION_NOTE}\n`), text);
 
     // green + new: the matrix says current.
     const fresh = await runFooter({ repoRoot: root, host: 'claude', contextState: 'green', workflowProjectionFile: await write(root, 'new.json', v2({ next_step_session: 'new', archive_gate: 'not_terminal' })) });
@@ -1215,6 +1218,7 @@ describe('runtime footer projection version 2 (ADR-0074 D6.5)', () => {
     strictEqual(measured.next_session.action,
       'Start a new session for the next step: context use was measured red in this session; in the new session, follow the workflow\'s route (/engineer:resume) and it resumes.');
     ok(formatText(measured).includes('- next-step session: new (measured context use; the workflow records either)\n'));
+    strictEqual(formatText(measured).includes(PROJECTED_SESSION_NOTE), false, 'a reading measured here is no record for any session');
   });
 
   it('never lets a red recorded in a stored capture outrank either: it was read in another session', async () => {
@@ -1254,6 +1258,7 @@ describe('runtime footer projection version 2 (ADR-0074 D6.5)', () => {
     deepStrictEqual(fieldless, plain);
     deepStrictEqual(formatText(fieldless), formatText(plain));
     ok(formatText(plain).includes('- recommended session: fresh_or_resumed\n'));
+    strictEqual(formatText(plain).includes(PROJECTED_SESSION_NOTE), false, 'no projected session, no note');
   });
 
   it('keeps an explicit action and a closed completion first, and the stored action under a refused projection', async () => {

@@ -172,6 +172,17 @@
       "requires": []
     },
     {
+      "id": "lib-session-advice",
+      "source": "files/scripts/lib/session-advice.mjs",
+      "dest": "scripts/lib/session-advice.mjs",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "requires": []
+    },
+    {
       "id": "lib-critique-outcome",
       "source": "files/scripts/lib/critique-outcome.mjs",
       "dest": "scripts/lib/critique-outcome.mjs",

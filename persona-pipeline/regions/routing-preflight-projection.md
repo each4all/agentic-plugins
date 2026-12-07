@@ -21,6 +21,8 @@ values:
 | `checkpoint` | Latest checkpoint summary | Optional; omitted when none. |
 | `archive_gate` | `ready_to_archive` \| `blocked` \| `not_terminal` | Generic readiness state; mapping below. |
 | `routing_recommendation` | The input-(c) route | Same value as (c); carried here when a workflow exists. |
+| `projection_version` | `2` | Version 2 only (ADR-0031 Decision item 2); absent in version 1. Written only for a runtime at or above 0.106.0. |
+| `next_step_session` | `new` \| `either` | Version 2 only: the session the workflow records for its next step, when fresh (§ The workflow's recorded session). |
 
 **Computing `archive_gate`.** The owning surface first gathers the pure
 evaluator's inputs — a persona probes the git HEAD (`headSha`), the

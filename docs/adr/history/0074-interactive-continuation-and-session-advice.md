@@ -4,6 +4,107 @@ This file is the record: amendments, implementation notes and superseded text
 of [ADR-0074](../0074-interactive-continuation-and-session-advice.md), each as
 it was written. The ADR states the current decision (ADR-0070).
 
+## Implementation note 2026-12-07 — the session advice and its first writer (A1-session-advice)
+
+Decision 6 is one pure function, `scripts/lib/session-advice.mjs`
+(`sessionAdvice`, generated into each persona from `persona-pipeline/`): the
+precedence of item 2, first match wins, the capture clause of rule 1, the
+`none:` line for a background task, the host's command syntax, and
+`persistable`, true only for rules 4 and 5. Its inputs for rules 1 to 3 are
+the caller's assertions about its own session; a measured reading arrives
+as `{ atOrOverThreshold, measuredAt, source }`, already judged fresh by the
+caller, since the threshold, the age bound and the sensor are item 4's and
+come with a later slice.
+
+The first writer is the interactive verb form of `finish-verb` (state.mjs
+`setTerminal`, `recordSession`), terminal and held paths alike. It calls the
+function with the workflow's facts only, so the value holds for any session,
+and writes `next_step_session` with a fresh `next_step_detail` only when the
+advice is `either`, which in practice means:
+
+- the next step is `commit`. The detail records the arguments the proposed
+  invocation needs (Decision 5, item 2): a profile
+  (`compose --profile=code`), a decide step's `decision_size` and `request`,
+  a `request` or `target` for any verb (a refine of the findings a critique
+  selected), a done step's rationale. This writer has none of them, and
+  empty arguments for a verb would record that the step needs none, which a
+  continuation check could follow without them. Commit takes none.
+  C1-boundary-records, the writer of the typed arguments, extends the set
+  to verbs;
+- no owner gate is set and the next step is no owner decision (rule 1);
+- no `pending_ensemble` entry: the entry carries no session, so it only
+  withholds the value and is never read as a task this session launched;
+- the command's checkout has the workflow's branch out, since the resume
+  route resumes the current branch's active workflow;
+- the archive gate is not `ready_to_archive`: the advice there is `new`
+  (rule 4), the workflow is archived at the turn's end so no route resumes
+  it, and version 1's matrix already hands off at that seam. Persisting
+  `new` is left to the writer of a new-deliverable seam;
+- the probe reads the checked-out branch, HEAD and its subject, each git
+  call bounded to one second because the write holds the workflow's lock
+  (the checkout itself is resolved before the lock, as the terminal sidecar
+  resolves its slot's, a `--repo-root` given included); and the encoding succeeds. Any failure writes neither key and never fails
+  the write.
+
+The detail's digest is computed over the record as it reads back from the
+text being written (`assembleWorkflowFile`, then `parseWorkflowFile`), as R1's
+note requires. The route the value goes with is the persona's default resume
+route.
+
+The session-handoff sidecar resolves the runtime root once per emit and uses
+it both for the version gate (`runtimeReadsProjectionV2`, floor 0.106.0, R2's
+reader) and for every footer render, so a projection and its render never
+meet two installs. It writes projection version 2 only with a fresh value and
+the default route, and only while the workflow is not ready to archive and its
+branch is checked out in the projecting checkout. A fresh record does not
+prove those last two: a commit made after the write leaves the record
+unchanged, and a projection can be computed from another branch. A route
+supplied by a caller keeps version 1, since that route might not present the
+recorded next action in a new session. A caller that supplies the default
+route's exact text is given version 2, since the route is the same. The
+standalone `session-handoff.mjs project` command writes version 1 whatever
+runtime it finds: its caller hands the projection to a runtime it did not
+select, which below 0.106.0 refuses version 2 whole. Discovery's own report
+(a cross-host fallback) is held and written only by a render that claims the
+footer, as before the selection moved ahead of the slot write. The
+orchestrator's macro projection stays at version 1: a macro records no next
+step for the value to describe.
+
+The footer adds one line after the reason whenever it shows the projected
+session, a red reading measured in this session aside: a proposal computed
+later in the same session governs where it differs (item 5). The one-shot SessionStart backstop carries a version-2
+slot's value as `next_step_session`, as the terminal write recorded it.
+
+Known limits:
+
+- A verb next step records no session yet, not even one without profiles
+  (`refine`, `frame`): its `request` or `target` cannot be told from none
+  until C1-boundary-records writes the typed arguments.
+- The version-2 gate compares the workflow's branch with the checkout's, not
+  the resume command's own lookup: a branch moved between linked worktrees
+  after the write can give version 2 for a workflow the new worktree's
+  resume does not read. A rare layout.
+- The terminal slot carries version 2 for the runtime this process found.
+  The sidecar's advisory line also names `runtime:context check
+  --workflow-projection-file` on the slot: run with an older runtime on the
+  other host, that check refuses the slot. Both hosts install a release
+  together.
+
+- The SessionStart backstop that carries the value fires on compaction only
+  (the persona's `SessionStart` matcher is `compact`, as before this
+  release). A fresh session after a missed footer gets runtime's entry brief,
+  not the backstop line.
+- The sidecar now resolves the runtime before it writes the slot. A missing
+  runtime resolves at once to version 1; a discovery read that stalls delays
+  the slot write.
+- A host whose persona is older than this release re-surfaces a version-2
+  slot through the older backstop, without the value. The reader then
+  decides from `archive_gate` alone, which gives a weaker signal but not a
+  wrong one.
+- In this slice, nothing yet computes the advice in the session for the
+  seventh proposal field or for continue-check. Until those callers ship,
+  the footer's note describes a proposal that is not yet printed.
+
 ## Implementation note 2026-12-07 — the setting and the land grant (S1-settings-grant)
 
 Decision 1 is read by runtime: `lib/runtime-config.mjs`
