@@ -29,12 +29,14 @@ import {
   SESSION_KEY_DEFAULTS,
   USER_SCOPE_ONLY_CONFIG_KEYS,
   loadEntryBriefConfig,
+  loadInteractiveContinueConfig,
   normalizeConfigKey,
   parseRuntimeConfigToml,
   scanRuntimeConfigLines,
   validateConfigValue,
 } from './lib/runtime-config.mjs';
 import { sanitizeValue } from './lib/sanitize.mjs';
+import { resolveRepoRoot } from './lib/repo-root.mjs';
 
 import {
   EXECUTABLE_PLUGIN_ACTIONS,
@@ -100,7 +102,13 @@ import { resolveHostLaunches } from './lib/host-cli-launch.mjs';
 // 1.28 (additive, R2): a plugin-management or cleanup `result` gains
 // `child_running` / `child_pid` — a mutating command still running after its
 // timeout is reported as such (failure_type `timeout_child_running`).
-export const SETTINGS_SCHEMA_VERSION = 'runtime-settings-1.29';
+// 1.30 (additive, ADR-0074 Decision 1): report.interactive_continue — the
+// read-only view of the interactive_continue level and the land grants
+// (lib/runtime-config.mjs loadInteractiveContinueConfig), evaluated in BOTH
+// report scopes (filesystem+env reads only), with
+// overall.interactive_continue_warnings. Settings never plans a write for
+// either key.
+export const SETTINGS_SCHEMA_VERSION = 'runtime-settings-1.30';
 
 // 1.1 → 1.2 (machine-bootstrap-contract.md §1.5, ADR-0046 §5): the plugin-
 // management and cleanup executors are now write-ahead — the artifact gains the
@@ -455,6 +463,11 @@ export async function runSettings({
       ? null
       : claudePluginListEnablement(doctor.plugins?.attention?.installed?.claude_plugin_list ?? null),
   });
+  // ADR-0074 Decision 1 — the interactive_continue view, read-only and
+  // observed-current: the same loader the grant resolver gates on, so the view
+  // and the gate never disagree. Filesystem+env reads only (no git, no host
+  // CLI), so it is evaluated in both report scopes.
+  const interactiveContinue = buildInteractiveContinueView({ repoRoot: resolvedRepoRoot, homeDir: resolvedHomeDir, env });
   // ADR-0045 S8 — the entry-side mirror (contract §18), same discipline:
   // observed-current, both report scopes, filesystem+env reads only (the
   // entry-executor existence probe is a cache stat, not a host-CLI spawn).
@@ -578,6 +591,7 @@ export async function runSettings({
     session_settings: sessionSettings,
     session_readiness: sessionReadiness,
     entry_readiness: entryReadiness,
+    interactive_continue: interactiveContinue,
     artifacts: buildSettingsArtifactReport({
       repoRoot: resolvedRepoRoot,
       runId: settingsRunId,
@@ -689,6 +703,7 @@ function buildSectionPresence({ skipHostCliProbes }) {
     session_settings: 'evaluated',
     session_readiness: 'evaluated',
     entry_readiness: 'evaluated',
+    interactive_continue: 'evaluated',
     // Installed-receiver classification is a local filesystem read, so it is
     // evaluated even when host CLI probes are skipped.
     receivers: 'evaluated',
@@ -2300,13 +2315,20 @@ function summarizeSettings(report) {
       ? report.entry_readiness.states.length
       : report.entry_readiness.status === 'config-fail-closed' ? 1 : 0
     : 0;
+  // ADR-0074 Decision 1 — one for a level that failed closed, one for an
+  // invalid grant list; a raise the repository's file asked for is
+  // informational (it is ignored by design).
+  const interactiveContinueWarnings = report.interactive_continue
+    ? (report.interactive_continue.status === 'config-fail-closed' ? 1 : 0)
+      + (report.interactive_continue.grant_errors.length > 0 ? 1 : 0)
+    : 0;
   if (report.report_scope === 'local_plan') {
     // settings-report-contract.md §3 — status is computed over evaluated
     // sections only. Probe-derived counters are null (never 0): a zero would
     // read as "evaluated and clean".
     return {
       scope: 'local_plan',
-      status: settingWarnings > 0 || sessionWarnings > 0 || sessionReadinessWarnings > 0 || entryReadinessWarnings > 0 ? 'warning' : 'pass',
+      status: settingWarnings > 0 || sessionWarnings > 0 || sessionReadinessWarnings > 0 || entryReadinessWarnings > 0 || interactiveContinueWarnings > 0 ? 'warning' : 'pass',
       planned_config_writes: writeCount,
       applied_config_targets: appliedCount,
       plugin_recommendations: null,
@@ -2314,6 +2336,7 @@ function summarizeSettings(report) {
       session_warnings: sessionWarnings,
       session_readiness_warnings: sessionReadinessWarnings,
       entry_readiness_warnings: entryReadinessWarnings,
+      interactive_continue_warnings: interactiveContinueWarnings,
       hook_warnings: null,
       hook_review_warnings: null,
       auth_warnings: null,
@@ -2332,7 +2355,7 @@ function summarizeSettings(report) {
   const hookReviewWarnings = report.codex_hook_review?.requested && report.codex_hook_review.status !== 'attested' ? 1 : 0;
   return {
     scope: 'full',
-    status: missingCli > 0 || settingWarnings > 0 || sessionWarnings > 0 || sessionReadinessWarnings > 0 || entryReadinessWarnings > 0 || hookWarnings > 0 || hookReviewWarnings > 0 || authWarnings > 0 || pluginManagementFailed > 0 || pluginCleanupWarnings > 0 ? 'warning' : 'pass',
+    status: missingCli > 0 || settingWarnings > 0 || sessionWarnings > 0 || sessionReadinessWarnings > 0 || entryReadinessWarnings > 0 || interactiveContinueWarnings > 0 || hookWarnings > 0 || hookReviewWarnings > 0 || authWarnings > 0 || pluginManagementFailed > 0 || pluginCleanupWarnings > 0 ? 'warning' : 'pass',
     planned_config_writes: writeCount,
     applied_config_targets: appliedCount,
     plugin_recommendations: Object.values(report.plugins).reduce((sum, plugin) => sum + plugin.recommendations.length, 0),
@@ -2340,6 +2363,7 @@ function summarizeSettings(report) {
     session_warnings: sessionWarnings,
     session_readiness_warnings: sessionReadinessWarnings,
     entry_readiness_warnings: entryReadinessWarnings,
+    interactive_continue_warnings: interactiveContinueWarnings,
     hook_warnings: hookWarnings,
     hook_review_warnings: hookReviewWarnings,
     auth_warnings: authWarnings,
@@ -2604,10 +2628,52 @@ export function formatText(report) {
       lines.push(`  next: ${recommendation.next_step}`);
     }
   }
+  if (report.interactive_continue) {
+    const view = report.interactive_continue;
+    lines.push('');
+    lines.push(`Interactive continuation (ADR-0074, observed-current, read-only, ${view.status})`);
+    lines.push(`- level: ${view.level} (${view.reason}); user=${view.user_level ?? '<unset>'}; repo=${view.repo_level ?? '<unset>'}; unset=${view.unset_level}${view.repo_raise_ignored ? '; the repository file asks for a higher level, which is ignored' : ''}`);
+    lines.push(`- land grants (user-global only): ${view.grants.length > 0 ? view.grants.join(', ') : '<none>'}${view.ignored_repo_keys.length > 0 ? `; ignored-repo-keys=${view.ignored_repo_keys.join(',')}` : ''}`);
+    for (const error of [...view.errors, ...view.grant_errors]) lines.push(`- fail-closed: ${error}`);
+    lines.push(`- a checkout's grant is decided at each remote write: ${view.grant_check}`);
+  }
   lines.push('');
   lines.push('Limits');
   for (const limit of report.limits) lines.push(`- ${limit}`);
   return `${lines.join('\n')}\n`;
+}
+
+/**
+ * ADR-0074 Decision 1 — the read-only interactive_continue view: the loader's
+ * result, the grants as host/owner/name, and the command that decides a
+ * checkout's grant (which also needs the gh repository the write binds, so the
+ * view itself names no checkout verdict).
+ */
+function buildInteractiveContinueView({ repoRoot, homeDir, env }) {
+  // The checkout's root found without git (settings spawns nothing here): the
+  // nearest .git marker above repoRoot, so a run from a subdirectory reads the
+  // repository's own file as the grant resolver does. Where git would resolve
+  // another root (core.worktree, GIT_DIR), `interactive-continue.mjs level`
+  // is the authority.
+  const checkout = resolveRepoRoot({ cwd: repoRoot }) ?? repoRoot;
+  const config = loadInteractiveContinueConfig({ repoRoot: checkout, homeDir, env });
+  return {
+    checkout,
+    status: config.ok ? config.level : 'config-fail-closed',
+    observed: 'observed-current',
+    writes: 'none',
+    level: config.level,
+    reason: config.reason,
+    user_level: config.user_level,
+    repo_level: config.repo_level,
+    unset_level: config.unset_level,
+    repo_raise_ignored: config.repo_raise_ignored,
+    grants: config.grants.map((g) => `${g.host}/${g.owner}/${g.name}`),
+    grant_errors: config.grant_errors,
+    ignored_repo_keys: config.ignored_repo_keys,
+    errors: config.errors,
+    grant_check: 'node <runtime>/scripts/interactive-continue.mjs grant --repo-root <checkout> --gh-repo <host/owner/name>',
+  };
 }
 
 function formatSettingsMode(report) {

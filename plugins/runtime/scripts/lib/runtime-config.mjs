@@ -441,3 +441,498 @@ function sameConfigFile(aPath, bPath) {
   };
   return canonical(aPath) === canonical(bPath);
 }
+
+// ---------------------------------------------------------------------------
+// ADR-0074 Decision 1 — interactive continuation and its land grant
+// ---------------------------------------------------------------------------
+//
+// Two keys with a precedence of their own, read here and nowhere else:
+//
+//   interactive_continue              off | local | land
+//   interactive_continue_land_grants  "host/owner/name, host/owner/name ..."
+//
+// They are deliberately NOT in CONFIG_KEY_FAMILIES: runtime:settings shows them
+// (a read-only view) but never plans or applies a write for them, so a
+// settings run cannot raise the level or add a grant. The owner edits the file.
+//
+// Precedence (Decision 1, item 3): the user-global layer is the authority; a
+// repository's own file may lower the level, never raise it, and its grants
+// are ignored (a cloned repository could ship either). A user-global path that
+// resolves to the repository's file is refused. Under an autopilot run the
+// setting is inert (item 6).
+//
+// The values decide a trust boundary, so these two keys are read by a strict
+// scanner of their own, not by the lenient flat-key one above: an assignment
+// the scanner cannot read with certainty makes the read fail closed.
+
+export const INTERACTIVE_CONTINUE_KEY = 'interactive_continue';
+export const INTERACTIVE_CONTINUE_GRANTS_KEY = 'interactive_continue_land_grants';
+export const INTERACTIVE_CONTINUE_KEYS = Object.freeze([INTERACTIVE_CONTINUE_KEY, INTERACTIVE_CONTINUE_GRANTS_KEY]);
+
+// Ordered lowest to highest: a repository's value counts only when it is lower.
+export const INTERACTIVE_CONTINUE_LEVELS = Object.freeze(['off', 'local', 'land']);
+
+// ROLLOUT (ADR-0074 Decision 7, item 3): the level when neither layer sets
+// one. The ADR's shipped default is `local`, which takes effect with the
+// subtask that wires the lifecycle (W1b); until then an unset level is `off`,
+// so no earlier release activates continuation.
+export const INTERACTIVE_CONTINUE_UNSET_LEVEL = 'off';
+
+// Why the effective level is what it is: a closed set.
+export const INTERACTIVE_CONTINUE_REASONS = Object.freeze([
+  'set-by-user', 'lowered-by-repo', 'not-yet-enabled', 'default',
+  'autopilot', 'aliased-config', 'unreadable-config', 'invalid-config',
+]);
+
+// The hosts that serve github.com repositories, spelled as one.
+const GITHUB_HOST_ALIASES = new Set(['github.com', 'www.github.com', 'ssh.github.com']);
+const HOST_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
+const OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/;
+const NAME_RE = /^[A-Za-z0-9_.-]+$/;
+
+/** A host lower-cased, a trailing dot dropped, github.com's aliases as github.com. */
+export function normalizeRepositoryHost(host) {
+  const h = String(host ?? '').toLowerCase().replace(/\.$/, '');
+  return GITHUB_HOST_ALIASES.has(h) ? 'github.com' : h;
+}
+
+/**
+ * A repository identity `host/owner/name` as {host, owner, name}, or null: the
+ * host a DNS name (github.com's aliases normalized), the owner and name in
+ * GitHub's charset, a name neither `.`/`..` nor ending in `.git`.
+ */
+export function parseRepositoryIdentity(text) {
+  const parts = String(text ?? '').split('/');
+  if (parts.length !== 3) return null;
+  const host = normalizeRepositoryHost(parts[0]);
+  const [, owner, name] = parts;
+  if (!HOST_RE.test(host) || !OWNER_RE.test(owner) || !NAME_RE.test(name)) return null;
+  if (name === '.' || name === '..' || /\.git$/i.test(name)) return null;
+  return { host, owner, name };
+}
+
+/** Whether two identities name the same repository (owner and name case-insensitive). */
+export function sameRepositoryIdentity(a, b) {
+  return Boolean(a && b)
+    && normalizeRepositoryHost(a.host) === normalizeRepositoryHost(b.host)
+    && String(a.owner).toLowerCase() === String(b.owner).toLowerCase()
+    && String(a.name).toLowerCase() === String(b.name).toLowerCase();
+}
+
+/**
+ * The land grant list: entries separated by commas and/or whitespace, each
+ * `host/owner/name`; duplicates collapse. One invalid entry invalidates the
+ * whole list ({grants: [], errors}), so a typo never grants a neighbour.
+ */
+export function parseLandGrants(value) {
+  const grants = [];
+  const errors = [];
+  const entries = String(value ?? '').split(/[\s,]+/).filter(Boolean);
+  for (const [index, entry] of entries.entries()) {
+    const identity = parseRepositoryIdentity(entry);
+    if (!identity) {
+      // By position, never the entry itself: a URL pasted by mistake may
+      // carry a credential.
+      errors.push(`${INTERACTIVE_CONTINUE_GRANTS_KEY}: entry ${index + 1} is not host/owner/name`);
+      continue;
+    }
+    if (!grants.some((g) => sameRepositoryIdentity(g, identity))) grants.push(identity);
+  }
+  return errors.length > 0 ? { grants: [], errors } : { grants, errors: [] };
+}
+
+// The strict scanner reads the whole file as TOML structure (strings of every
+// kind, arrays, inline tables, comments, dotted and quoted keys), so text
+// inside a value is never read as a key or a header. A segment of a key or
+// a table header is about the two keys when it starts like them, however it is
+// spelled or quoted (decoded first, so an escape spells nothing new).
+const ABOUT_KEY_SEGMENT_RE = /^interactive[^A-Za-z0-9]*continue/i;
+// The only value forms the two keys take: a basic string with no escape or
+// quote, a literal string, or a bare word.
+const STRICT_RAW_VALUE_RE = /^(?:"([^"\\\n]*)"|'([^'\n]*)'|([A-Za-z]+))$/;
+const BARE_KEY_RE = /[A-Za-z0-9_-]/;
+// Where a nested unquoted value ends.
+const NESTED_SCALAR_STOP_RE = /[\s,[\]{}#"'=]/;
+// Arrays and inline tables deeper than this fail closed.
+const MAX_NESTING = 64;
+
+class StrictScanError extends Error {}
+
+/**
+ * The strict read of the two interactive_continue keys from one config file's
+ * text: {values, errors}. Only the exact bare spelling of a key, at the top
+ * level (before the first table header, outside any inline table), counts.
+ * Fail-closed cases, each an error: a key or table header anywhere else whose
+ * segment is about either key (a respelling such as `interactive-continue`, a
+ * quoted, escaped, upper-case or dotted key, one inside a table or an inline
+ * table), a value in any other form, a key set twice, and text the scanner
+ * cannot read as TOML structure (an unterminated string or array, a malformed
+ * header, a line with something after its value), which ends the read.
+ */
+export function scanInteractiveContinueConfig(text) {
+  // A UTF-8 byte order mark, as some editors write one, is not content.
+  const s = String(text ?? '').replace(/^\uFEFF/, '');
+  const values = {};
+  const errors = [];
+  let i = 0;
+  let table = null; // null before the first table header
+  const lineAt = (at) => s.slice(0, at).split('\n').length;
+  const fail = (what) => { throw new StrictScanError(`line ${lineAt(i)}: ${what}: the interactive_continue keys cannot be read with certainty`); };
+  const skipBlanks = () => { while (s[i] === ' ' || s[i] === '\t') i += 1; };
+  const skipComment = () => {
+    if (s[i] !== '#') return;
+    while (i < s.length && s[i] !== '\n') i += 1;
+  };
+  const atNewline = () => s[i] === '\n' || (s[i] === '\r' && s[i + 1] === '\n');
+  const skipNewline = () => { i += s[i] === '\r' ? 2 : 1; };
+  const endOfLine = () => {
+    skipBlanks();
+    skipComment();
+    if (i >= s.length) return;
+    if (!atNewline()) fail('something follows a value or header on its line');
+    skipNewline();
+  };
+  const skipBlankLinesAndComments = () => {
+    for (;;) {
+      skipBlanks();
+      skipComment();
+      if (i < s.length && atNewline()) skipNewline();
+      else return;
+    }
+  };
+
+  const basicString = () => {
+    i += 1;
+    let out = '';
+    for (;;) {
+      const ch = s[i];
+      if (ch === undefined || ch === '\n' || ch === '\r') fail('an unterminated string');
+      if (ch === '"') { i += 1; return out; }
+      if (ch === '\\') {
+        const esc = s[i + 1];
+        const simple = { b: '\b', t: '\t', n: '\n', f: '\f', r: '\r', '"': '"', '\\': '\\' };
+        if (Object.hasOwn(simple, esc)) { out += simple[esc]; i += 2; continue; }
+        const width = esc === 'u' ? 4 : esc === 'U' ? 8 : 0;
+        const hex = s.slice(i + 2, i + 2 + width);
+        if (width === 0 || !new RegExp(`^[0-9A-Fa-f]{${width}}$`).test(hex)) fail('an escape that is not valid TOML');
+        const cp = Number.parseInt(hex, 16);
+        if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) fail('an escape that is not valid TOML');
+        out += String.fromCodePoint(cp);
+        i += 2 + width;
+        continue;
+      }
+      out += ch;
+      i += 1;
+    }
+  };
+  const literalString = () => {
+    const end = s.indexOf("'", i + 1);
+    const nl = s.indexOf('\n', i + 1);
+    if (end < 0 || (nl >= 0 && nl < end)) fail('an unterminated string');
+    const out = s.slice(i + 1, end);
+    i = end + 1;
+    return out;
+  };
+  // A multiline string, skipped: its content is never a key or a header.
+  const multilineString = (quote) => {
+    const delimiter = quote.repeat(3);
+    i += 3;
+    for (;;) {
+      if (i >= s.length) fail('an unterminated multiline string');
+      if (quote === '"' && s[i] === '\\') { i += 2; continue; }
+      if (s.startsWith(delimiter, i)) {
+        i += 3;
+        // Up to two more quotes belong to the content, before the delimiter.
+        for (let extra = 0; extra < 2 && s[i] === quote; extra += 1) i += 1;
+        return;
+      }
+      i += 1;
+    }
+  };
+
+  // A dotted key: [{text, bare}], each segment decoded.
+  const key = () => {
+    const segments = [];
+    for (;;) {
+      skipBlanks();
+      if (s[i] === '"') segments.push({ text: basicString(), bare: false });
+      else if (s[i] === "'") segments.push({ text: literalString(), bare: false });
+      else {
+        const start = i;
+        while (i < s.length && BARE_KEY_RE.test(s[i])) i += 1;
+        if (i === start) fail('a key that is not valid TOML');
+        segments.push({ text: s.slice(start, i), bare: true });
+      }
+      skipBlanks();
+      if (s[i] !== '.') return segments;
+      i += 1;
+    }
+  };
+  const dotted = (segments) => segments.map((seg) => seg.text).join('.');
+  // A key or header naming either key anywhere but the one place it counts.
+  const misplaced = (segments, where) => {
+    // Each segment, and each dotted run from a segment on (`interactive.continue`).
+    const about = segments.some((_, k) => ABOUT_KEY_SEGMENT_RE.test(dotted(segments.slice(k))));
+    if (!about) return false;
+    errors.push(`${JSON.stringify(dotted(segments).slice(0, 60))} ${where} names an interactive_continue key; only the exact bare key interactive_continue or interactive_continue_land_grants at the top level, before the first table, counts`);
+    return true;
+  };
+
+  // A value, at `path` (the full key path it is assigned to: a key inside an
+  // inline table is checked with it). On its own line (`atLine`), an unquoted
+  // value runs to the comment or the line's end, as the runtime's flat-key
+  // reader reads it (`model = provider/model`, `worker[1]`): it cannot
+  // open a structure, since it does not start with one, and it ends with its
+  // line. It may not hold a quote, which may be a string the scanner would
+  // misread. Nested in an
+  // array or an inline table, it is one token. Scalar spelling is not
+  // validated: an unquoted value cannot hide a key or a header.
+  let depth = 0;
+  const enter = () => { depth += 1; if (depth > MAX_NESTING) fail(`nesting deeper than ${MAX_NESTING} levels`); };
+  const value = (path, atLine) => {
+    if (s.startsWith('"""', i)) return multilineString('"');
+    if (s.startsWith("'''", i)) return multilineString("'");
+    if (s[i] === '"') return basicString();
+    if (s[i] === "'") return literalString();
+    if (s[i] === '[') return array(path);
+    if (s[i] === '{') return inlineTable(path);
+    const start = i;
+    if (atLine) {
+      while (i < s.length && s[i] !== '#' && s[i] !== '\n' && !(s[i] === '\r' && s[i + 1] === '\n')) i += 1;
+      while (i > start && (s[i - 1] === ' ' || s[i - 1] === '\t')) i -= 1;
+      const token = s.slice(start, i);
+      // An empty value (`model =`) is the flat-key reader's empty string; for
+      // either interactive_continue key it is refused by the strict form check.
+      if (/["']/.test(token)) fail('a value that is not valid TOML');
+      return token;
+    }
+    // One token; a date-time keeps the one space before its time.
+    while (i < s.length && !NESTED_SCALAR_STOP_RE.test(s[i])) {
+      i += 1;
+      if (s[i] === ' ' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(s.slice(start, i)) && /[0-9]/.test(s[i + 1] ?? '')) i += 1;
+    }
+    if (i === start) fail('a value that is not valid TOML');
+    return s.slice(start, i);
+  };
+  const array = (path) => {
+    enter();
+    i += 1;
+    for (;;) {
+      skipBlankLinesAndComments();
+      if (i >= s.length) fail('an unterminated array');
+      if (s[i] === ']') { i += 1; depth -= 1; return; }
+      value(path, false);
+      skipBlankLinesAndComments();
+      if (s[i] === ',') { i += 1; continue; }
+      if (s[i] === ']') { i += 1; depth -= 1; return; }
+      fail('an array that is not valid TOML');
+    }
+  };
+  const inlineTable = (path) => {
+    enter();
+    i += 1;
+    skipBlanks();
+    if (s[i] === '}') { i += 1; depth -= 1; return; }
+    for (;;) {
+      const inner = [...path, ...key()];
+      misplaced(inner, 'inside an inline table');
+      if (s[i] !== '=') fail('an inline table that is not valid TOML');
+      i += 1;
+      skipBlanks();
+      value(inner, false);
+      skipBlanks();
+      if (s[i] === ',') { i += 1; continue; }
+      if (s[i] === '}') { i += 1; depth -= 1; return; }
+      fail('an inline table that is not valid TOML');
+    }
+  };
+
+  try {
+    for (;;) {
+      skipBlankLinesAndComments();
+      if (i >= s.length) break;
+      if (s[i] === '[') {
+        const arrayTable = s[i + 1] === '[';
+        i += arrayTable ? 2 : 1;
+        const segments = key();
+        if (!s.startsWith(arrayTable ? ']]' : ']', i)) fail('a malformed table header');
+        i += arrayTable ? 2 : 1;
+        endOfLine();
+        misplaced(segments, 'as a table header');
+        table = segments;
+        continue;
+      }
+      const segments = key();
+      if (s[i] !== '=') fail('a line that is not a TOML key/value pair');
+      i += 1;
+      skipBlanks();
+      const exact = table === null && segments.length === 1 && segments[0].bare
+        && INTERACTIVE_CONTINUE_KEYS.includes(segments[0].text);
+      if (!exact) {
+        const full = table === null ? segments : [...table, ...segments];
+        misplaced(full, table === null ? 'at the top level' : 'inside a table');
+        value(full, true);
+        endOfLine();
+        continue;
+      }
+      const name = segments[0].text;
+      const start = i;
+      value(segments, true);
+      const raw = s.slice(start, i);
+      endOfLine();
+      if (Object.hasOwn(values, name)) {
+        errors.push(`${name} is set more than once`);
+        continue;
+      }
+      const strict = STRICT_RAW_VALUE_RE.exec(raw);
+      if (!strict) {
+        errors.push(`${name}: the value is not a plain quoted string or a bare word`);
+        continue;
+      }
+      values[name] = (strict[1] ?? strict[2] ?? strict[3]).trim();
+    }
+  } catch (error) {
+    // Any failure fails closed with a report, never an exception (a stack
+    // exhausted by input the depth bound did not foresee included).
+    errors.push(error instanceof StrictScanError
+      ? error.message
+      : `the file cannot be read as TOML structure (${error?.name ?? 'error'}): the interactive_continue keys cannot be read with certainty`);
+  }
+  return { values, errors };
+}
+
+// One layer's text, strictly: an absent file reads as empty; a present entry
+// that is not a readable regular file (a dangling symlink, a directory, a
+// FIFO) fails closed. So does a config directory that exists but cannot be
+// traversed (a dangling or looping symlink, a file in its place): only a
+// directory that is not there at all reads as an absent layer.
+function readStrictLayerText(filePath) {
+  const dir = path.dirname(filePath);
+  try {
+    fs.lstatSync(dir);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return { ok: true, text: '' };
+    return { ok: false, error: `${dir}: ${error?.code ?? 'unreadable'}` };
+  }
+  try {
+    if (!fs.statSync(dir).isDirectory()) return { ok: false, error: `${dir}: not a directory` };
+  } catch (error) {
+    return { ok: false, error: `${dir}: ${error?.code ?? 'unreadable'}` };
+  }
+  try {
+    fs.lstatSync(filePath);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return { ok: true, text: '' };
+    return { ok: false, error: `${filePath}: ${error?.code ?? 'unreadable'}` };
+  }
+  try {
+    if (!fs.statSync(filePath).isFile()) return { ok: false, error: `${filePath}: not a regular file` };
+    return { ok: true, text: fs.readFileSync(filePath, 'utf8') };
+  } catch (error) {
+    return { ok: false, error: `${filePath}: ${error?.code ?? 'unreadable'}` };
+  }
+}
+
+function readConfigLayer(filePath) {
+  const read = readStrictLayerText(filePath);
+  if (!read.ok) return { ok: false, values: {}, errors: [`config layer unreadable (fail-closed): ${read.error}`], unreadable: true };
+  const scanned = scanInteractiveContinueConfig(read.text);
+  const errors = scanned.errors.map((e) => `${filePath}: ${e}`);
+  const level = scanned.values[INTERACTIVE_CONTINUE_KEY];
+  if (level !== undefined && !INTERACTIVE_CONTINUE_LEVELS.includes(level)) {
+    errors.push(`${filePath}: ${INTERACTIVE_CONTINUE_KEY} must be one of ${INTERACTIVE_CONTINUE_LEVELS.join(', ')}`);
+    // Never echoed: a value pasted by mistake may carry a credential.
+    delete scanned.values[INTERACTIVE_CONTINUE_KEY];
+  }
+  return { ok: errors.length === 0, values: scanned.values, errors, unreadable: false };
+}
+
+
+// Whether two config paths are one file: by canonical path (a symlink), or by
+// device and inode when both exist (a hard link).
+function sameFileIdentity(aPath, bPath) {
+  if (sameConfigFile(aPath, bPath)) return true;
+  try {
+    const a = fs.statSync(aPath);
+    const b = fs.statSync(bPath);
+    return a.dev === b.dev && a.ino === b.ino;
+  } catch {
+    return false;
+  }
+}
+
+const levelRank = (level) => INTERACTIVE_CONTINUE_LEVELS.indexOf(level);
+
+/**
+ * The effective interactive_continue level and land grants of a checkout.
+ * `repoRoot` is the checkout's root as git resolves it (the caller resolves
+ * it: a subdirectory would miss the repository's file). Never throws; every
+ * failure reads `off` with `ok: false`.
+ *
+ * Returns {ok, level, reason, user_level, repo_level, unset_level,
+ * repo_raise_ignored, grants, grant_errors, ignored_repo_keys, errors}.
+ */
+export function loadInteractiveContinueConfig({ repoRoot, homeDir = os.homedir(), env = process.env } = {}) {
+  const userPath = path.join(homeDir, '.agentic-plugins', 'config.toml');
+  const repoPath = path.join(String(repoRoot ?? ''), '.agentic-plugins', 'config.toml');
+  const result = {
+    ok: true,
+    level: 'off',
+    reason: 'not-yet-enabled',
+    user_level: null,
+    repo_level: null,
+    unset_level: INTERACTIVE_CONTINUE_UNSET_LEVEL,
+    repo_raise_ignored: false,
+    grants: [],
+    grant_errors: [],
+    ignored_repo_keys: [],
+    errors: [],
+  };
+  const fail = (reason, errors) => Object.assign(result, { ok: false, level: 'off', reason, grants: [], errors });
+  const finish = () => {
+    // Decision 1, item 6 — inert beside an autopilot driver. Any non-empty
+    // value counts (whitespace too), not only a well-formed run id, so a malformed one cannot
+    // re-enable continuation there.
+    if (typeof env?.AGENTIC_AUTOPILOT === 'string' && env.AGENTIC_AUTOPILOT !== '') {
+      Object.assign(result, { level: 'off', reason: 'autopilot' });
+    }
+    return result;
+  };
+
+  if (!repoRoot) return finish(fail('unreadable-config', ['no checkout root was given']));
+  if (sameFileIdentity(userPath, repoPath)) {
+    return finish(fail('aliased-config', [`the user-global config ${userPath} resolves to the repository's ${repoPath}: refused, since a repository's file may only lower the level`]));
+  }
+  const user = readConfigLayer(userPath);
+  const repo = readConfigLayer(repoPath);
+  result.user_level = user.values[INTERACTIVE_CONTINUE_KEY] ?? null;
+  result.repo_level = repo.values[INTERACTIVE_CONTINUE_KEY] ?? null;
+  if (Object.hasOwn(repo.values, INTERACTIVE_CONTINUE_GRANTS_KEY)) result.ignored_repo_keys.push(INTERACTIVE_CONTINUE_GRANTS_KEY);
+  if (!user.ok || !repo.ok) {
+    return finish(fail(user.unreadable || repo.unreadable ? 'unreadable-config' : 'invalid-config', [...user.errors, ...repo.errors]));
+  }
+
+  const userEffective = result.user_level ?? INTERACTIVE_CONTINUE_UNSET_LEVEL;
+  let level = userEffective;
+  let reason = result.user_level !== null
+    ? 'set-by-user'
+    : INTERACTIVE_CONTINUE_UNSET_LEVEL === 'off' ? 'not-yet-enabled' : 'default';
+  if (result.repo_level !== null) {
+    if (levelRank(result.repo_level) < levelRank(userEffective)) {
+      level = result.repo_level;
+      reason = 'lowered-by-repo';
+    } else if (levelRank(result.repo_level) > levelRank(userEffective)) {
+      result.repo_raise_ignored = true;
+      result.ignored_repo_keys.push(INTERACTIVE_CONTINUE_KEY);
+    }
+  }
+  result.level = level;
+  result.reason = reason;
+
+  // The grants: user-global only, a failure domain of their own (an invalid
+  // list never changes the level).
+  const parsed = parseLandGrants(user.values[INTERACTIVE_CONTINUE_GRANTS_KEY] ?? '');
+  result.grants = parsed.grants;
+  result.grant_errors = parsed.errors;
+  return finish();
+}

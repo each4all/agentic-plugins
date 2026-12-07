@@ -219,6 +219,15 @@ export const ARGV_FORWARDING_SITES = [
     forwardsArgv: ['args'],
     justification: 'runGit implementation: runner("git", args); validated at runGit call sites',
   },
+  {
+    // ADR-0074 Decision 1 — the land grant resolver's read-only git reads; the
+    // runner is doctor's runCommand, injected by interactive-continue.mjs.
+    file: 'land-grant.mjs',
+    callee: 'runner',
+    wrapper: 'runGit',
+    forwardsArgv: ['args'],
+    justification: 'runGit implementation: runner("git", args); validated at runGit call sites',
+  },
 ];
 
 // Registered dynamic-argv projection sites: the command/argv are member
@@ -329,6 +338,14 @@ export const ARGV_VERB_ALLOWLIST = {
     // display off (`--no-show-signature`, which outranks a configured log.showSignature), the same scrubbed env as the identity read (no transport allowed).
     // Exact literal: the snapshot's .git and `<rev>^{commit}` are the two '*' positions.
     ['--no-optional-locks', '--git-dir', '*', 'show', '-s', '--no-show-signature', '--format=%cI', '*', '--'],
+    // lib/land-grant.mjs (ADR-0074 Decision 1, item 5) — the grant resolver's
+    // reads: the checkout's git directory and root, the remote's push URLs as
+    // git expands them (pushurl, insteadOf and pushInsteadOf applied), and the
+    // NAMES with their scopes (no values) of the effective configuration,
+    // includes followed. Read-only; exact literals, the remote name the one '*'.
+    ['rev-parse', '--absolute-git-dir', '--show-toplevel'],
+    ['remote', 'get-url', '--push', '--all', '--', '*'],
+    ['config', '--includes', '--show-scope', '--null', '--name-only', '--list'],
   ],
 };
 
