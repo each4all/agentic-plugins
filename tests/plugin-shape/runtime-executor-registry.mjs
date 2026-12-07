@@ -543,6 +543,14 @@ export const FS_MUTATION_USERS = {
     stateRoots: [],
     justification: 'R0 entry-brief reader: read-only O_NOFOLLOW handle opens for TOCTOU-safe bounded reads; never a write flag, no mutation',
   },
+  // ADR-0074 D6.4 context sensor: `openSync` only for the read-only,
+  // no-follow, nonblocking handle of a Claude transcript (fstat-on-handle +
+  // bounded tail read); never a write flag, no state root; the module is R0.
+  'context-sensor.mjs': {
+    primitives: ['openSync'],
+    stateRoots: [],
+    justification: 'R0 context sensor: readTail opens the session transcript O_RDONLY|O_NOFOLLOW|O_NONBLOCK with an fstat-on-handle regular-file check for a bounded tail read; never a write flag, no mutation',
+  },
   'retention-planner.mjs': {
     primitives: ['open'],
     stateRoots: [],

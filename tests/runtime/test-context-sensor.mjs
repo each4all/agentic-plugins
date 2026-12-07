@@ -28,7 +28,7 @@ import { fileTmpDirs } from '../_tmp.mjs';
 
 const newTmp = fileTmpDirs();
 // The fs functions the sensor uses, for a test to replace one of them.
-const pickFs = () => Object.fromEntries(['readdirSync', 'lstatSync', 'openSync', 'fstatSync', 'readSync', 'closeSync'].map((k) => [k, fsModule[k]]));
+const pickFs = () => Object.fromEntries(['readdirSync', 'lstatSync', 'fstatSync', 'readSync', 'closeSync'].map((k) => [k, fsModule[k]]));
 const SID = '0f3c2a1b-1111-4222-8333-944455556666';
 const OTHER = 'aaaaaaaa-1111-4222-8333-944455556666';
 const NOW = new Date('2026-12-07T12:00:00.000Z');

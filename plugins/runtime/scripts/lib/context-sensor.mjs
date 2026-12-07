@@ -259,7 +259,9 @@ export function readTail(filePath, maxBytes = TAIL_BYTES, { fs = defaultFs } = {
     // Windows has no O_NOFOLLOW: there the search's lstat is the only guard
     // against a link, and a swap between the search and this open is a
     // documented limit (it needs write access to the operator's home).
-    fd = fs.openSync(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0));
+    // Called directly, never through the injected `fs`: the ADR-0035 §4 guard
+    // pins every open site to a read-only shape.
+    fd = openSync(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0));
   } catch (error) {
     return { ok: false, reason: error?.code === 'ELOOP' ? 'not-regular-file' : 'unreadable' };
   }
@@ -289,7 +291,7 @@ export function readTail(filePath, maxBytes = TAIL_BYTES, { fs = defaultFs } = {
   }
 }
 
-const defaultFs = { readdirSync, lstatSync, openSync, fstatSync, readSync, closeSync };
+const defaultFs = { readdirSync, lstatSync, fstatSync, readSync, closeSync };
 
 /**
  * The reading `runtime context reading` reports.
