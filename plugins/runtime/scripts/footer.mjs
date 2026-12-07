@@ -15,6 +15,16 @@ import { buildSourceFreshness, formatSourceFreshness, resolveSourceSnapshot } fr
 import { RUNTIME_VERSION } from './version.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
 
+// ADR-0074 Decision 6, item 5 — a projected next-step session is the
+// workflow's record for any session, read when this footer rendered, which
+// can be before a later continuation check or proposal computes the advice
+// in its own session (a terminal write renders the footer first). Where that
+// later proposal gives another session, it governs; the footer says so
+// whenever it shows the projected session, since it cannot tell whether one
+// will follow. Not under a red reading measured in this session, which the
+// session line already names as its source.
+export const PROJECTED_SESSION_NOTE = 'governs: a proposal printed after this footer, computed in this session, if its session differs (this line is the workflow\'s record for any session, read when the footer rendered)';
+
 const VERSION = RUNTIME_VERSION;
 const VALID_CONTEXT_STATES = new Set(['green', 'yellow', 'red']);
 // Provenance for the context risk value, reported on TWO independent axes so
@@ -466,6 +476,9 @@ export function formatText(report) {
     lines.push('session handoff (continue-vs-fresh):');
     lines.push(sessionHandoffSessionLine(report.session_handoff));
     lines.push(`- reason: ${report.session_handoff.reason}`);
+    if (report.session_handoff.next_step_session && report.session_handoff.next_step_session_source !== 'measured_context') {
+      lines.push(`- ${PROJECTED_SESSION_NOTE}`);
+    }
     if (report.session_handoff.context_risk_supplied === false) {
       lines.push(`- context risk: ${report.session_handoff.context_risk} is runtime's conservative fallback, not a supplied or measured value`);
     }
