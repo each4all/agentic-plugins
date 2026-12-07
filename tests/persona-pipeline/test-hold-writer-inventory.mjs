@@ -477,6 +477,9 @@ const READER_SUBCOMMANDS = [
   // ADR-0059 Decisions 9 and 10 — the runbook directories: each makes,
   // releases or lists a directory under TMPDIR and writes no workflow.
   'tmpdir-make', 'tmpdir-release', 'tmpdir-list',
+  // ADR-0074 Decision 6, item 1 — prints the session field from a file and
+  // writes nothing.
+  'session-advice',
 ];
 
 // What every other script and hook imports from state.mjs: each writer among

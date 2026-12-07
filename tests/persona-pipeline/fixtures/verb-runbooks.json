@@ -9814,6 +9814,48 @@
       "from": "--staged-attempt-key",
       "to": "investigate",
       "why": "ADR-0072 groundwork: the no-run attempt type the staged input is named by"
+    },
+    {
+      "runbooks": [
+        "designer/compose",
+        "designer/critique",
+        "designer/decide",
+        "designer/frame",
+        "designer/investigate",
+        "designer/refine"
+      ],
+      "where": "note",
+      "from": "- next_command:          <exact next step: /designer:<verb> … or $designer:<verb> for a verb; the owner's save and commit for commit; none for done; the owner's decision otherwise>\n",
+      "to": "- next_command:          <exact next step: /designer:<verb> … or $designer:<verb> for a verb; the owner's save and commit for commit; none for done; the owner's decision otherwise>\n- session:               <in this note: \"live — printed at completion, not recorded (ADR-0074 Decision 6, item 5)\"; in the completion output: same | new | either — the reason, as state.mjs session-advice prints it (entry-routing-contract.md § Session advice)>\n                         new session: <in this note: \"printed with it\"; in the completion output: the command a new session types to take the step, or \"none: <why>\">\n",
+      "why": "ADR-0074 Decision 6, item 1 (A2): the proposal's seventh field, session, and its new session: line; a phase note records it as live, never the advice (item 5)"
+    },
+    {
+      "runbooks": [
+        "engineer/compose",
+        "engineer/critique",
+        "engineer/decide",
+        "engineer/frame",
+        "engineer/investigate",
+        "engineer/refine"
+      ],
+      "where": "note",
+      "from": "- next_command:          <exact next step: /engineer:<verb> … or $engineer:<verb> for a verb; /engineer:commit for commit or done; the owner-decision action otherwise>\n",
+      "to": "- next_command:          <exact next step: /engineer:<verb> … or $engineer:<verb> for a verb; /engineer:commit for commit or done; the owner-decision action otherwise>\n- session:               <in this note: \"live — printed at completion, not recorded (ADR-0074 Decision 6, item 5)\"; in the completion output: same | new | either — the reason, as state.mjs session-advice prints it (entry-routing-contract.md § Session advice)>\n                         new session: <in this note: \"printed with it\"; in the completion output: the command a new session types to take the step, or \"none: <why>\">\n",
+      "why": "ADR-0074 Decision 6, item 1 (A2): the proposal's seventh field, session, and its new session: line; a phase note records it as live, never the advice (item 5)"
+    },
+    {
+      "runbooks": [
+        "founder/compose",
+        "founder/critique",
+        "founder/decide",
+        "founder/frame",
+        "founder/investigate",
+        "founder/refine"
+      ],
+      "where": "note",
+      "from": "- next_command:          <exact next step: /founder:<verb> … or $founder:<verb> for a verb; the owner's save and commit for commit; none for done; the owner's decision otherwise>\n",
+      "to": "- next_command:          <exact next step: /founder:<verb> … or $founder:<verb> for a verb; the owner's save and commit for commit; none for done; the owner's decision otherwise>\n- session:               <in this note: \"live — printed at completion, not recorded (ADR-0074 Decision 6, item 5)\"; in the completion output: same | new | either — the reason, as state.mjs session-advice prints it (entry-routing-contract.md § Session advice)>\n                         new session: <in this note: \"printed with it\"; in the completion output: the command a new session types to take the step, or \"none: <why>\">\n",
+      "why": "ADR-0074 Decision 6, item 1 (A2): the proposal's seventh field, session, and its new session: line; a phase note records it as live, never the advice (item 5)"
     }
   ],
   "runbooks": {
