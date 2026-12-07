@@ -575,7 +575,7 @@ does. Wiring: `core/skills/_shared/references/session-handoff.md`.
 
 After the footer, state the step that follows, the owner's landing (the push
 and the pull request; for a macro subtask, `$orchestrator:done <subtask>` once
-it has merged), with its `session` field (`entry-routing-contract.md`
+it has merged), with its `session` field (`../_shared/references/entry-routing-contract.md`
 § Session advice).
 
 On Claude the Stop hook fires at **every turn end**, so that terminal write puts
