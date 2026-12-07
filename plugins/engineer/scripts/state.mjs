@@ -136,14 +136,19 @@ import {
 } from './lib/refine-runs.mjs';
 import {
   CONTINUATION_DOCUMENT_KEYS,
+  CONTINUATION_VERSION,
   NEXT_STEP_COMPANION_KEYS,
+  NEXT_STEP_DETAIL_KEY,
   NEXT_STEP_SESSION_KEY,
   PERSONA_CONTINUATION_KEYS,
   REVISION_KEY,
+  currentNextStep,
+  encodeDocument,
   projectContinuation,
   validateNextStepSession,
   validateRevision,
 } from './lib/continuation-records.mjs';
+import { sessionAdvice } from './lib/session-advice.mjs';
 import {
   HOLD_PERSONA_CAPABILITY,
   HOLDS_PROTOCOL,
@@ -5585,6 +5590,101 @@ export async function setCheckpoint({
   }, { env, host, writer: writerOf(operation) }));
 }
 
+// ADR-0074 Decision 6, item 5 — the session a verb's last write records for
+// its next step, `next_step_session`, with the `next_step_detail` that makes
+// it count (lib/continuation-records.mjs): the advice that holds for any
+// session, computed by the one advice function (lib/session-advice.mjs) from
+// the workflow's own facts, never from this session's conversation, tasks or
+// context reading. Written only when the advice is `either` and the detail
+// can describe the next step:
+// - the next step is commit. The detail records the arguments the proposed
+//   invocation needs (ADR-0074 Decision 5, item 2), and this write has none
+//   of them: a profile (compose --profile=code), a decide step's size and
+//   request, a request or a target for any verb (a refine of the findings a
+//   critique selected), a done step's rationale. Commit takes none, so its
+//   empty arguments are its whole record; for a verb they would claim that
+//   it needs none. The writer of the typed arguments extends this;
+// - no owner judgment is pending (an owner gate, or the next step
+//   owner-decision: the advice is `same`, never persisted);
+// - no peer run is pending (`pending_ensemble`): the record carries no
+//   session and cannot tell a task this session launched, so it only
+//   withholds the value;
+// - the workflow is not ready to archive: the advice would be `new` (a clean
+//   seam), and the workflow is archived at the turn's end, so no route
+//   resumes it; the projection's version 1 already leans fresh there;
+// - the workflow's branch is the one checked out in the checkout this command
+//   runs in (the resume route resumes the active workflow of the current
+//   branch), its HEAD and subject were read, each git call bounded, since it
+//   runs under the workflow's lock; and the detail encoded. The checkout
+//   itself is resolved before the lock (sessionCheckout), whose git calls
+//   are not bounded so tightly, as the terminal sidecar resolves its slot's
+//   (a --repo-root given included).
+// Anything else leaves the write without either key, as before this
+// release; a failure here never fails the write. The route a new session
+// follows is the persona's resume route, which re-enters the workflow and
+// presents its recorded next action with its arguments (ADR-0031 Decision
+// item 2).
+// Each git call of the probe above: it runs under the workflow's lock, where
+// a concurrent writer waits a few seconds at most; a local call takes
+// milliseconds.
+const NEXT_STEP_SESSION_GIT_TIMEOUT_MS = 1000;
+
+// The checkout recordNextStepSession probes, resolved before the workflow's
+// lock: the one the command runs in, as commandCheckout tells it from the
+// state root that holds the workflow, the checkout whose slot the sidecar
+// writes; null when it cannot be told.
+function sessionCheckout(workflowPath) {
+  try {
+    const absolute = isAbsolute(workflowPath) ? workflowPath : resolvePath(workflowPath);
+    const storage = inferStorageFromWorkflowPath(absolute);
+    if (!storage) return null;
+    const at = commandCheckout(storage.stateRoot);
+    return typeof at === 'string' && at !== '' ? at : null;
+  } catch {
+    return null;
+  }
+}
+
+async function recordNextStepSession(frontmatter, body, { host, checkout: repoRoot, now }) {
+  try {
+    if (frontmatter.next_step_kind !== 'commit') return;
+    if (Array.isArray(frontmatter.pending_ensemble) && frontmatter.pending_ensemble.length > 0) return;
+    if (typeof repoRoot !== 'string' || repoRoot === '') return;
+    // Lazy, as setTerminal's sidecar import: session-handoff.mjs imports this
+    // module.
+    const { workflowArchiveGate } = await import('./session-handoff.mjs');
+    const gate = workflowArchiveGate(repoRoot, frontmatter, { timeoutMs: NEXT_STEP_SESSION_GIT_TIMEOUT_MS });
+    if (!gate.probed) return;
+    const advice = sessionAdvice({
+      host,
+      checkout: repoRoot,
+      command: `${commandPrefix()}resume`,
+      resumes: frontmatter.workflow_id,
+      // Rule 1, should a later writer record past the commit-only check above.
+      needsConversation: frontmatter.awaiting_owner_gate ? `the owner gate ${frontmatter.awaiting_owner_gate}` : null,
+      cleanSeam: gate.archiveGate === 'ready_to_archive' ? 'ready-to-archive' : null,
+    });
+    if (!advice.persistable || advice.session !== 'either') return;
+    // The digest of the record as it reads back from the text this write
+    // gives (publicationDigest), so a reader of the written file computes it.
+    const read = parseWorkflowFile(assembleWorkflowFile(frontmatter, body));
+    const detail = encodeDocument(NEXT_STEP_DETAIL_KEY, {
+      v: CONTINUATION_VERSION,
+      published_digest: publicationDigest(read.frontmatter, read.body),
+      for: currentNextStep(read.frontmatter),
+      session: advice.session,
+      recorded_at: isoUtc(now),
+      args: {},
+      rationale: null,
+    }, { verbProfiles: personaVerbProfiles() });
+    frontmatter[NEXT_STEP_SESSION_KEY] = advice.session;
+    frontmatter[NEXT_STEP_DETAIL_KEY] = detail;
+  } catch {
+    delete frontmatter[NEXT_STEP_SESSION_KEY];
+    delete frontmatter[NEXT_STEP_DETAIL_KEY];
+  }
+}
+
 /**
  * ADR-0017 §sub-decision 5 — atomic terminal-phase write.
  *
@@ -5634,6 +5734,10 @@ export async function setTerminal({
   // N4 — or a point of the commit's operation (`{ point, kind }`,
   // prepareChildOperation): Phase 7's close opens it here, its first write.
   childOperation,
+  // ADR-0074 Decision 6, item 5 — finish-verb's interactive verb form: the
+  // write records, beside the next step it writes, the session advice that
+  // holds for any session (recordNextStepSession).
+  recordSession = false,
 }) {
   validateHost(host);
   validateHookEvent(event);
@@ -5657,6 +5761,10 @@ export async function setTerminal({
   const operation = childOperation !== undefined
     ? await prepareChildOperation({ ...childOperation, workflowPath, host, env, now })
     : await prepareOperation({ point: 'close', operationDir, workflowPath, host, env, now });
+  // ADR-0074 Decision 6, item 5 — the checkout the advice probes, resolved
+  // here, before the lock: its git calls may take longer than a writer
+  // waiting for the lock allows.
+  const adviceCheckout = recordSession ? (checkout ?? sessionCheckout(workflowPath)) : null;
   const result = await withOperation(operation, () => withFileLock(workflowPath, async (ownership) => {
     const text = await readFile(workflowPath, 'utf8');
     const { frontmatter, body } = parseWorkflowFile(text);
@@ -5682,6 +5790,11 @@ export async function setTerminal({
       ...(frontmatter.host_history ?? []),
       { host, at: nowIso, event },
     ];
+    // Last, over the record as this write leaves it: the detail's digest is
+    // of the whole write.
+    if (recordSession && nextStepWrite !== null && 'next_step_kind' in nextStepWrite) {
+      await recordNextStepSession(frontmatter, body, { host, checkout: adviceCheckout, now });
+    }
     await writeWorkflow(workflowPath, frontmatter, body, ownership, { nextStep: nextStepWrite !== null });
     return { frontmatter, workflowPath, held };
   }, { env, host, writer: writerOf(operation) }));
@@ -6919,10 +7032,15 @@ export function publicationDigest(frontmatter, body) {
   return createHash('sha256').update(canonicalJson({ frontmatter: fm, body: written })).digest('hex');
 }
 
+// The profiles the persona declares, by verb.
+function personaVerbProfiles() {
+  const verbs = loadPersona().verbs ?? {};
+  return Object.fromEntries(Object.entries(verbs).map(([v, d]) => [v, Array.isArray(d?.profiles) ? d.profiles : []]));
+}
+
 /** ADR-0074 Decision 7, item 2 — every continuation record as a reader sees it. */
 export function continuationProjection(frontmatter, body) {
-  const verbs = loadPersona().verbs ?? {};
-  const verbProfiles = Object.fromEntries(Object.entries(verbs).map(([v, d]) => [v, Array.isArray(d?.profiles) ? d.profiles : []]));
+  const verbProfiles = personaVerbProfiles();
   // A record nested deeper than the digest can walk (a hand-made one) has no
   // digest: its companions read stale, and the workflow still reads.
   let digest = null;
@@ -7701,6 +7819,7 @@ export async function finishVerb({
     emitHandoff,
     holdAware: true,
     operationDir,
+    recordSession: true,
   });
   if (result.held !== null) return { ...result, mode: 'interactive', terminal: false };
   const { held: _none, ...closed } = result;
