@@ -335,8 +335,8 @@ and the sections after it):
 
 Every proceed/abort, direction approval, plan approval, and route-switch
 prompt must include **Options**, **Tradeoffs**, **Risks**,
-**Recommendation**, **Confidence**, **Evidence pointers**, and the
-**Default next command**. Before recommending a quick implementation or
+**Recommendation**, **Confidence**, **Evidence pointers**, the
+**Default next command** and the **Session** (`entry-routing-contract.md` § Session advice). Before recommending a quick implementation or
 refinement path, state the standards/root-cause quality gate: source of
 truth or standard, invariant or root cause, verification evidence, and
 rollback/defer/escalation path.
@@ -482,7 +482,9 @@ the agent dialog between the two CLI invocations):
    routes (ADR-0028 §P12), and emits a JSON plan with suggested
    subjects + ask-user signals. NO git mutations.
 2. Codex (or Claude) presents the suggested subjects + staging set to
-   the user; the user accepts / edits the subjects and confirms the
+   the user, with the `session` field of that confirmation (`same`: the
+   user is deciding now; `entry-routing-contract.md` § Session advice);
+   the user accepts / edits the subjects and confirms the
    set (especially when `ask_user=true` because the manifest is empty
    or a subset of `git_changes`). When the branch is
    `manifest-subset-of-git` with non-empty extras, the user picks ONE
@@ -570,6 +572,11 @@ session (ADR-0018 §sub-2); the path-targeted terminal sidecar renders the
 footer as on a branch, its continue-vs-fresh advice included.
 `$engineer:start` on Codex surfaces the footer as `/engineer:start`
 does. Wiring: `core/skills/_shared/references/session-handoff.md`.
+
+After the footer, state the step that follows, the owner's landing (the push
+and the pull request; for a macro subtask, `$orchestrator:done <subtask>` once
+it has merged), with its `session` field (`entry-routing-contract.md`
+§ Session advice).
 
 On Claude the Stop hook fires at **every turn end**, so that terminal write puts
 the workflow in front of the archive gates at the end of **that same turn**, not

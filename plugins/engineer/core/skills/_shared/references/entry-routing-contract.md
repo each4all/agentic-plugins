@@ -38,6 +38,9 @@ When asking for user approval, present a compact decision table with:
 - **Confidence**: high / medium / low, based on available evidence.
 - **Evidence pointers**: files, commands, artifacts, PRs, or observed states.
 - **Default next command**: the exact command or skill mention that continues.
+- **Session**: the `session` field's two lines for that command (§ Session
+  advice). A choice the owner is making now needs this conversation, so it is
+  `same`; the second line still names the command a new session would type.
 
 Do not ask the user to choose from raw implementation details without this
 comparison. If evidence is weak, say what evidence would change the
@@ -75,6 +78,10 @@ derived from the verb's actual result and the current workflow state:
   the same command, which closes the workflow without a commit when there is
   nothing to commit; for `owner decision`, surfacing the decision to the
   owner rather than a command to run.
+- **session**: where the proposed step should run, `same` (this
+  session), `new` (a new session) or `either`, with a one-line reason, and
+  on its second line the command a new session types to take the step, or
+  `none: <why>`; § Session advice below fills it.
 
 **A conflict verdict (ADR-0067 Decision 8, amending ADR-0029 §3).** When
 the synthesis verdict of `/engineer:decide`, `/engineer:critique` or
@@ -107,6 +114,154 @@ never spliced into the command: ADR-0059, amendment of 2026-10-10); the
 fuller proposal (alternatives + evidence + confidence) belongs in the
 completion output and the phase note.
 
+### Session advice (ADR-0074 Decision 6)
+
+Every proposal carries the `session` field: a verb's end, a stop that
+prints no footer (an owner gate, a pause of a `/engineer:start`
+lifecycle), the close, and `/engineer:start`'s entry.
+Phase 7's confirmation and its close are such stops too.
+One function decides it,
+`scripts/lib/session-advice.mjs`, whose header states its rules in order,
+first match wins; a proposal never decides it by hand. In short: a step whose
+resolution needs this conversation (an owner gate, a question the owner is
+answering now) or that waits on a background task this session launched
+stays in the `same` session; a clean seam (the workflow is ready to
+archive, or the next step is a new deliverable) is `new`; anything else is
+`either`, since every input the next step reads is in files. The function's
+other two inputs do not exist here yet: no context sensor supplies a
+reading, so the advice never cites the context, and no continuation runs
+(`interactive_continue` is off), so it never says "continuing
+automatically".
+
+The input is a JSON object, `advice.json`, with these keys:
+
+- `command`: the step's command, with what it needs (its profile, the
+  workflow or subtask): the verb;
+  `/engineer:commit` for a commit or for `done` (it closes the workflow
+  without a commit when there is nothing to commit);
+  for an owner decision, the command that resolves it: the verb whose step
+  clears the gate when § Owner gates names one in its resolved-by column, otherwise `/engineer:resume`, which re-enters the workflow with
+  its next action naming the decision; once the deliverable is archived,
+  `/engineer:start` for the next one, with `cleanSeam`. Never `none`,
+  which the function would print as a command. Either host's spelling is
+  respelled for the host.
+- `resumes`: the workflow id the command resumes, when there is one. It is
+  a label: `/engineer:resume` finds the workflow by the branch of the
+  checkout the new-session line names, so that checkout matters.
+- `needsConversation`: what the resolution needs from this conversation,
+  on one line, for an owner gate or a question; left out otherwise.
+- `backgroundTask`: a task this session launched and the step waits on (a
+  peer run it dispatched and has not collected); a `pending_ensemble`
+  record alone is not one. The new-session line then reads `none: …`.
+- `cleanSeam`: `ready-to-archive` or `new-deliverable`, when one holds.
+- `checkout`: only when the step runs in another checkout than this one.
+
+A context reading and `chainContinues` are refused in the file. The command
+and the reasons are text, so they reach `state.mjs` as a file written with
+the file-writing tool, never on the command line (ADR-0059, amendment of
+2026-10-10), into a private text directory this block makes and marks
+(ADR-0059 Decision 9); note the path it prints. Fill `<plugin-root>` with
+this plugin's installed root, the path you read this reference from, cut
+before its `/core/skills/` directory:
+
+```bash
+# A private text directory, marked so that the step that reads it
+# last releases it (ADR-0059 Decisions 9 and 10).
+MAKE_KIND='text'
+MAKE_PARENT=''
+# ADR-0059 Decision 9: make and mark the directory MAKE_KIND names (text or
+# op; MAKE_PARENT, when set, for an op nested in it); its path is MADE_DIR.
+# The fallbacks of Decision 10, item 4 make it the old way: an older
+# state.mjs, lacking tmpdir-make, and a platform where the make is unsupported
+# with mktemp -d, a nested op in a parent made the old way with mkdir. A fallback's path is
+# checked for what a single-quoted shell literal cannot carry, as the make
+# checks its own. Each status is read in a condition, so errexit changes
+# nothing here.
+MADE_DIR=''
+if grep -q -e "'tmpdir-make'" "<plugin-root>/scripts/state.mjs" 2>/dev/null; then
+  if [ -n "${MAKE_PARENT:-}" ]; then
+    MADE_DIR="$(node "<plugin-root>/scripts/state.mjs" tmpdir-make --kind op --parent "$MAKE_PARENT")" && MAKE_RC=0 || MAKE_RC=$?
+  else
+    MADE_DIR="$(node "<plugin-root>/scripts/state.mjs" tmpdir-make --kind "$MAKE_KIND")" && MAKE_RC=0 || MAKE_RC=$?
+  fi
+elif [ -r "<plugin-root>/scripts/state.mjs" ]; then
+  MAKE_RC=old
+else
+  echo "✗ Cannot read <plugin-root>/scripts/state.mjs; no directory was made." >&2
+  exit 1
+fi
+case "$MAKE_RC" in
+  0) ;;
+  3|4|old)
+    if [ -n "${MAKE_PARENT:-}" ]; then
+      MADE_DIR="$MAKE_PARENT/op"
+      mkdir -m 700 "$MADE_DIR" || { echo "✗ $MADE_DIR already holds an operation directory, or cannot be made: run from a fresh directory. No directory was made." >&2; exit 1; }
+    else
+      MADE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agentic-$MAKE_KIND.XXXXXX")" || exit 1
+      [ "$MAKE_RC" != 3 ] || echo "agentic-dir make: unsupported on this platform; $MADE_DIR was made with mktemp -d and will not be released" >&2
+    fi
+    node -e 'process.exit(/[\x00-\x1f\x7f\x27]/.test(process.argv[1])?1:0)' "$MADE_DIR" \
+      || { echo "✗ The directory made holds a quote or a control character, which a single-quoted shell literal cannot carry; set TMPDIR to a path without one." >&2; exit 1; }
+    ;;
+  5) echo "✗ TMPDIR (${TMPDIR:-/tmp}) holds a quote or a control character, which a single-quoted shell literal cannot carry; set TMPDIR to a path without one. No directory was made." >&2; exit 1 ;;
+  *) exit 1 ;;
+esac
+[ -n "$MADE_DIR" ] || { echo "✗ The make printed no directory; nothing can be written." >&2; exit 1; }
+printf '%s\n' "$MADE_DIR"
+```
+
+Write `advice.json` there, then run this block with `--host` set to the
+host you run on (`claude` or `codex`). It prints the field's two lines,
+whose text the proposal carries, aligned as its template, and releases the directory. A refused
+input stops it with the directory kept: fix `advice.json` and run it again.
+Run only this block again, never a block before it whose write succeeded. A
+`state.mjs` older than the subcommand says so, and the proposal fills the
+field by the rules above.
+
+```bash
+TEXT_DIR='<the directory holding advice.json>'
+case "$TEXT_DIR" in
+  ''|'<'*) echo "✗ TEXT_DIR is empty or not filled in; nothing was computed." >&2; exit 1 ;;
+esac
+# grep exits 0 on a match, 1 on none, and 2 when it cannot read the file.
+grep -q -e "'session-advice'" "<plugin-root>/scripts/state.mjs" 2>/dev/null && SCAN_RC=0 || SCAN_RC=$?
+if [ "$SCAN_RC" -eq 0 ]; then
+  node "<plugin-root>/scripts/state.mjs" session-advice --host '<claude|codex>' --input-file "$TEXT_DIR/advice.json" || exit $?
+elif [ "$SCAN_RC" -eq 1 ]; then
+  echo "session-advice: this state.mjs has no session-advice; fill the field by the rules in § Session advice" >&2
+else
+  echo "✗ Cannot read <plugin-root>/scripts/state.mjs; no advice was computed, and the directory is kept." >&2
+  exit 1
+fi
+# ADR-0059 Decision 10, item 1 — the advice is printed: no block, rerun or
+# continuation reads advice.json again.
+RELEASE_PATH="$TEXT_DIR"
+# ADR-0059 Decision 10, item 4: release RELEASE_PATH (nothing when it is
+# empty), cleanup only. On standard error the CLI's own line, or one of these
+# when its result cannot be read; the block's standard output and exit status
+# stay what its own work set, errexit or not.
+if [ -n "${RELEASE_PATH:-}" ]; then
+  if grep -q -e "'tmpdir-release'" "<plugin-root>/scripts/state.mjs" 2>/dev/null; then
+    RELEASE_REPORT="$(node "<plugin-root>/scripts/state.mjs" tmpdir-release --path "$RELEASE_PATH")" || :
+    node -e 'let r=null;try{r=JSON.parse(process.argv[1])}catch{}process.exit(r!==null&&typeof r==="object"&&typeof r.outcome==="string"?0:1)' "$RELEASE_REPORT" 2>/dev/null \
+      || echo "agentic-dir release: the result is unknown; the directory may remain at $RELEASE_PATH or at its .removing- path" >&2
+  elif [ -r "<plugin-root>/scripts/state.mjs" ]; then
+    echo "agentic-dir release: no tmpdir-release in this state.mjs; the directory is kept at $RELEASE_PATH" >&2
+  else
+    echo "agentic-dir release: the result is unknown (cannot read <plugin-root>/scripts/state.mjs); the directory may remain at $RELEASE_PATH" >&2
+  fi
+fi
+```
+
+The verb's last write records, for a `commit` next step, the session any
+session would get (`next_step_session`, `either` only; § The workflow's
+recorded session), and the footer renders it; the advice printed here is
+computed in this session, may also say `same` or `new`, and governs where
+the two differ (ADR-0074 Decision 6, item 5). For the same reason a phase
+note records no advice: its `session` line says the field is live and
+printed at completion, and the completion output prints the computed lines
+in its place.
+
 **Closed-enum projection: `next_step` (ADR-0063 D6, amending ADR-0029
 §3; every persona since ADR-0066 Stage 2).** A verb command's last write,
 `state.mjs finish-verb`, also records `selected_next` and `confidence` as
@@ -126,7 +281,7 @@ so a verb that stops before its last write leaves no next step behind.
 <!-- pipeline:end routing-proposal -->
 
 <!-- pipeline:begin routing-floor -->
-**Code-backed floor vs prose-only fields (honest limits).** Of the six
+**Code-backed floor vs prose-only fields (honest limits).** Of the seven
 fields, only the compact core survives into durable state (the
 `next_action` string) and is therefore **code-emitted** at terminal
 completions — the runtime footer renders it as `recommended next work`,
@@ -137,8 +292,12 @@ and the full `rationale` have **no durable home** (ADR-0029 §3 freezes the
 lesson): they render only because the completing surface follows this
 contract, and are pinned by shape tests, not by execution. `confidence` had
 none either until ADR-0063 D6: it now persists as `next_step_confidence`
-beside `selected_next`'s closed-enum form (above). The
-canonical six-field template, the completion-flag minimum-content
+beside `selected_next`'s closed-enum form (above). `session` is computed
+live in the completing session (§ Session advice); of it only `either` for a
+`commit` next step persists, as `next_step_session`, which the footer renders
+from projection version 2 (ADR-0074 Decision 6, item 5); `same` and `new`
+are live only. The
+canonical seven-field template, the completion-flag minimum-content
 criteria, and the footer's generic-fallback visibility rules live in the
 runtime plugin's `docs/completion-output-contract.md`; every persona
 completion surface carries the template as a structure-pinned block
@@ -156,6 +315,11 @@ and the next step in one write, with the workflow left open. Recording a gate
 turns an inherited terminal marker off, the Stop hook never archives a
 workflow with a gate pending (on its branch or in the off-branch sweep), and
 the session handoff names the gate's resolving surface as the next action.
+Such a stop prints no footer, and its proposal still carries the `session`
+field (§ Session advice): `same`, since the resolution needs this
+conversation, with `needsConversation` naming the gate and `command` as § Session
+advice says for an owner decision. The same holds for a gate a later invocation finds
+pending, and for a lifecycle pause `awaiting-owner-set` records.
 
 | gate | set when | heading · anchor | resolved by |
 |---|---|---|---|
