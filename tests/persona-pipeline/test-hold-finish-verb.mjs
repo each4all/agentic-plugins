@@ -111,6 +111,19 @@ describe('engineer: a hold-aware finish-verb (Decision 2, item 6)', () => {
     match(result.held.why, /is held/);
   }));
 
+  it('active, while the subtask is held, records the next-step session (ADR-0074 Decision 6, item 5)', () => withRepo(async ({ dir, head }) => {
+    holdsFile(dir, 'protocol.json', MARKER);
+    holdsFile(dir, `holds/${SUBTASK}.json`, HOLD);
+    const { filePath } = await child(engineer, 'engineer', dir, head);
+    const result = await engineer.finishVerb({
+      workflowPath: filePath, host: 'claude', nextAction: 'Commit it', cwd: dir,
+      nextStep: { kind: 'commit', confidence: 'HIGH' }, env: cleanEnv(), operationDir: opDirs.get(filePath),
+    });
+    strictEqual(result.terminal, false);
+    const { frontmatter, body } = engineer.parseWorkflowFile(readFileSync(filePath, 'utf8'));
+    deepStrictEqual(engineer.continuationProjection(frontmatter, body).next_step_session, { state: 'fresh', value: 'either' });
+  }));
+
   it('active, while the hold record cannot be read, stays open', () => withRepo(async ({ dir, head }) => {
     holdsFile(dir, 'protocol.json', MARKER);
     holdsFile(dir, `holds/${SUBTASK}.json`, '{');
