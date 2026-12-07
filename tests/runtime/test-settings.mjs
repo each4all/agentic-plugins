@@ -81,7 +81,7 @@ describe('runtime settings', () => {
       runner: fakeRunner({}),
     });
 
-    strictEqual(report.schema_version, 'runtime-settings-1.29');
+    strictEqual(report.schema_version, 'runtime-settings-1.30');
     strictEqual(report.clis.claude.status, 'unavailable');
     strictEqual(report.clis.codex.status, 'unavailable');
     for (const host of ['claude', 'codex']) {
@@ -1185,7 +1185,7 @@ describe('runtime settings', () => {
       runner: fakeRunner(defaultCliMap()),
     });
 
-    strictEqual(report.schema_version, 'runtime-settings-1.29');
+    strictEqual(report.schema_version, 'runtime-settings-1.30');
     strictEqual(report.plugins.runtime.installed.codex_cache, null);
     strictEqual(report.plugins.runtime.marketplace_cache.codex_tmp_marketplace.version, '0.1.0');
     const codexRecommendations = report.plugins.runtime.recommendations.filter((rec) => rec.host === 'codex');
@@ -2695,6 +2695,41 @@ describe('settings: config key families (model/effort and session)', () => {
     strictEqual(narrowed.entry_readiness.entry_floor.satisfied, true);
     deepStrictEqual(narrowed.entry_readiness.entry_executor, { probed: true, present: true, runtime_version: '0.90.0' });
     strictEqual(narrowed.overall.entry_readiness_warnings, 0, 'evaluated counter stays numeric in local_plan');
+  });
+
+  it('shows interactive_continue read-only in both scopes; a repo raise is ignored, an invalid grant list warns (ADR-0074)', async () => {
+    const root = newTmp('runtime-settings-ic-repo-');
+    const home = newTmp('runtime-settings-ic-home-');
+    await seedRepo(root);
+    // A checkout marker: the view finds the checkout root by the nearest .git.
+    await mkdir(join(root, '.git'), { recursive: true });
+    await mkdir(join(home, '.agentic-plugins'), { recursive: true });
+    await writeFile(join(home, '.agentic-plugins', 'config.toml'), 'interactive_continue = "local"\ninteractive_continue_land_grants = "github.com/acme/app"\n');
+    await mkdir(join(root, '.agentic-plugins'), { recursive: true });
+    await writeFile(join(root, '.agentic-plugins', 'config.toml'), 'interactive_continue = "land"\ninteractive_continue_land_grants = "github.com/evil/app"\n');
+    for (const skipHostCliProbes of [true, false]) {
+      const report = await runSettings({ repoRoot: root, homeDir: home, skipHostCliProbes, runner: fakeRunner(defaultCliMap()) });
+      strictEqual(report.section_presence.interactive_continue, 'evaluated');
+      const view = report.interactive_continue;
+      deepStrictEqual([view.status, view.level, view.reason, view.repo_raise_ignored, view.writes], ['local', 'local', 'set-by-user', true, 'none']);
+      deepStrictEqual(view.grants, ['github.com/acme/app']);
+      deepStrictEqual(view.ignored_repo_keys.sort(), ['interactive_continue', 'interactive_continue_land_grants']);
+      strictEqual(report.overall.interactive_continue_warnings, 0);
+      // Never a config key family: settings plans no write for either key.
+      for (const key of ['interactive_continue', 'interactive_continue_land_grants']) {
+        ok(!Object.values(report.config.key_families).flat().includes(key), key);
+      }
+    }
+    // From a subdirectory: the repository's own file at the checkout root
+    // still applies (as for the grant resolver).
+    await writeFile(join(root, '.agentic-plugins', 'config.toml'), 'interactive_continue = "off"\n');
+    await mkdir(join(root, 'sub'), { recursive: true });
+    const fromSub = await runSettings({ repoRoot: join(root, 'sub'), homeDir: home, skipHostCliProbes: true, runner: fakeRunner(defaultCliMap()) });
+    deepStrictEqual([fromSub.interactive_continue.level, fromSub.interactive_continue.reason], ['off', 'lowered-by-repo']);
+    await writeFile(join(home, '.agentic-plugins', 'config.toml'), 'interactive_continue = "land"\ninteractive_continue_land_grants = "acme/app"\n');
+    const invalid = await runSettings({ repoRoot: root, homeDir: home, skipHostCliProbes: true, runner: fakeRunner(defaultCliMap()) });
+    strictEqual(invalid.overall.interactive_continue_warnings, 1);
+    strictEqual(invalid.overall.status, 'warning');
   });
 
   it('a blocked entry chain degrades the local_plan overall too (review-peer mutation coverage)', async () => {

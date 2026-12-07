@@ -385,6 +385,125 @@ while expected bundled hook entries are explicitly disabled in Codex hook state.
 observes on the machine; a hook-bearing plugin counts only once Codex has
 installed it, because Codex loads hooks from the installed package.
 
+
+## Interactive continuation and the land grant (ADR-0074 Decision 1)
+
+Two keys, read with a precedence of their own (not the repo-over-user order of
+the model and effort keys):
+
+```toml
+# ~/.agentic-plugins/config.toml
+interactive_continue = "local"            # off | local | land
+interactive_continue_land_grants = "github.com/acme/app, github.com/acme/lib"
+```
+
+- **The user-global file is the authority.** A repository's own
+  `.agentic-plugins/config.toml` may lower `interactive_continue`, never raise
+  it; a raise there is ignored and reported. `interactive_continue_land_grants`
+  is read from the user-global file only (a repository's copy is ignored and
+  reported). A user-global path that resolves to the repository's file
+  (symlink or hard link) is refused, and the level reads `off`.
+- **Fail closed.** The two keys are read by a strict scanner that reads the
+  whole file as TOML structure (strings of every kind, arrays, inline tables,
+  comments, dotted and quoted keys), so text inside a value is never read as a
+  key or a header. Only the exact bare spelling at top level (before the first
+  table, outside any inline table) counts, with a value that is a plain quoted
+  string or a bare word, set once. Any other key or table header about either
+  key (respelled, quoted, escaped, upper-case or dotted, or set inside a table
+  or an inline table, its enclosing key included), another value form, a
+  duplicate, text the scanner cannot read as TOML structure (nesting deeper
+  than 64 levels included), or a layer that is present but not a readable regular file (a
+  dangling symlink included, or a `.agentic-plugins` directory that exists but
+  cannot be traversed) makes the level `off`. Scalar spelling is not
+  validated: an unquoted value on its own line runs to its comment, as the
+  runtime's flat-key reader reads it (`model = provider/model`,
+  `worker[1]`), unless it holds a quote; a leading UTF-8 byte order mark is
+  ignored. An invalid level value is reported, never echoed. An invalid grant list
+  (one entry not `host/owner/name`, reported by its position, never its text)
+  grants nothing and leaves the level as set.
+  Grant entries are separated by commas or whitespace; the host is
+  lower-cased, `www.github.com` and `ssh.github.com` read as `github.com`, and
+  owner and name match case-insensitively.
+- **Inert under autopilot.** With `AGENTIC_AUTOPILOT` set, the level is `off`.
+- **Rollout.** Unset, the level is `off` (`not-yet-enabled`) until the
+  release that wires the continuation lifecycle makes the ADR's default,
+  `local`, take effect.
+- **Settings shows, never writes.** `runtime:settings` reports both keys under
+  `interactive_continue` (`runtime-settings-1.30`) in both report scopes; it
+  plans no write for either. Edit the file yourself. It finds the checkout by
+  the nearest `.git` above its repository root, without git; where git would
+  resolve another root, `interactive-continue.mjs level` is the authority.
+
+The consumer contract: `local` lets the local steps of a chain continue;
+`land` is `local` plus remote writes (push, pull request, merge) where the
+grant is given. A `land` whose grant is denied acts as `local` and stops before
+the first remote write. Ask for the grant immediately before each remote
+write, and make the write itself stay on the granted destination: push with
+`--no-recurse-submodules` (a submodule's remote is not the granted
+repository) and `-c http.followRedirects=false` (git would otherwise follow
+an https redirect to another host for the rest of the push), and confirm with
+gh that the canonical repository
+(`gh repo view <host/owner/name> --json nameWithOwner`) is the granted one,
+since GitHub redirects a transferred repository:
+
+```sh
+node <runtime>/scripts/interactive-continue.mjs level --repo-root <checkout>
+node <runtime>/scripts/interactive-continue.mjs grant --repo-root <checkout> \
+  --gh-repo <host/owner/name> [--remote origin] [--expect-binding-digest <hex>]
+```
+
+`grant` exits 0 when granted and 1 when not, and prints one JSON object with a
+closed `reason`; it never prints the push URL (it may carry a credential),
+only its transport and repository. It is given only when the level is `land`,
+git resolves one checkout from `--repo-root` (the root and git directory it
+reads from there are what it reads from the root, so a `core.worktree` naming
+another directory is refused), the remote has exactly one push URL as git
+expands it (`pushurl`, `insteadOf` and `pushInsteadOf` applied) in a narrow
+spelling (https on port 443, ssh on port 22 or 443 for `ssh.github.com`, or
+the scp form; a lower-case scheme; no percent-encoding, query, fragment,
+whitespace or control character; a path of exactly owner/name), read on both
+sides of the configuration read and unchanged between them, that URL's
+repository equals the `--gh-repo` the writer binds gh to, and exactly one grant
+names it. It is refused when the environment defines a variable that selects
+another repository or git configuration, injects configuration, sets the ssh
+or proxy command, weakens TLS or picks gh's repository (an empty value counts),
+and when git reports, in the checkout's own scopes (local or worktree, includes
+and conditional includes followed), an ssh or proxy command, TLS settings,
+extra http headers, redirects, name resolution or the remote's transport
+overrides (named without a URL a setting is scoped to, which may carry a
+credential; no git message is printed either). The standard proxy variables
+are not refused: an https proxy tunnels the TLS session and cannot change the
+verified host. A remote name is one git accepts (slash-separated components,
+`fork/acme` included) and reaches git after `--`. Nothing is cached: every
+call reads the config and git twice, the policy last, and refuses when what
+the grant depends on differs between the two reads: the checkout, the push
+URL, the transport settings it screens, or the effective policy (the level,
+its reason and the grants). A change that leaves those as they were (a
+repository raising a level it cannot raise, a value changed and changed back
+between the reads) is not seen, and needs not be. A change after the final
+read of a value (the last configuration read for the transport settings, the
+last push URL read for the URL), like one after the answer, is the writer's
+window, which it narrows by asking again immediately before each write with
+the digest it was given. A granted answer carries
+`binding_digest`, a digest of the checkout, its git directory, the remote, the
+exact push URL and the repository; a writer that passes it back with
+`--expect-binding-digest` is refused if any of them changed, including a push
+URL rewritten to another URL of the same repository. `level` refuses the
+checkout redirections (a variable that selects another repository, checkout or
+git configuration, or a `core.worktree` naming another directory: it reads
+`off`); the ssh, proxy, TLS, gh, index and namespace variables
+leave the checkout and its policy as they are, so only `grant` refuses them. The resolver makes no network
+call: the writer confirms `--gh-repo` with gh itself.
+
+What the grant is, and is not: a policy check on the continuation's own
+writes, so that a cloned repository cannot widen what the owner allowed. It is
+not a sandbox against code the owner or the agent runs. Known limits, each the
+owner's configuration or code rather than the repository's: the owner's ssh
+configuration can map a host to another (`HostName`, `Port`); the owner's
+global git configuration (the one `HOME` or `XDG_CONFIG_HOME` selects) is not
+examined, since refusing it would refuse ordinary sessions; and a pre-push
+hook (`.git/hooks`, `core.hooksPath`) runs as the push runs.
+
 ## Migration Behavior
 
 Migration is explicit and dry-run by default. One subcommand ships:

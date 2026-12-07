@@ -123,7 +123,7 @@ Line references below are anchors observed at decision time
   `!(apply || executePluginManagement || executePluginCleanup || attestCodexHookReview)`).
   Evidence collection never affects `dry_run`.
 
-## 3. Report schema contract (`runtime-settings-1.29`)
+## 3. Report schema contract (`runtime-settings-1.30`)
 
 `SETTINGS_SCHEMA_VERSION` bumped `runtime-settings-1.16` → `runtime-settings-1.17`
 for the discriminator below, then `runtime-settings-1.17` →
@@ -194,6 +194,23 @@ the readiness **status** exactly like `session_readiness_warnings`).
 Same observed-current semantics and the same additive-section erratum
 scope (1.23 `entry_readiness` appends its own text block in both
 scopes).
+`runtime-settings-1.29` → `runtime-settings-1.30` (additive, ADR-0074
+Decision 1): `report.interactive_continue`, a read-only view of the
+`interactive_continue` level and the `interactive_continue_land_grants` list
+(the `lib/runtime-config.mjs` `loadInteractiveContinueConfig` the grant
+resolver gates on): `checkout` (the nearest `.git` above the repository root,
+found without git), `status` (the effective level, or `config-fail-closed`),
+`level`, `reason`, `user_level`, `repo_level`, `unset_level`,
+`repo_raise_ignored`, `grants` (`host/owner/name`), `grant_errors`,
+`ignored_repo_keys`, `errors` and `grant_check`, the command that decides a
+checkout's grant (the view names no checkout verdict: the grant also needs the
+gh repository the write binds). Filesystem+env reads only, so it is evaluated
+in **both** report scopes, with its `section_presence` row and
+`overall.interactive_continue_warnings` (numeric in both modes: one for a
+level that failed closed, one for an invalid grant list; a raise the
+repository's file asks for is informational). Neither key is a config key
+family, so settings never plans or applies a write for either; the text render
+appends its own block in both scopes.
 `runtime-settings-1.28` → `runtime-settings-1.29` (additive, C180), with
 `runtime-settings-execution-artifact-1.3` → `-1.4`: every plugin-management and
 cleanup plan with an argv gains `launch`, how its host CLI starts (`command`,
@@ -313,7 +330,7 @@ distinguishable only by what it lacks:
   `plugin_management_failed`. Evaluated counters (`planned_config_writes`,
   `applied_config_targets`, `setting_warnings`,
   `session_warnings`, `session_readiness_warnings`,
-  `entry_readiness_warnings`) stay numeric. (`summarizeSettings`, today `settings.mjs:2096`, dereferences
+  `entry_readiness_warnings`, `interactive_continue_warnings`) stay numeric. (`summarizeSettings`, today `settings.mjs:2096`, dereferences
   `report.clis`/`report.plugins`/`report.plugin_management` unconditionally
   and MUST gain scope-aware guards.)
 - `mutation_boundary` honesty amendment (**both modes** — fixes a
@@ -376,7 +393,7 @@ distinguishable only by what it lacks:
    output byte-compatible (modulo nothing), JSON delta limited to the §3 keys.
 3. Renderer guards: `summarizeSettings` and `formatText` on a narrowed report
    (no throw, qualified output, explicit not-evaluated lines).
-4. Schema-version lockstep: the `runtime-settings-1.29` report constant and the
+4. Schema-version lockstep: the `runtime-settings-1.30` report constant and the
    `runtime-settings-execution-artifact-1.4` execution-artifact constant, and the
    exact-version assertions that pin each (`test-settings-probe-boundary.mjs` pins
    both constants; `test-settings.mjs` pins the report version and the artifact

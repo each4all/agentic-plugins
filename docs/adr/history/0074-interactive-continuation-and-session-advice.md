@@ -4,6 +4,93 @@ This file is the record: amendments, implementation notes and superseded text
 of [ADR-0074](../0074-interactive-continuation-and-session-advice.md), each as
 it was written. The ADR states the current decision (ADR-0070).
 
+## Implementation note 2026-12-07 — the setting and the land grant (S1-settings-grant)
+
+Decision 1 is read by runtime: `lib/runtime-config.mjs`
+(`loadInteractiveContinueConfig`), `lib/land-grant.mjs` (`resolveLandGrant`)
+and the CLI `scripts/interactive-continue.mjs`, which is also the capability
+file the consumers (the lifecycle writers) gate on through their
+discover-runtime resolver; each declares the floor of the runtime release that
+ships it. `runtime:settings` shows both keys read-only
+(`runtime-settings-1.30`).
+
+- The unset level is `off` (`INTERACTIVE_CONTINUE_UNSET_LEVEL`) until the
+  lifecycle subtask flips it to `local`, per Decision 7, item 3.
+- The two keys are outside `CONFIG_KEY_FAMILIES`, so no settings run can raise
+  the level or add a grant, and they are read by a strict scanner of their own,
+  which reads the whole file as TOML structure: a respelling the flat-key
+  surface would fold into the same key, a key set inside a table, an inline
+  table or as a dotted key, another value form, a duplicate, or text it cannot
+  read as TOML makes the level `off`, and text inside a value is never read
+  as a key.
+- The alias refusal compares canonical paths and, when both files exist,
+  device and inode, so a hard link is refused like a symlink.
+- The grant is bound to the gh repository the writer passes (`--gh-repo`):
+  runtime makes no network call (ADR-0035), so the writer, which already binds
+  gh with `--repo` and confirms it with `gh repo view`, supplies it, and the
+  resolver requires it to equal the push URL's repository.
+- The binding digest covers the checkout root and git directory, the remote,
+  the exact push URL and the repository, so a writer comparing it across two
+  writes refuses a push URL rewritten to another URL of the same repository.
+  The push URL itself is never printed.
+- The cross-host plan-verify review (run `plan-verify-20261207T022448Z-3127b1`)
+  found the first draft too lenient in eleven places, all fixed before the
+  change landed: a percent-encoded or otherwise unusual URL that git reads as
+  another host, a `core.worktree` or a trailing space that resolved another
+  checkout, trimmed push URLs, scope-limited configuration reads that missed a
+  conditional include, unscreened `http.extraHeader` and redirects, presence-
+  read environment variables, a scanner that skipped a line it could not
+  read, a dangling symlink read as absent, a policy re-read before the final
+  git read, `level` not refusing what `grant` refused, and a redactor that
+  printed part of a credential.
+- The engineer critique (run `review-20261207T024137Z-050482`) found seven
+  more, fixed before the change landed: a scanner that read text inside a TOML
+  value as a key, skipped an escaped key and ignored the key inside a table or
+  as a dotted key (now a structural scanner); a push URL rewritten during the
+  final configuration read (now read on both sides of it); a URL-scoped
+  setting name or a git message printed in `detail` (now closed names and
+  sentences); a dangling `.agentic-plugins` directory read as an absent layer;
+  `level` refusing the transport and gh variables, which change no checkout
+  (only `grant` refuses them now); a git-valid remote name such as
+  `fork/acme` refused (now git's grammar, passed after `--`); and a runner
+  that throws escaping the one-report contract. Its refine-verify (run
+  `refine-verify-20261207T025842Z-0e7c7d`) found the fixes partial in five
+  places, fixed in a second pass: a key inside an inline table checked without
+  its enclosing key (`interactive = { continue = "off" }`); an unquoted value
+  the flat-key reader accepts (`model = provider/model`) refused, which would
+  have turned continuation off (scalar spelling is not validated now; it
+  cannot hide a key); nesting deep enough to exhaust the stack (a bound of 64,
+  and every failure reported); a runner result without a boolean status and a
+  string output read as a success; git-valid remote names (`_work`,
+  `team+repo`) and `GIT_INDEX_FILE` refused by `level`; and an invalid
+  grant entry echoed in the report (now named by position).
+  The second pass's verification (run `refine-verify-20261207T030821Z-bb1a09`)
+  found the remote-name grammar still narrower than git's, a recurring
+  finding; the owner ruled to fix it now, at its root: the resolver no
+  longer copies git's grammar, refuses only a name it cannot pass to git
+  (empty, option-shaped or with a control character) and lets git's own
+  `remote get-url -- <name>` judge. The same third pass moved
+  `GIT_OBJECT_DIRECTORY` and `GIT_ALTERNATE_OBJECT_DIRECTORIES` back to the
+  checkout-selecting variables (git's discovery reads them), stopped echoing
+  an invalid level value, and accepted a leading UTF-8 byte order mark and a
+  bracketed unquoted value.
+- Left to the writer (README § Interactive continuation): push with
+  `--no-recurse-submodules` and `-c http.followRedirects=false`, and compare
+  gh's canonical repository with the granted one, since a transferred
+  repository redirects; the resolver cannot see these from git alone without a
+  network read.
+- What the grant is: a policy check on the continuation's own writes, so that
+  a cloned repository cannot widen what the owner allowed, not a sandbox
+  against code the owner or the agent runs.
+- Limits, each the owner's configuration or code: the owner's user-global and
+  system git configuration (the one `HOME` or `XDG_CONFIG_HOME` selects) and
+  the standard proxy variables are not refused (refusing them would refuse
+  ordinary sessions, and an https proxy cannot change the verified host); the
+  owner's ssh configuration can map a host to another (`HostName`, `Port`);
+  a pre-push hook runs as the push runs; a credential helper is not judged; a
+  file changed between the resolver's last read and the write is caught only
+  by the writer's own next grant.
+
 ## Amendment 2026-12-07 — the continuation records (R1, readers)
 
 **Why.** Decision 7, item 2 has every reader accept the new records a
