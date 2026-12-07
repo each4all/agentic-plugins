@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 
 import { createHash, randomBytes } from 'node:crypto';
+import { homedir } from 'node:os';
 import { constants as fsConstants } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 import { canonicalJson, loadSchema, validateAgainstSchema } from './lib/schema-validate.mjs';
 import { FUTURE_SKEW_TOLERANCE_MS } from './lib/clock.mjs';
-import { loadEntryBriefConfig, loadSessionConfig } from './lib/runtime-config.mjs';
+import { loadContextSensorConfig, loadEntryBriefConfig, loadSessionConfig } from './lib/runtime-config.mjs';
+import { CONTEXT_THRESHOLD_RATIO, readContextReading } from './lib/context-sensor.mjs';
 import {
   NOTE_CONTENT_MAX_BYTES,
   SESSION_CAPTURE_FILE_FAMILIES,
@@ -33,7 +35,7 @@ import { RUNTIME_VERSION } from './version.mjs';
 
 const VERSION = RUNTIME_VERSION;
 const ARTIFACT_SCHEMA = 'runtime-context-artifact-1.0';
-const VALID_COMMANDS = new Set(['capture', 'status', 'check', 'note', 'publish-session', 'entry-brief']);
+const VALID_COMMANDS = new Set(['capture', 'status', 'check', 'note', 'publish-session', 'entry-brief', 'reading']);
 const RISK_LEVELS = new Set(['green', 'yellow', 'red']);
 // ADR-0044 session-capture staging surface (S3a executors). The normative
 // field tables, caps, and temp naming live in the packaged contract doc
@@ -72,8 +74,10 @@ const PROJECTION_REQUIRED_STRINGS = ['workflow_id', 'workflow_path', 'phase', 'n
 const RUN_ID_RE = /^context-\d{8}T\d{6}Z-[0-9a-f]{6}$/;
 const ARTIFACT_KIND_RE = /^[A-Za-z0-9._-]+$/;
 const REPORT_PREVIEW_LIMIT = 1200;
+// yellowAt is the context sensor's threshold too (ADR-0074 Decision 6, item 4):
+// one ratio for both surfaces.
 const CONTEXT_BUDGET_THRESHOLDS = {
-  yellowAt: 0.7,
+  yellowAt: CONTEXT_THRESHOLD_RATIO,
   redAt: 0.9,
 };
 const DEFAULT_HANDOFF_STALE_AFTER_MS = 24 * 60 * 60 * 1000;
@@ -96,6 +100,9 @@ export async function runContext(options = {}) {
     // resolution below; a non-git start dir is a silent no-op.
     return publishSessionCapture(options);
   }
+  if (command === 'reading') {
+    return readingContext(options);
+  }
   if (command === 'entry-brief') {
     // entry-brief resolves its own repo root through the same §6 probe —
     // a non-git start dir is an honest skip (silent on the hook surface,
@@ -110,6 +117,50 @@ export async function runContext(options = {}) {
     return options.slot === true ? readSlotStatus(options) : readStatus({ ...options, repoRoot });
   }
   return checkContext({ ...options, repoRoot });
+}
+
+// ADR-0074 Decision 6, item 4 — the measured context reading of the session
+// the caller runs in (lib/context-sensor.mjs). Read-only: it writes nothing,
+// and the reading it prints is for the caller to pass to the session advice
+// in memory, never to store. Every reading is an answer (exit 0): an
+// unavailable or unjudged one carries its reason and a null measured_context.
+export async function readingContext(options = {}) {
+  const host = validateNoteHost(required(options.host, '--host'));
+  const env = options.env ?? process.env;
+  // One home for both reads (the user config layer and ~/.claude): HOME when
+  // set, else the platform's (USERPROFILE on Windows); an empty or relative
+  // one is no home, and the reads it would name are refused.
+  const homeCandidate = options.homeDir ?? (env.HOME !== undefined ? env.HOME : homedir());
+  const homeDir = typeof homeCandidate === 'string' && isAbsolute(homeCandidate) ? homeCandidate : null;
+  if (options.sessionId !== undefined && !/^[A-Za-z0-9][A-Za-z0-9-]{7,127}$/.test(options.sessionId)) {
+    throw new Error('--session-id must be a session id (letters, digits and hyphens, 8 to 128 characters)');
+  }
+  // Codex has no sensor: nothing is read, the config included.
+  const window = host === 'claude'
+    ? loadContextSensorConfig({ repoRoot: options.repoRoot ? resolve(options.repoRoot) : resolveRepoRoot({ cwd: process.cwd() }), homeDir })
+    : null;
+  const reading = readContextReading({
+    host,
+    sessionId: options.sessionId ?? null,
+    env,
+    homeDir,
+    window,
+    now: options.now ?? new Date(),
+    fs: options.fs,
+  });
+  return {
+    command: 'reading',
+    version: VERSION,
+    read_only: true,
+    ...reading,
+    config_errors: window && !window.ok ? window.errors : [],
+    ignored_repo_keys: window?.ignoredRepoKeys ?? [],
+    limits: [
+      'Read-only: the reading is computed from the host\'s own session record each time and is never stored.',
+      'measured_context is supplied only for the session the caller runs in (CLAUDE_CODE_SESSION_ID), only while fresh, and only with a declared claude_context_window_tokens.',
+      'Codex has no context sensor: a codex reading is always unavailable (host-unsupported).',
+    ],
+  };
 }
 
 export async function captureContext(options = {}) {
@@ -1518,8 +1569,24 @@ function assertFlagCombination(options) {
     if (options.file !== undefined) throw new Error('--file applies only to note');
     if (options.clear === true) throw new Error('--clear applies only to note');
   }
-  if (command !== 'note' && command !== 'publish-session' && command !== 'entry-brief') {
-    if (options.host !== undefined) throw new Error('--host applies only to note, publish-session, and entry-brief');
+  if (command !== 'note' && command !== 'publish-session' && command !== 'entry-brief' && command !== 'reading') {
+    if (options.host !== undefined) throw new Error('--host applies only to note, publish-session, entry-brief, and reading');
+  }
+  if (command === 'reading') {
+    // The sensor takes its host, an optional session id and the report
+    // format; every selector, staging or projection flag is refused.
+    for (const [flag, present] of [
+      ...captureAndLedgerFlagPresence(options),
+      ['--run-id', options.runId !== undefined],
+      ['--latest', options.latest === true],
+      ['--stale-after-hours', options.staleAfterMs !== undefined],
+      ['--workflow-projection-file', options.workflowProjectionFile !== undefined],
+      ['--routing-recommendation', options.routingRecommendation !== undefined],
+      ['--slot', options.slot === true],
+      ['--workflow-evidence', options.workflowEvidence !== undefined],
+    ]) {
+      if (present) throw new Error(`${flag} does not apply to reading`);
+    }
   }
   if (options.surface !== undefined && command !== 'entry-brief') {
     throw new Error('--surface applies only to entry-brief');
@@ -1546,8 +1613,10 @@ function assertFlagCombination(options) {
       throw new Error('--help does not combine with --surface session-start-hook (hook-grade surface)');
     }
   }
+  if (command !== 'publish-session' && command !== 'reading') {
+    if (options.sessionId !== undefined) throw new Error('--session-id applies only to publish-session and reading');
+  }
   if (command !== 'publish-session') {
-    if (options.sessionId !== undefined) throw new Error('--session-id applies only to publish-session');
     if (options.workflowEvidence !== undefined) throw new Error('--workflow-evidence applies only to publish-session');
   }
   if (command === 'publish-session') {
@@ -1652,6 +1721,20 @@ export function formatText(report) {
       lines.push(`note: ${report.brief.note}`);
     }
     if (report.emitted_line) lines.push('', `emitted line: ${report.emitted_line}`);
+    pushLimits(lines, report.limits);
+    return lines.join('\n');
+  }
+  if (report.command === 'reading') {
+    lines.push(`host: ${report.host}`);
+    lines.push(`status: ${report.status}${report.reason ? ` (${report.reason})` : ''}`);
+    if (report.status === 'measured') {
+      lines.push(`used tokens: ${report.used_tokens} at ${report.measured_at} (age ${Math.round(report.age_ms / 1000)}s, maximum ${Math.round(report.max_age_ms / 1000)}s)`);
+      lines.push(`window: ${report.window_tokens === null ? 'undeclared (claude_context_window_tokens)' : report.window_tokens}; threshold: ${report.threshold_tokens === null ? 'none' : `${report.threshold_tokens} (${report.threshold_ratio})`}`);
+      if (report.at_or_over_threshold !== null) lines.push(`at or over threshold: ${report.at_or_over_threshold}`);
+    }
+    lines.push(`measured_context: ${report.measured_context ? JSON.stringify(report.measured_context) : 'null'}`);
+    for (const key of report.ignored_repo_keys ?? []) lines.push(`- ignored repo value: ${key} (user-scope-only)`);
+    for (const err of report.config_errors ?? []) lines.push(`- config error: ${err}`);
     pushLimits(lines, report.limits);
     return lines.join('\n');
   }
@@ -2130,12 +2213,15 @@ Usage:
   runtime:context status --slot
   runtime:context publish-session --host claude|codex [--repo-root <dir>] [--session-id <id>] [--workflow-evidence none|fresh]
   runtime:context entry-brief --host claude|codex [--surface session-start-hook|cli|dashboard] [--repo-root <dir>]
+  runtime:context reading --host claude|codex [--session-id <id>] [--format text|json]
 
 This MVP writes repo-local context artifacts under .agentic-plugins/runs/context/ for capture/status, including a read-only git source snapshot when available. Status reports age-based stale metadata plus source-freshness metadata. The check command is read-only and does not create artifacts or mutate host session context. When a bounded --workflow-projection-file is supplied (ADR-0031), check/status also compose the session-level continue-vs-fresh preflight from the caller-supplied risk and the projection's archive_gate; a malformed projection is reported and degraded, never interpreted.
 
 The ADR-0044 session-capture surface: note stages a semantic handoff note (repo-global, 4096 UTF-8 bytes max, atomic temp+rename, staging-time git context) under .agentic-plugins/state/runtime/session-capture/; --clear empties the staging slot. Operator invocations report on stdout and exit 1 on error; --hook-grade is note's hook/sidecar mode — exit 0 always, nothing on stdout, at most one stderr line. status --slot is a read-only inspection of the validated slot/entry/note files with per-file fail-closed skip. publish-session is the hook-fired slot publisher (hook-grade by definition — no reporter mode): gated by the session_capture config key (default off), it serializes through an O_EXCL owner-token lock, reads the committed entry.json for the fingerprint no-op decision, folds a staged note within the 24h window, publishes slot.json then entry.json via temp+rename, and sweeps only its own stale temps.
 
-The ADR-0045 entry-brief surface: entry-brief is the R0 entry arbiter — it reads the four persona/orchestrator state homes, the macro bridge, the persona handoff slots, the session-capture entry.json, and the context/consensus ledgers (all bounded, consuming nothing), applies the contract §16 precedence lattice, and renders one pointer-only brief (schema runtime-entry-brief-1.0; no stored free text, commands synthesized from the state table only, double-validated against the packaged schema plus the semantic invariants). --surface cli (default) and --surface dashboard always compute and report; --surface session-start-hook is hook-grade (exit 0 always) and emits at most one marker-paired stdout line, gated by the user-scope-only entry_brief key (env > user-global > default; default off) with a disabled gate returning before any read — entry_brief_empty decides whether owner-choice-required emits (no-branch-context and indeterminate stay hook-silent). --host names the trusted render host for command localization.`;
+The ADR-0045 entry-brief surface: entry-brief is the R0 entry arbiter — it reads the four persona/orchestrator state homes, the macro bridge, the persona handoff slots, the session-capture entry.json, and the context/consensus ledgers (all bounded, consuming nothing), applies the contract §16 precedence lattice, and renders one pointer-only brief (schema runtime-entry-brief-1.0; no stored free text, commands synthesized from the state table only, double-validated against the packaged schema plus the semantic invariants). --surface cli (default) and --surface dashboard always compute and report; --surface session-start-hook is hook-grade (exit 0 always) and emits at most one marker-paired stdout line, gated by the user-scope-only entry_brief key (env > user-global > default; default off) with a disabled gate returning before any read — entry_brief_empty decides whether owner-choice-required emits (no-branch-context and indeterminate stay hook-silent). --host names the trusted render host for command localization.
+
+The ADR-0074 context sensor: reading is read-only and prints the measured context of the session it runs in (on Claude, the newest assistant record's input + cache-read + cache-creation tokens in the session transcript, at its time), judged against 0.7 of the user-scope-only claude_context_window_tokens and fresh for 15 minutes. measured_context, the session advice's input, is null unless the reading is this session's (CLAUDE_CODE_SESSION_ID), fresh and judged; the reason says why. Nothing is stored. Codex has no sensor (host-unsupported).`;
 }
 
 function requireValue(args, flag) {

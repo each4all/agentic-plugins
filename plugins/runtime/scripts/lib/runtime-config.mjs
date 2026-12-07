@@ -92,6 +92,13 @@ export const CONFIG_KEY_FAMILIES = Object.freeze({
   // starts. These are not the peer-companion keys above: an autopilot worker
   // never reads `model`/`effort`/`claude_*`, and a peer never reads these.
   autopilot: Object.freeze(autopilotConfigKeys()),
+  // ADR-0074 Decision 6, item 4 — the context window the Claude context
+  // sensor judges its reading against (lib/context-sensor.mjs): the session
+  // transcript records the tokens a session uses but not its window, so the
+  // operator declares it. User-scope-only (below): a cloned repository must
+  // not declare the operator's window. Undeclared, the sensor judges nothing
+  // and the session advice never cites the context.
+  context_sensor: Object.freeze(['claude_context_window_tokens']),
 });
 export const CONFIG_KEYS = Object.freeze(Object.values(CONFIG_KEY_FAMILIES).flat());
 
@@ -102,6 +109,11 @@ export const CONFIG_KEYS = Object.freeze(Object.values(CONFIG_KEY_FAMILIES).flat
 // coordinates nothing else set — explicit command flags, a workflow override,
 // repo config and user-global keys all still win for their own coordinate.
 export const MODEL_EFFORT_FALLBACK_POSTURES = Object.freeze(['host-native']);
+
+// The declarable context windows (ADR-0074 Decision 6, item 4): wide enough
+// for any Claude window, narrow enough that a typo of a digit is refused.
+export const CONTEXT_WINDOW_TOKENS_MIN = 1000;
+export const CONTEXT_WINDOW_TOKENS_MAX = 10000000;
 
 export const SESSION_CAPTURE_MODES = Object.freeze(['off', 'stop-hook']);
 
@@ -129,7 +141,11 @@ export const SESSION_KEY_DEFAULTS = Object.freeze({
 //     repo-side copy would therefore be a key nothing consults: dead
 //     configuration that looks live. Repo-local model/effort COORDINATES stay
 //     perfectly legitimate — it is the posture declaration that has one home.
-export const USER_SCOPE_ONLY_CONFIG_KEYS = Object.freeze(['entry_brief', 'entry_brief_empty', 'model_effort_fallback']);
+//   * ADR-0074 Decision 6, item 4 — `claude_context_window_tokens` is the
+//     window of the operator's own model plan; a repo-side value would let a
+//     cloned repository decide when the operator's sessions are told to start
+//     afresh. Its loader reads the user layer only (loadContextSensorConfig).
+export const USER_SCOPE_ONLY_CONFIG_KEYS = Object.freeze(['entry_brief', 'entry_brief_empty', 'model_effort_fallback', 'claude_context_window_tokens']);
 
 // Env overrides sit ABOVE user-global config for the user-scope-only keys —
 // env is per-machine operator state, never repo-trackable, so it keeps the
@@ -165,6 +181,13 @@ export const CONFIG_KEY_VALIDATORS = {
   entry_brief_empty: (value, key) => {
     if (!ENTRY_BRIEF_EMPTY_MODES.includes(value)) {
       throw new Error(`${key} must be one of ${ENTRY_BRIEF_EMPTY_MODES.join(', ')}`);
+    }
+  },
+  claude_context_window_tokens: (value, key) => {
+    const text = String(value);
+    const n = /^[1-9][0-9]{0,7}$/.test(text) ? Number(text) : NaN;
+    if (!(n >= CONTEXT_WINDOW_TOKENS_MIN && n <= CONTEXT_WINDOW_TOKENS_MAX)) {
+      throw new Error(`${key} must be a whole number of tokens from ${CONTEXT_WINDOW_TOKENS_MIN} to ${CONTEXT_WINDOW_TOKENS_MAX}`);
     }
   },
 };
@@ -367,8 +390,10 @@ export function loadEntryBriefConfig({ repoRoot = null, homeDir = os.homedir(), 
     } else {
       const repoConfig = parseRuntimeConfigToml(repoRead.text);
       repoLayer = repoRead.text === '' ? 'absent' : 'read';
+      // The context window's ignored repo value is reported by its own
+      // reader (`runtime:context reading`), never as an entry-brief key.
       for (const key of USER_SCOPE_ONLY_CONFIG_KEYS) {
-        if (Object.hasOwn(repoConfig, key)) ignoredRepoKeys.push(key);
+        if (key !== CONTEXT_WINDOW_KEY && Object.hasOwn(repoConfig, key)) ignoredRepoKeys.push(key);
       }
     }
     // Path-alias defense (codex review MAJOR, reproduced with
@@ -383,7 +408,7 @@ export function loadEntryBriefConfig({ repoRoot = null, homeDir = os.homedir(), 
         for (const key of USER_SCOPE_ONLY_CONFIG_KEYS) {
           if (Object.hasOwn(stripped, key)) {
             delete stripped[key];
-            if (!ignoredRepoKeys.includes(key)) ignoredRepoKeys.push(key);
+            if (key !== CONTEXT_WINDOW_KEY && !ignoredRepoKeys.includes(key)) ignoredRepoKeys.push(key);
           }
         }
         userConfig = stripped;
@@ -394,7 +419,10 @@ export function loadEntryBriefConfig({ repoRoot = null, homeDir = os.homedir(), 
 
   const errors = [];
   const effective = {};
-  for (const key of USER_SCOPE_ONLY_CONFIG_KEYS) {
+  // Every user-scope-only key but the context window, as before it joined:
+  // the window has its own reader (loadContextSensorConfig), and an invalid
+  // value of it must not turn the entry brief off.
+  for (const key of USER_SCOPE_ONLY_CONFIG_KEYS.filter((k) => k !== CONTEXT_WINDOW_KEY)) {
     const envName = ENTRY_BRIEF_ENV_KEYS[key];
     const envRaw = envName ? env?.[envName] : undefined;
     // Presence semantics mirror the TOML parser's security rule (plan-verify
@@ -429,6 +457,50 @@ export function loadEntryBriefConfig({ repoRoot = null, homeDir = os.homedir(), 
     ignoredRepoKeys,
     repoLayer,
   };
+}
+
+// ADR-0074 Decision 6, item 4 — the context window the Claude sensor judges
+// against, read from the user layer only (USER_SCOPE_ONLY_CONFIG_KEYS): a repo
+// value is never effective and is reported as ignored, and a user file that IS
+// the repo file (a symlink or a hard link) counts as repo-side. Fail-closed: an unreadable
+// user layer or an invalid value gives no window, so the sensor judges
+// nothing. Its own reader, so a bad value here touches no other gate.
+const CONTEXT_WINDOW_KEY = 'claude_context_window_tokens';
+
+export function loadContextSensorConfig({ repoRoot = null, homeDir = os.homedir() } = {}) {
+  // Only an absolute home names the user layer: an empty or relative one
+  // would resolve against the working directory, a checkout's.
+  if (typeof homeDir !== 'string' || !path.isAbsolute(homeDir)) {
+    return { ok: false, windowTokens: null, errors: ['no absolute home directory for the user config layer (fail-closed)'], ignoredRepoKeys: [] };
+  }
+  const userPath = path.join(homeDir, '.agentic-plugins', 'config.toml');
+  const userRead = readTomlIfExists(userPath);
+  if (!userRead.ok) {
+    // A fixed diagnostic: the reading's output carries no local path.
+    return { ok: false, windowTokens: null, errors: ['the user config layer could not be read (fail-closed)'], ignoredRepoKeys: [] };
+  }
+  let userConfig = parseRuntimeConfigToml(userRead.text);
+  const ignoredRepoKeys = [];
+  if (repoRoot) {
+    const repoPath = path.join(repoRoot, '.agentic-plugins', 'config.toml');
+    const repoRead = readTomlIfExists(repoPath);
+    if (repoRead.ok && Object.hasOwn(parseRuntimeConfigToml(repoRead.text), CONTEXT_WINDOW_KEY)) {
+      ignoredRepoKeys.push(CONTEXT_WINDOW_KEY);
+    }
+    if (Object.hasOwn(userConfig, CONTEXT_WINDOW_KEY) && sameFileIdentity(repoPath, userPath)) {
+      userConfig = { ...userConfig };
+      delete userConfig[CONTEXT_WINDOW_KEY];
+      if (!ignoredRepoKeys.includes(CONTEXT_WINDOW_KEY)) ignoredRepoKeys.push(CONTEXT_WINDOW_KEY);
+    }
+  }
+  const raw = userConfig[CONTEXT_WINDOW_KEY] ?? null;
+  if (raw === null) return { ok: true, windowTokens: null, errors: [], ignoredRepoKeys };
+  try {
+    validateConfigValue(CONTEXT_WINDOW_KEY, raw);
+  } catch (error) {
+    return { ok: false, windowTokens: null, errors: [error.message], ignoredRepoKeys };
+  }
+  return { ok: true, windowTokens: Number(raw), errors: [], ignoredRepoKeys };
 }
 
 function sameConfigFile(aPath, bPath) {

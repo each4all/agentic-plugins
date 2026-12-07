@@ -2459,6 +2459,27 @@ describe('settings: config key families (model/effort and session)', () => {
     ok(Array.isArray(session.user_scope_resolution_order), 'user-scope resolution order is stated');
   });
 
+  it('plans claude_context_window_tokens for the user target only and refuses it repo-side (ADR-0074 Decision 6, item 4)', async () => {
+    const root = newTmp('runtime-settings-window-repo-');
+    const home = newTmp('runtime-settings-window-home-');
+    await seedRepo(root);
+    const report = await runSettings({
+      repoRoot: root,
+      homeDir: home,
+      desired: { claude_context_window_tokens: '1000000' },
+      runner: fakeRunner(defaultCliMap()),
+    });
+    const repoTarget = report.config.targets.find((target) => target.kind === 'repo');
+    const userTarget = report.config.targets.find((target) => target.kind === 'user');
+    ok(userTarget.planned_writes.some((write) => write.key === 'claude_context_window_tokens' && write.after === '1000000'));
+    deepStrictEqual(repoTarget.refused_user_scope_only, ['claude_context_window_tokens']);
+    ok(!repoTarget.planned_writes.some((write) => write.key === 'claude_context_window_tokens'));
+    await rejects(
+      runSettings({ repoRoot: root, homeDir: home, desired: { claude_context_window_tokens: '1e6' }, runner: fakeRunner(defaultCliMap()) }),
+      /claude_context_window_tokens must be a whole number of tokens/,
+    );
+  });
+
   it('apply with --target repo keeps the repo file byte-identical when only user-scope-only keys are requested', async () => {
     const root = newTmp('runtime-settings-entrybrief-apply-');
     const home = newTmp('runtime-settings-entrybrief-apply-home-');
@@ -2952,7 +2973,7 @@ describe('settings: the surfaces ADR-0064 removed stay removed', () => {
       }
       ok(!Object.hasOwn(report.overall, 'notify_warnings'), `skip=${skipHostCliProbes}: no notify_warnings counter`);
       ok(Object.hasOwn(report.overall, 'session_warnings'), `skip=${skipHostCliProbes}: CONTROL — the surviving family counter is there`);
-      deepStrictEqual(Object.keys(report.config.key_families).sort(), ['autopilot', 'model_effort', 'session']);
+      deepStrictEqual(Object.keys(report.config.key_families).sort(), ['autopilot', 'context_sensor', 'model_effort', 'session']);
       const text = formatText(report);
       for (const header of ['Notify (ADR-0040', 'Notification Plan', 'Egress Launcher Plan']) {
         ok(!text.includes(header), `skip=${skipHostCliProbes}: the text has no ${header} section`);

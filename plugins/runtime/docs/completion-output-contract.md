@@ -262,7 +262,24 @@ schemas (§1), they split honestly as follows:
 | `evidence_pointers` | workflow path + `latest_checkpoint.summary` | ✅ via `workflow path` artifact + `workflow checkpoint` line | only pointer-shaped evidence; inline evidence lists are prose-only |
 | `rejected_alternatives` | none | ❌ | prose-only — no durable home without a schema change (forbidden, ADR-0029 §3) |
 | `confidence` | none | ❌ | prose-only — same reason |
-| `session` | `next_step_session`, beside a fresh `next_step_detail` (ADR-0074 Decision 6, item 5) | ✅ from projection version 2, the value recorded | the persona writer records only `either` (for a `commit` next step), the orchestrator nothing; `same` and `new` are live only, computed in the completing session by `state.mjs session-advice`, and a phase note records the field as live; the live advice governs where it differs from the footer |
+| `session` | `next_step_session`, beside a fresh `next_step_detail` (ADR-0074 Decision 6, item 5) | ✅ from projection version 2, the value recorded | the persona writer records only `either` (for a `commit` next step), the orchestrator nothing; `same` and `new` are live only, computed in the completing session by `state.mjs session-advice`, and a phase note records the field as live; the live advice governs where it differs from the footer; a measured context reaches it only from `runtime:context reading` in the same session (below) |
+
+**The measured context (ADR-0074 Decision 6, item 4).** The `session`
+advice cites the context only from a reading measured in the completing
+session: `runtime:context reading --host <host>` prints it, read-only and
+stored nowhere. On Claude it is the session transcript's newest
+main-conversation assistant token use (input + cache-read +
+cache-creation), judged against 0.7 of the user-scope-only
+`claude_context_window_tokens` and fresh for 15 minutes; its
+`measured_context` is the advice's `measuredContext` input, null (with the
+reason) for another session, a stale reading, or an undeclared window. Codex
+has no sensor and never cites the context. The `state.mjs session-advice`
+bridge refuses a reading from its input file; C2-continue-check wires the
+reading into it and into the continuation check, and until then no proposal
+cites the context. The wired consumers compute the reading in process at the
+moment they advise and never take `measured_context` from a file or a pasted
+value: a printed reading lands in the session transcript, which a forked
+session copies.
 
 **Honest limit (ADR-0031 lesson: prose-only = zero active triggers).** The
 prose-only fields (`rejected_alternatives`, `confidence`, the full
