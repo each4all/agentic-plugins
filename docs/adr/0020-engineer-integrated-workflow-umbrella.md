@@ -100,9 +100,9 @@ internally:
 | Phase | Name | Verb chain |
 |---|---|---|
 | 0 | Continuity check | (no verb — workflow bootstrap or append-on-resume) |
-| 1 | Brainstorm | `investigate` (option generation) → `frame` (5-perspective model) → `decide` (recommend + approve) |
+| 1 | Brainstorm | `investigate` (option generation) → `frame` (5-perspective model) → `decide` (recommend + approve the direction with the plan outline) |
 | 2 | Explore | `investigate --profile=analysis` (codebase architecture) |
-| 3 | Plan-verify | `compose --profile=plan` (plan artifact) → `critique` (plan-verify ensemble check) |
+| 3 | Plan-verify | `compose --profile=plan` (plan artifact) → `critique` (plan-verify ensemble check) → "within direction" mark |
 | 4 | Implement | `compose --profile=code` (per-task RED-GREEN-REFACTOR loop) |
 | 5 | Review | `critique --profile=parallel-review` (side-effect + correctness pass) |
 | 6 | Resolve | `refine` (iterate until findings converge) |
@@ -114,6 +114,25 @@ internally generates alternatives (Investigate), frames them in a
 The composite preserves that semantic. User-facing UI may shorten to
 "Phase 1 brainstorm → decide" when surface granularity is acceptable,
 but the ADR text and implementation guide retain the chain.
+
+Phase 1's approval shows the recommended direction together with the
+outline of the plan it leads to, and the owner's one answer approves both.
+It is recorded as a typed direction approval (`direction_approval`) bound
+to the decide result: the Phase 1 decide note, labelled `Phase 1: Decide
+(synthesized)`. Phase 3 records the final plan as the note labelled
+`Phase 3: Plan (synthesized)` and, against that approval, the compose
+verb's typed "within direction" mark (`compose_within_direction`): `HIGH`
+only when no finding the plan took in changes the direction and no
+deliverable is added or dropped, `MEDIUM` otherwise within the direction,
+none when the owner must decide. Both records are written whether
+interactive continuation is on or not; without it they change no stop.
+Under continuation the Phase 3 user-approval gate passes without another
+question on [ADR-0074](0074-interactive-continuation-and-session-advice.md)
+Decision 3, item 2's conditions (a current approval, the latest
+`plan-verify` attempt after it `passed` or `concerns`, a `HIGH` mark for
+the latest plan against it), and stops otherwise; the Phase 1 approval
+always stops. Founder's and designer's lifecycles keep their approvals as
+they are. *Amended 2026-12-08 (ADR-0074 Decision 3, item 2): [history](history/0020-engineer-integrated-workflow-umbrella.md#amendment-2026-12-08--the-direction-approval-and-the-within-direction-mark-adr-0074).*
 
 Rejected alternative: Phase = single primary verb (e.g.,
 Phase 1 = `decide` only). Rejected because Phase 1 brainstorm
@@ -339,12 +358,16 @@ a machine-checked Phase 0 step.
      a typed conflict diagnostic per §Sub-decision 4 — do NOT append.
 2. **Phase 1 — brainstorm**: dispatch `omcc-dev:brainstorm`-equivalent
    composite (investigate → frame → decide); Codex `brainstorm`
-   ensemble in parallel; user-approval gate.
+   ensemble in parallel; user-approval gate, showing the plan outline with
+   the direction and recording the answer as the direction approval
+   (Sub-decision 2, amended 2026-12-08).
 3. **Phase 2 — explore**: `investigate --profile=analysis`; Codex
    `explore` ensemble.
 4. **Phase 3 — plan-verify**: `compose --profile=plan` →
    `critique`; Codex `plan-verify` ensemble (plan as input per
-   Independence Rule exception); user-approval gate. **Multi-
+   Independence Rule exception); the final plan note and the "within
+   direction" mark (Sub-decision 2, amended 2026-12-08); user-approval
+   gate, which passes under ADR-0074 continuation on its conditions. **Multi-
    deliverable detection prompt** per Sub-decision 6 fires here if
    the plan groups into 2+ deliverables.
 5. **Phase 4 — implement**: `compose --profile=code` loop; mid-task
@@ -648,3 +671,9 @@ surfaced during PR 4 authoring feed back into Cond 3 evidence.
   methodology); `feedback_diagnose_first_redundancy` (D7 helper
   source); `project_engineer_vs_omcc_dev_scope` (engineer ≠
   feature-superset framing).
+
+## History
+
+The records behind this decision, in [the history file](history/0020-engineer-integrated-workflow-umbrella.md):
+
+- 2026-12-08, amendment: [the direction approval and the within-direction mark (ADR-0074)](history/0020-engineer-integrated-workflow-umbrella.md#amendment-2026-12-08--the-direction-approval-and-the-within-direction-mark-adr-0074)

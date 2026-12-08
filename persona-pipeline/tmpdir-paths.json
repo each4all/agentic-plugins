@@ -1452,6 +1452,105 @@
           }
         }
       ]
+    },
+    {
+      "templates": [
+        "regions/direction-approval.md"
+      ],
+      "blocks": {
+        "context": "> \"\\$TEXT_DIR/context\\.json\"",
+        "approve": "state\\.mjs\" direction-approve \\\\$",
+        "readContext": "> \"\\$READ_DIR/context\\.json\"",
+        "mark": "state\\.mjs\" direction-mark \\\\$"
+      },
+      "directories": [
+        {
+          "variable": "TEXT_DIR",
+          "made": "step",
+          "consumers": [
+            "context",
+            "approve"
+          ],
+          "release": {
+            "block": "approve",
+            "at": "end"
+          },
+          "paths": {
+            "the approval is recorded": "release",
+            "no context.json, or direction.txt or shown.txt missing or blank": "keep: the message directs the missing step and running the block again",
+            "find-active or the write fails (no decide note, a decide or an approval recorded since, an owner gate pending)": "keep: the context read and the block run again in it",
+            "the owner asks for another direction": "keep: the context read runs again in it after the new decide note"
+          }
+        },
+        {
+          "variable": "READ_DIR",
+          "made": "step",
+          "consumers": [
+            "readContext",
+            "mark"
+          ],
+          "release": {
+            "block": "mark",
+            "at": "end"
+          },
+          "paths": {
+            "the mark is recorded or withdrawn, or none is (NONE, or no approval)": "release",
+            "no context, an unreadable approval, or find-active or the write fails (a plan, review, approval or mark recorded since, an approval not current)": "keep: the context read and the block run again in it"
+          }
+        }
+      ]
+    },
+    {
+      "templates": [
+        "regions/start-decide-note.md"
+      ],
+      "blocks": {
+        "note": "--phase-label \"Phase 1: Decide \\(synthesized\\)\""
+      },
+      "directories": [
+        {
+          "variable": "TEXT_DIR",
+          "made": "step",
+          "consumers": [
+            "note"
+          ],
+          "release": {
+            "block": "note",
+            "at": "end"
+          },
+          "paths": {
+            "the note is written": "release",
+            "note.md missing or blank": "keep: the message directs writing it and running the block again",
+            "find-active or the write fails": "keep: the block's rerun reads note.md"
+          }
+        }
+      ]
+    },
+    {
+      "templates": [
+        "regions/start-plan-note.md"
+      ],
+      "blocks": {
+        "note": "--phase-label \"Phase 3: Plan \\(synthesized\\)\""
+      },
+      "directories": [
+        {
+          "variable": "TEXT_DIR",
+          "made": "step",
+          "consumers": [
+            "note"
+          ],
+          "release": {
+            "block": "note",
+            "at": "end"
+          },
+          "paths": {
+            "the note is written": "release",
+            "note.md missing or blank": "keep: the message directs writing it and running the block again",
+            "find-active or the write fails": "keep: the block's rerun reads note.md"
+          }
+        }
+      ]
     }
   ]
 }

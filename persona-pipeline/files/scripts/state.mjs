@@ -134,17 +134,31 @@ import {
 import {
   CONTINUATION_DOCUMENT_KEYS,
   CONTINUATION_VERSION,
+  DIRECTION_APPROVAL_KEY,
   NEXT_STEP_COMPANION_KEYS,
   NEXT_STEP_DETAIL_KEY,
   NEXT_STEP_SESSION_KEY,
   PERSONA_CONTINUATION_KEYS,
   REVISION_KEY,
+  WITHIN_CONFIDENCES,
+  WITHIN_DIRECTION_KEY,
   currentNextStep,
+  decodeDocument,
   encodeDocument,
   projectContinuation,
+  sha256Hex,
   validateNextStepSession,
   validateRevision,
 } from './lib/continuation-records.mjs';
+import {
+  DECIDE_NOTE_LABEL,
+  PLAN_NOTE_LABELS,
+  decideBinding,
+  directionBinding,
+  newApprovalId,
+  planBinding,
+  planVerifyState,
+} from './lib/direction-records.mjs';
 import { sessionAdvice, sessionAdviceFromInput } from './lib/session-advice.mjs';
 import {
   HOLD_PERSONA_CAPABILITY,
@@ -5587,6 +5601,257 @@ export async function setCheckpoint({
   }, { env, host, writer: writerOf(operation) }));
 }
 
+// ADR-0074 Decision 3, item 2 (implementation note of 2026-12-08,
+// D1-direction-approval) — the two direction records' writers. Each writes
+// its record and `updated_at` only: no phase note and no `host_history`
+// event, so a fresh next-step detail stays fresh (its publication digest
+// leaves out every continuation record and the fields every write stamps),
+// and either may follow the verb's terminal write. Neither rewrites the other
+// record, and neither replaces a record this version cannot read (malformed
+// or newer): that write refuses. A record that a later decide or plan has
+// passed is told apart by lib/direction-records.mjs's directionBinding, never
+// by a write. Engineer's alone (commit_surface): the founder's and designer's
+// approvals are unchanged (ADR-0074 Decision 3). Both are `plain` lane
+// writers, as awaiting-owner-set is.
+//
+// Each takes the context the agent read before it asked the owner or judged
+// the plan (`direction-context`, kept by the runbook as a file a program
+// wrote), and compares it, under the workflow's lock, with what the workflow
+// holds now: the workflow, the decide binding (note and run), the approval
+// seen, and for a mark the plan and its plan-verify attempt. Anything that
+// moved since refuses the write, so an answer or a judgment lands only on
+// what it was given for.
+
+/** What `direction-context` prints: the decide binding and the records against the body. */
+export async function directionContext({ workflowPath }) {
+  const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+  return contextOf(frontmatter, body);
+}
+
+// The record a writer compares as it was read: the digest of the stored
+// scalar, or null when there is none, so any rewrite of it reads as another.
+const recordDigest = (raw) => (raw === undefined ? null : sha256Hex(typeof raw === 'string' ? raw : JSON.stringify(raw)));
+
+function contextOf(frontmatter, body) {
+  const binding = directionBinding(frontmatter, body);
+  const review = planVerifyState(frontmatter);
+  return {
+    workflow_id: frontmatter.workflow_id,
+    decide: binding.decide,
+    plan: binding.plan,
+    plan_verify_attempt: review.attempt,
+    plan_verify: { readable: review.readable, attempt: review.attempt, digest: review.digest, why: review.why },
+    approval: { state: binding.approval.state, id: binding.approval.doc?.id ?? null, direction: binding.approval.doc?.direction ?? null, why: binding.approval.why },
+    mark: { state: binding.mark.state, confidence: binding.mark.doc?.confidence ?? null, approval_id: binding.mark.doc?.approval_id ?? null, record: recordDigest(frontmatter[WITHIN_DIRECTION_KEY]), why: binding.mark.why },
+  };
+}
+
+/** The context file a runbook kept, read and checked for the fields the writers compare. */
+export function readDirectionContextFile(path, flag) {
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(path, 'utf8'));
+  } catch (err) {
+    throw new Error(`${flag}: cannot read the context ${path} (${err.code ?? err.message}); run the context read first. Nothing was written.`);
+  }
+  if (!parsed || typeof parsed !== 'object' || typeof parsed.workflow_id !== 'string' || !parsed.approval || typeof parsed.approval !== 'object') {
+    throw new Error(`${flag}: ${path} is not a context direction-context printed; run the context read again. Nothing was written.`);
+  }
+  return parsed;
+}
+
+const sameDecide = (a, b) => Boolean(a) && Boolean(b)
+  && a.workflow_id === b.workflow_id && a.run_id === b.run_id && a.note_digest === b.note_digest;
+
+// The persona, the workflow and the lock's view of the workflow: the checks
+// both writers make before they compare their own fields.
+function checkDirectionTarget(what, frontmatter, context) {
+  if (frontmatter.persona !== undefined && frontmatter.persona !== personaName()) {
+    throw new Error(`${what}: the workflow is ${frontmatter.persona}'s, not ${personaName()}'s; nothing was written.`);
+  }
+  if (context.workflow_id !== frontmatter.workflow_id) {
+    throw new Error(`${what}: the context was read from workflow ${context.workflow_id}, not ${frontmatter.workflow_id}; read the context again on this workflow. Nothing was written.`);
+  }
+}
+
+/**
+ * The owner's one answer to the direction and the plan outline shown with
+ * it: `direction_approval`, bound to the decide result the context read
+ * before the owner was asked. The same binding, shown digest and direction
+ * again write nothing and return the recorded id.
+ */
+export async function directionApprove({
+  workflowPath,
+  host,
+  direction,
+  shown,
+  context,
+  env = process.env,
+  now = new Date(),
+  random = randomBytes,
+}) {
+  validateHost(host);
+  requireCapability('commit_surface', 'direction-approve');
+  const autopilot = autopilotMode({ env, host });
+  if (autopilot.active) {
+    throw new Error('direction-approve: refused under an autopilot run; only the owner approves a direction (ADR-0074 Decision 3, item 2). Nothing was written.');
+  }
+  if (typeof shown !== 'string' || shown.trim() === '') throw new Error('direction-approve: what the owner was shown is empty; nothing was written');
+  if (!context?.decide) {
+    throw new Error(`direction-approve: the context holds no decide note (### ${DECIDE_NOTE_LABEL}); record it, read the context again, then ask. Nothing was written.`);
+  }
+  return withFileLock(workflowPath, async (ownership) => {
+    const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+    checkDirectionTarget('direction-approve', frontmatter, context);
+    if (frontmatter.awaiting_owner_gate) {
+      throw new Error(`direction-approve: the owner gate ${frontmatter.awaiting_owner_gate} is pending; resolve it first (its own block), then record the approval. Nothing was written.`);
+    }
+    const decide = decideBinding({ workflowId: frontmatter.workflow_id, body, ensembleResults: frontmatter.ensemble_results });
+    if (!sameDecide(decide, context.decide)) {
+      throw new Error('direction-approve: the decide result is not the one the context showed (a decide note or run was recorded since); read the context again and ask the owner about that result. Nothing was written.');
+    }
+    const existing = decodeDocument(DIRECTION_APPROVAL_KEY, frontmatter[DIRECTION_APPROVAL_KEY]);
+    if (existing.state === 'unreadable') {
+      throw new Error(`direction-approve: the recorded approval cannot be read by this version (${existing.diagnostic}); it is not replaced. Nothing was written.`);
+    }
+    const shownDigest = sha256Hex(shown);
+    if (existing.state === 'ok' && existing.doc.direction === direction && existing.doc.shown_digest === shownDigest && sameDecide(existing.doc.decide, decide)) {
+      return { workflowPath, written: false, approval: existing.doc };
+    }
+    // An answer given against no approval, or another one, never replaces an
+    // approval recorded since it was asked.
+    const seen = context.approval.id ?? null;
+    const now_ = existing.state === 'ok' ? existing.doc.id : null;
+    if (seen !== now_) {
+      throw new Error(`direction-approve: an approval was recorded since the context was read (${now_ ?? 'none'}, the context saw ${seen ?? 'none'}); read the context again. Nothing was written.`);
+    }
+    const approval = {
+      v: CONTINUATION_VERSION,
+      id: newApprovalId(now, random(4)),
+      approved_at: isoUtc(now),
+      decide,
+      shown_digest: shownDigest,
+      direction,
+    };
+    frontmatter[DIRECTION_APPROVAL_KEY] = encodeDocument(DIRECTION_APPROVAL_KEY, approval);
+    frontmatter.updated_at = isoUtc(now);
+    await writeWorkflow(workflowPath, frontmatter, body, ownership);
+    return { workflowPath, written: true, approval };
+  }, { env, host, writer: LANE_WRITERS.plain });
+}
+
+// The phases of a start lifecycle's plan (Phase 3), where the plan note is
+// recorded after the plan-verify settle.
+const START_PLAN_PHASES = new Set(['phase-3-plan', 'phase-3-verify']);
+export const MARK_JUDGMENTS = Object.freeze([...WITHIN_CONFIDENCES, 'NONE']);
+
+/**
+ * The compose verb's judgment of the plan the context showed, against the
+ * approval it showed: `compose_within_direction` at HIGH or MEDIUM, or, for
+ * NONE (the owner decides), the removal of a mark recorded for that same
+ * plan and approval, so an earlier judgment does not outlive a later one.
+ * With no approval recorded it writes nothing (a compose with none keeps its
+ * plan approval). HIGH only when no owner judgment is pending and, outside a
+ * start lifecycle, the recorded next step is HIGH.
+ */
+export async function directionMark({
+  workflowPath,
+  host,
+  confidence,
+  context,
+  env = process.env,
+  now = new Date(),
+}) {
+  validateHost(host);
+  requireCapability('commit_surface', 'direction-mark');
+  if (!MARK_JUDGMENTS.includes(confidence)) {
+    throw new Error(`direction-mark: --confidence must be ${MARK_JUDGMENTS.join(', ')}; nothing was written`);
+  }
+  return withFileLock(workflowPath, async (ownership) => {
+    const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+    checkDirectionTarget('direction-mark', frontmatter, context);
+    const approval = decodeDocument(DIRECTION_APPROVAL_KEY, frontmatter[DIRECTION_APPROVAL_KEY]);
+    if (approval.state === 'absent' && context.approval.id == null) return { workflowPath, written: false, reason: 'no-approval' };
+    if (approval.state === 'unreadable') {
+      throw new Error(`direction-mark: the recorded approval cannot be read by this version (${approval.diagnostic}); no mark was written`);
+    }
+    if ((approval.doc?.id ?? null) !== (context.approval.id ?? null)) {
+      throw new Error(`direction-mark: the recorded approval is ${approval.doc?.id ?? 'none'}, not ${context.approval.id ?? 'none'}, the one this plan was judged against; read the context and judge the plan again. Nothing was written.`);
+    }
+    const existing = decodeDocument(WITHIN_DIRECTION_KEY, frontmatter[WITHIN_DIRECTION_KEY]);
+    if (existing.state === 'unreadable') {
+      throw new Error(`direction-mark: the recorded mark cannot be read by this version (${existing.diagnostic}); it is not replaced. Nothing was written.`);
+    }
+    const review = planVerifyState(frontmatter);
+    if (!review.readable || context.plan_verify?.readable === false) {
+      const which = review.readable ? 'the context was read against' : 'the workflow holds';
+      throw new Error(`direction-mark: the review attempts ${which} cannot be read by this version (${review.why ?? context.plan_verify?.why}); the plan-verify the plan was judged after is unknown, so no mark was written`);
+    }
+    // A plan is judged after its plan-verify settled: an open attempt's
+    // outcome, and what it finds, are still to come.
+    if (review.open) {
+      throw new Error(`direction-mark: the plan-verify attempt ${review.attempt} is still open; settle it and take in its findings, then read the context and judge the plan (when its settle reports already-settled and leaves it open, run the review again for a new attempt). Nothing was written.`);
+    }
+    const plan = planBinding(body);
+    const attempt = review.attempt;
+    if (plan === null || plan.plan_digest !== context.plan?.plan_digest || review.digest !== (context.plan_verify?.digest ?? null)) {
+      throw new Error('direction-mark: the plan or its plan-verify review is not the one the context showed (one was recorded or settled since); read the context and judge the plan again. Nothing was written.');
+    }
+    const sameMark = existing.state === 'ok' && existing.doc.confidence === confidence && existing.doc.approval_id === approval.doc.id
+      && existing.doc.plan_digest === plan.plan_digest && (existing.doc.plan_verify_attempt ?? null) === attempt;
+    // A judgment made against no mark, or another one, never replaces or
+    // withdraws a mark recorded since the context was read. The same
+    // judgment again (a retry of a write that landed) is exempt, once every
+    // check a new write makes has passed.
+    const markMoved = recordDigest(frontmatter[WITHIN_DIRECTION_KEY]) !== (context.mark?.record ?? null);
+    if (confidence === 'NONE') {
+      if (existing.state === 'absent') return { workflowPath, written: false, reason: 'none' };
+      if (markMoved) {
+        throw new Error('direction-mark: a mark was recorded or withdrawn since the context was read; read the context and judge the plan again. Nothing was written.');
+      }
+      if (existing.doc.approval_id === approval.doc.id && existing.doc.plan_digest === plan.plan_digest) {
+        delete frontmatter[WITHIN_DIRECTION_KEY];
+        frontmatter.updated_at = isoUtc(now);
+        await writeWorkflow(workflowPath, frontmatter, body, ownership);
+        return { workflowPath, written: true, mark: null, reason: 'withdrawn' };
+      }
+      return { workflowPath, written: false, reason: 'none' };
+    }
+    const start = frontmatter.workflow_type === 'start';
+    if (start ? !START_PLAN_PHASES.has(frontmatter.current_phase) : !(frontmatter.verb === 'compose' && frontmatter.profile === 'plan')) {
+      throw new Error('direction-mark: a mark is the plan compose verb\'s (compose with profile plan, or a start lifecycle\'s Phase 3); this workflow is not at one. Nothing was written.');
+    }
+    const binding = directionBinding(frontmatter, body);
+    if (binding.approval.state !== 'current') {
+      throw new Error(`direction-mark: the approval is not current (${binding.approval.why}); the owner approves the direction again before a plan is judged against it. Nothing was written.`);
+    }
+    if (confidence === 'HIGH') {
+      if (frontmatter.awaiting_owner_gate || frontmatter.next_step_kind === 'owner-decision') {
+        throw new Error('direction-mark: HIGH is withheld while an owner judgment is pending (an owner gate, or the next step owner-decision); record MEDIUM, or no mark. Nothing was written.');
+      }
+      if (!start && frontmatter.next_step_confidence !== 'HIGH') {
+        throw new Error(`direction-mark: HIGH needs the recorded next step at HIGH (it is ${JSON.stringify(frontmatter.next_step_confidence ?? null)}); record MEDIUM. Nothing was written.`);
+      }
+    }
+    if (sameMark) return { workflowPath, written: false, mark: existing.doc, reason: 'same' };
+    if (markMoved) {
+      throw new Error('direction-mark: a mark was recorded or withdrawn since the context was read; read the context and judge the plan again. Nothing was written.');
+    }
+    const mark = {
+      v: CONTINUATION_VERSION,
+      recorded_at: isoUtc(now),
+      confidence,
+      approval_id: approval.doc.id,
+      plan_digest: plan.plan_digest,
+      plan_verify_attempt: attempt,
+    };
+    frontmatter[WITHIN_DIRECTION_KEY] = encodeDocument(WITHIN_DIRECTION_KEY, mark);
+    frontmatter.updated_at = isoUtc(now);
+    await writeWorkflow(workflowPath, frontmatter, body, ownership);
+    return { workflowPath, written: true, mark };
+  }, { env, host, writer: LANE_WRITERS.plain });
+}
+
 // ADR-0074 Decision 6, item 5 — the session a verb's last write records for
 // its next step, `next_step_session`, with the `next_step_detail` that makes
 // it count (lib/continuation-records.mjs): the advice that holds for any
@@ -9837,6 +10102,9 @@ function readJsonArgumentFile(path, flag) {
 // --workflow-id, a workflow id the user typed (C134(a)). Other *-file flags
 // (--text-file, --args-file) keep their own readers.
 const TEXT_FILE_FLAGS = ['original-request', 'next-action', 'phase-note', 'summary', 'resolution', 'workflow-id'];
+// File flags read by their subcommand's own reader that are refused when
+// given twice too, so no file named is left unread (ADR-0059).
+const ONCE_FILE_FLAGS = ['direction-file', 'shown-file', 'context-file'];
 
 // Every --<name>-file is read into --<name> before a subcommand runs, so a bad
 // file refuses before anything is written, and a required flag is met by
@@ -9873,7 +10141,7 @@ function cliParseFlags(argv) {
     }
     // A text file given twice would leave the first one unread (the last
     // value wins): every file named is read, or the command refuses.
-    if (name in flags && TEXT_FILE_FLAGS.some((text) => name === `${text}-file`)) {
+    if (name in flags && (TEXT_FILE_FLAGS.some((text) => name === `${text}-file`) || ONCE_FILE_FLAGS.includes(name))) {
       throw new Error(`--${name} is given more than once`);
     }
     // The one repeated flag: a path each.
@@ -10106,6 +10374,31 @@ function cliPrintHelp() {
       '  checkpoint-set --workflow-path <path> --host <host> --summary <text>',
       '    ADR-0017 sub-2 — set latest_checkpoint and append host_history checkpointed.',
       '',
+      ...(capabilityOn('commit_surface')
+        ? [
+          '  direction-context --workflow-path <path>',
+          "    ADR-0074 Decision 3, item 2 — print the latest decide note's binding",
+          '    (workflow id, run id, note digest), the latest plan note, the latest',
+          '    plan-verify attempt, and the direction approval and the within-direction',
+          '    mark against them (absent, unreadable, not-current or current). Reads only.',
+          '  direction-approve --workflow-path <path> --host <host> --direction-file <file>',
+          '                    --shown-file <file> --context-file <context.json>',
+          "    Record the owner's one answer to the direction and the plan outline shown",
+          '    with it, bound to the decide result the context file (direction-context',
+          '    output, read before asking) holds. Records only. Refused under an autopilot',
+          '    run, with an owner gate pending, when the decide result or the approval',
+          '    moved since the context was read, and over an unreadable record.',
+          '  direction-mark --workflow-path <path> --host <host>',
+          '                 --confidence HIGH|MEDIUM|NONE --context-file <context.json>',
+          '    Record that the plan the context file holds stays within its approval, or',
+          '    (NONE) withdraw a mark recorded for that plan and approval. Records only;',
+          '    nothing with no approval recorded; the same judgment again writes nothing.',
+          '    Refused when the plan, its plan-verify review, the approval or the mark',
+          '    moved since the context was read. HIGH needs no',
+          '    owner judgment pending and, outside a start lifecycle, the next step at HIGH.',
+          '',
+        ]
+        : []),
       '  record-composed-file --workflow-path <path> --path <p> --op create|edit',
       '                       [--recorded-at <iso>]',
       '    ADR-0028 §Layer-2 — append a {path, phase: "compose", op, recorded_at}',
@@ -10864,6 +11157,40 @@ async function cliRun(subcommand, flags) {
           summary: flags.summary,
         });
         process.stdout.write(`${flags['workflow-path']}\n`);
+        return 0;
+      }
+
+      // ADR-0074 Decision 3, item 2 — the direction records (engineer's,
+      // commit_surface): the context a runbook reads before it asks the owner
+      // or judges a plan, the owner's approval and the plan's mark.
+      case 'direction-context': {
+        cliRequire(flags, ['workflow-path']);
+        process.stdout.write(`${JSON.stringify(await directionContext({ workflowPath: flags['workflow-path'] }))}\n`);
+        return 0;
+      }
+
+      case 'direction-approve': {
+        cliRequire(flags, ['workflow-path', 'host', 'direction-file', 'shown-file', 'context-file']);
+        const result = await directionApprove({
+          workflowPath: flags['workflow-path'],
+          host: flags.host,
+          direction: readTextArgumentFile(flags['direction-file'], '--direction-file'),
+          shown: readTextArgumentFile(flags['shown-file'], '--shown-file'),
+          context: readDirectionContextFile(flags['context-file'], '--context-file'),
+        });
+        process.stdout.write(`${JSON.stringify({ written: result.written, approval_id: result.approval.id, direction: result.approval.direction })}\n`);
+        return 0;
+      }
+
+      case 'direction-mark': {
+        cliRequire(flags, ['workflow-path', 'host', 'confidence', 'context-file']);
+        const result = await directionMark({
+          workflowPath: flags['workflow-path'],
+          host: flags.host,
+          confidence: flags.confidence,
+          context: readDirectionContextFile(flags['context-file'], '--context-file'),
+        });
+        process.stdout.write(`${JSON.stringify(result.mark ? { written: result.written, confidence: result.mark.confidence, approval_id: result.mark.approval_id, ...(result.reason ? { reason: result.reason } : {}) } : { written: result.written, reason: result.reason })}\n`);
         return 0;
       }
 

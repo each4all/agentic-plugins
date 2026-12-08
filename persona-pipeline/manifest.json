@@ -172,6 +172,17 @@
       "requires": []
     },
     {
+      "id": "lib-direction-records",
+      "source": "files/scripts/lib/direction-records.mjs",
+      "dest": "scripts/lib/direction-records.mjs",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "requires": []
+    },
+    {
       "id": "lib-session-advice",
       "source": "files/scripts/lib/session-advice.mjs",
       "dest": "scripts/lib/session-advice.mjs",
@@ -586,6 +597,24 @@
         },
         "verb": {
           "value": "checkpoint",
+          "context": "shell"
+        }
+      }
+    },
+    {
+      "id": "direction-approval",
+      "template": "regions/direction-approval.md",
+      "dest": "core/skills/_shared/references/direction-approval.md",
+      "personas": [
+        "engineer"
+      ],
+      "substitutions": {
+        "root_env": {
+          "field": "derived.root_env",
+          "context": "shell"
+        },
+        "name": {
+          "field": "name",
           "context": "shell"
         }
       }
@@ -2857,6 +2886,42 @@
         "next_action": {
           "field": "verbs.start.next_action",
           "context": "text"
+        }
+      }
+    },
+    {
+      "id": "start-decide-note",
+      "template": "regions/start-decide-note.md",
+      "dest": "commands/start.md",
+      "personas": [
+        "engineer"
+      ],
+      "substitutions": {
+        "root_env": {
+          "field": "derived.root_env",
+          "context": "shell"
+        },
+        "name": {
+          "field": "name",
+          "context": "shell"
+        }
+      }
+    },
+    {
+      "id": "start-plan-note",
+      "template": "regions/start-plan-note.md",
+      "dest": "commands/start.md",
+      "personas": [
+        "engineer"
+      ],
+      "substitutions": {
+        "root_env": {
+          "field": "derived.root_env",
+          "context": "shell"
+        },
+        "name": {
+          "field": "name",
+          "context": "shell"
         }
       }
     },

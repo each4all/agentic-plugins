@@ -481,3 +481,94 @@ implementation: the sensor, its threshold and its freshness.
   such an id, the reading is unavailable when no transcript bears it, and is
   that transcript's when one does (the id names another conversation's file,
   whose newest row the binding then reads).
+
+## Implementation note 2026-12-08 — the direction approval and the within-direction mark (D1-direction-approval)
+
+- **Writers.** `state.mjs direction-approve` records `direction_approval`
+  and `direction-mark` records `compose_within_direction`, both engineer's
+  (`commit_surface`; founder and designer refuse, their approvals
+  unchanged) and both `plain` lane writers. Each writes its record and
+  `updated_at` alone: no phase note and no `host_history` event, so the
+  publication digest, and with it a fresh next-step detail, stays as it was,
+  and either may follow the verb's terminal write. Neither rewrites the
+  other record or replaces one this version cannot read (malformed or
+  newer). `direction-context` prints what both are bound to; the runbook
+  keeps that output as `context.json`, and each writer takes it
+  (`--context-file`) and compares it under the workflow's lock with what
+  the workflow holds: the workflow id, the decide result (note digest and
+  run), the approval seen, and for a mark the plan digest and the latest
+  `plan-verify` attempt. Anything recorded since refuses the write, so an
+  answer or a judgment lands only on what it was given for, and a delayed
+  answer never replaces an approval recorded after it was asked.
+- **The binding.** The approval is bound to the latest note labelled
+  `Phase 1: Decide (synthesized)` (decide's finalize label; start's Phase 1
+  now records its decide result under it), by the digest of the note's text
+  from its heading to the next `### Phase `, `### Resume`, `### [Peer] `
+  or `### Owner gate resolved: ` heading or `<!-- agentic:` marker, its
+  trailing blank lines dropped (a later write adds some). Its run is the latest
+  `decide` row of `ensemble_results` when the note's first ensemble heading
+  says one launched, else null (start's brainstorm runs record no `decide`
+  row, so a start approval names none). The mark is bound to the latest
+  note labelled
+  `Phase 1: Compose (synthesized)` or `Phase 3: Plan (synthesized)`, a
+  compose note whose synthesis heading names another profile than `plan`
+  (a code compose shares the label) passed over, and reads the latest
+  `plan-verify` attempt in ledger order. A later decide,
+  plan or plan-verify attempt makes a record `not-current` in
+  `directionBinding`, which C2 reads.
+- **Refusals.** Both: a workflow of another persona, or another workflow
+  than the context's. The approval: under an autopilot run, with an owner
+  gate pending, with no decide note, a decide result or an approval recorded
+  since. The mark: an approval, plan or plan-verify review recorded or
+  settled since (the context keeps a digest of the latest attempt's entry),
+  a mark recorded or withdrawn since (a digest of the stored record), a
+  review attempts ledger this version cannot read (now, or when the context
+  was read), a latest plan-verify attempt still open (a plan is judged after
+  its review settled, so the attempt the mark names never changes its
+  outcome later), an approval that is not
+  current, a workflow not at a plan compose (compose with
+  profile plan, or a start lifecycle's Phase 3), and `HIGH` with an owner
+  judgment pending or, outside a start lifecycle, a next step not at
+  `HIGH`. With no approval recorded the mark writes nothing; `NONE` (the
+  owner decides) withdraws a mark recorded for the same plan and approval,
+  so an earlier `HIGH` does not outlive a later judgment; the same judgment
+  again writes nothing, whatever context it carries (a retry of a write that
+  landed), once every check a new write makes has passed. A compose note's
+  profile is read from its first `### Ensemble synthesis: compose` heading
+  only (the launched or skipped heading before it names none), so an example
+  quoted in a plan decides nothing. A closed attempt's entry may still gain
+  fields after settlement (a snapshot tree backfilled); its digest then moves
+  and a context read before it is refused, to be read again. A file flag given twice is refused, as the text-file
+  flags are.
+- **Runbooks.** The region `direction-approval` (engineer's reference
+  `direction-approval.md`) reads the context into a private directory, and
+  the recording block reads the digest or the approval id from the
+  `context.json` it kept there, never a value copied by hand. Start's Phase 1
+  and Phase 3, decide's Completion (and its conflict path, after the Owner
+  selection step) and compose's Completion for the plan profile follow it.
+  The lifecycle's note appends keep the verb its phase entry recorded (a
+  second `--verb` would write a second run marker). On Codex,
+  `$engineer:start` runs the same calls inline with `<plugin-root>` and
+  `--host codex`.
+- **Known limits.** A direct `$engineer:decide` or `$engineer:compose`
+  mention on Codex writes no workflow state, so it records neither
+  (`$engineer:start` records both). A note holding a line that begins with a
+  boundary heading ends early at it; the runbooks tell the agent to write
+  none (no record read on 2026-12-08 held one). The approval's run is the
+  latest `decide` row, not one the note names (its heading names none): a
+  decide run settled without its note pairs with the earlier note, and a row
+  pruned between the context read and the write refuses the answer, which
+  is asked again. A standalone decide asks after its last write, so the Stop hook may
+  archive the workflow at the end of the asking turn when its other gates
+  pass (HEAD moved since the baseline); the approval then has nowhere to
+  land. A lifecycle note written while another workflow became active on
+  the branch lands on that workflow (the writers' workflow check refuses the
+  records themselves). Both are rare; the plan-verify round of 2026-12-08
+  raised them. The mark's record digest is null both before any mark and
+  after a withdrawal, so a judgment read before a mark that was then written
+  and withdrawn still lands: three judgments of one plan in flight at once,
+  rare, raised by the refine-verify round of 2026-12-08. On a decide
+  conflict path the owner's selection precedes the decide note it approves,
+  so the context is read after the answer; an approval another session wrote
+  in that interval binds the earlier note and is not current once the new
+  note is recorded.

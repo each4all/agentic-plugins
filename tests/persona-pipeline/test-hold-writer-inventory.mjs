@@ -439,6 +439,8 @@ const LOCK_SITES = {
   // open operation.
   writeRefineRun: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   setAwaitingOwner: { calls: 1, writers: ['LANE_WRITERS.plain'] },
+  directionApprove: { calls: 1, writers: ['LANE_WRITERS.plain'] },
+  directionMark: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   clearAwaitingOwner: { calls: 1, writers: ['writerOf(operation)'] },
   recordVerifyRequest: { calls: 1, writers: ['writerOf(operation)'] },
   verifyWrite: { calls: 1, writers: ['=LANE_WRITERS.job', 'writer'] },
@@ -468,6 +470,8 @@ const WRITER_SUBCOMMANDS = [
   'awaiting-owner-clear', 'consensus-task', 'critique-scope', 'critique-close', 'refine-record', 'finish-verb', 'verify-batch-start',
   'verify-batch-restart', 'verify-result', 'verify-batch-end', 'verify-pass', 'archive', 'detach-archive', 'stop-archive',
   'review-attempt-supersede', 'review-accept', 'review-binding-accept', 'review-binding-record', 'refine-run',
+  // ADR-0074 Decision 3, item 2 — the direction records (commit_surface).
+  'direction-approve', 'direction-mark',
 ];
 const READER_SUBCOMMANDS = [
   'find-active', 'resolve-workflow', 'list-workflows', 'dispatch-selection', 'read', 'review-status', 'ensemble-verdict',
@@ -480,6 +484,8 @@ const READER_SUBCOMMANDS = [
   // ADR-0074 Decision 6, item 1 — prints the session field from a file and
   // writes nothing.
   'session-advice',
+  // ADR-0074 Decision 3, item 2 — the direction records against the body.
+  'direction-context',
 ];
 
 // What every other script and hook imports from state.mjs: each writer among
@@ -500,7 +506,7 @@ const IMPORTS = {
 
 // Every mention of withFileLock in state.mjs: its definition, the calls above
 // and the comments and messages that name it.
-const WITH_FILE_LOCK_MENTIONS = 64;
+const WITH_FILE_LOCK_MENTIONS = 66;
 
 const FUNCTION_RE = /^(?:export )?(?:async )?function (\w+)/gm;
 
