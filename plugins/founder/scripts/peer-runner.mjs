@@ -40,6 +40,7 @@ import { resolveCompanion, validateEnvelopeShape } from './dispatch-peer.mjs';
 import {
   ENSEMBLE_RESULTS_RETENTION_CAP,
   assertWorkflowWritable,
+  autopilotNamed,
   commitEnsemble,
   currentGitBranch,
   LANE_WRITER_REFUSED,
@@ -3006,7 +3007,7 @@ async function settleEnsembleInCheckout({
   const own = counts ? await holdsWorkflow(repoRoot, wf) : false;
   // The commit checks the branch again under its lock (continuationCheckout),
   // so a checkout that switched branch since counts nothing.
-  const level = own && own.onBranch() ? (await resolveLevel({ repoRoot: resolve(repoRoot), env })).level : 'off';
+  const level = own && own.onBranch() ? (await resolveLevel({ repoRoot: resolve(repoRoot), autopilot: autopilotNamed(env), env })).level : 'off';
   const settlement = await commit(
     { ensemble_type: handle.ensemble_type, verdict, summary: singleLineSummary(summary) },
     review,
