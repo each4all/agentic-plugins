@@ -525,7 +525,7 @@ for (const persona of personasFor('scripts/peer-runner.mjs')) {
         strictEqual((await critiqueRun('review-ok-1')).status, 'completed');
         const s = await settleCritique('review-ok-1', { resolveLevel: level('local') });
         deepStrictEqual(s.interactive_round, { state: 'counted', rounds: 1, limit: 3 });
-        deepStrictEqual(asked, [{ repoRoot: ctx.repoRoot, env: undefined }]);
+        deepStrictEqual(asked, [{ repoRoot: ctx.repoRoot, autopilot: false, env: undefined }]);
         const again = await settleCritique('review-ok-1', { resolveLevel: level('local') });
         strictEqual(again.settlement, 'already-settled');
         strictEqual(again.interactive_round, undefined);
