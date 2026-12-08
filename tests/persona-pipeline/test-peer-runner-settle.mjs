@@ -503,6 +503,101 @@ for (const persona of personasFor('scripts/peer-runner.mjs')) {
     });
   });
 
+  // ADR-0074 Decision 4, item 1 — a critique review whose synthesis counts a
+  // round reads the continuation level before the commit, and is counted once
+  // with it on; no other run asks.
+  describe(`${persona}: settle — the interactive critique round`, () => {
+    // The fixture's checkout as a repository on the workflow's branch: only
+    // that checkout's level counts a round.
+    const onBranch = (ctx) => {
+      const git = (...a) => spawnSync('git', a, { cwd: ctx.repoRoot, encoding: 'utf8' });
+      strictEqual(git('init', '-q', '-b', BASELINE.branch).status, 0);
+      strictEqual(git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base').status, 0);
+      return git;
+    };
+    it('a critique review settled with continuation on is counted once; with it off, or for another phase (a refine pass\'s review included), the level is not asked or nothing is counted', async () => {
+      await withWorkflow(async (ctx) => {
+        onBranch(ctx);
+        const asked = [];
+        const level = (value) => async (args) => { asked.push({ ...args, env: undefined }); return { level: value, reason: null, detail: null }; };
+        const critiqueRun = (id) => ensembleRun(ctx, id, {}, { phase: 'critique', ensembleType: 'review' });
+        const settleCritique = (id, extra) => settleEnsemble({ repoRoot: ctx.repoRoot, workflowPath: ctx.workflowPath, phase: 'critique', runId: id, verdict: 'concerns', summary: 's', ...extra });
+        strictEqual((await critiqueRun('review-ok-1')).status, 'completed');
+        const s = await settleCritique('review-ok-1', { resolveLevel: level('local') });
+        deepStrictEqual(s.interactive_round, { state: 'counted', rounds: 1, limit: 3 });
+        deepStrictEqual(asked, [{ repoRoot: ctx.repoRoot, env: undefined }]);
+        const again = await settleCritique('review-ok-1', { resolveLevel: level('local') });
+        strictEqual(again.settlement, 'already-settled');
+        strictEqual(again.interactive_round, undefined);
+        strictEqual((await critiqueRun('review-ok-2')).status, 'completed');
+        strictEqual((await settleCritique('review-ok-2', { resolveLevel: level('off') })).interactive_round, undefined);
+        // A compose plan-verify run never asks.
+        asked.length = 0;
+        strictEqual((await ensembleRun(ctx, 'plan-verify-ok')).status, 'completed');
+        await settle(ctx, 'plan-verify-ok', { verdict: 'agreed', summary: 's', resolveLevel: level('local') });
+        // Nor does a review a refine pass settles in its own phase.
+        strictEqual((await ensembleRun(ctx, 'review-refine-1', {}, { phase: 'refine', ensembleType: 'review' })).status, 'completed');
+        await settleEnsemble({ repoRoot: ctx.repoRoot, workflowPath: ctx.workflowPath, phase: 'refine', runId: 'review-refine-1', verdict: 'concerns', summary: 's', resolveLevel: level('local') });
+        deepStrictEqual(asked, []);
+        const { frontmatter } = parseWorkflowFile(await readFile(ctx.workflowPath, 'utf8'));
+        deepStrictEqual(JSON.parse(frontmatter.critique_rounds_interactive).counted.map((r) => r.attempt), ['review-ok-1']);
+      });
+    });
+
+    it('a settle run from a checkout that does not hold the workflow asks no level and counts nothing (C1-F3)', async () => {
+      await withWorkflow(async (ctx) => {
+        const asked = [];
+        const elsewhere = await mkdtemp(join(tmpdir(), `${persona}-settle-other-`));
+        try {
+          strictEqual((await ensembleRun(ctx, 'review-away-1', {}, { phase: 'critique', ensembleType: 'review' })).status, 'completed');
+          const s = await settleEnsemble({
+            repoRoot: elsewhere, workflowPath: ctx.workflowPath, phase: 'critique', runId: 'review-away-1', verdict: 'concerns', summary: 's',
+            resolveLevel: async (args) => { asked.push(args.repoRoot); return { level: 'local', reason: null, detail: null }; },
+          });
+          strictEqual(s.settlement, 'committed');
+          strictEqual(s.interactive_round, undefined);
+          deepStrictEqual(asked, []);
+          strictEqual((await fm(ctx.workflowPath)).critique_rounds_interactive, undefined);
+        } finally {
+          await rm(elsewhere, { recursive: true, force: true });
+        }
+      });
+    });
+
+    it('a linked worktree on another branch, which sees the workflow through the shared state root, asks no level and counts nothing (refine-verify of C1-F3)', async () => {
+      await withWorkflow(async (ctx) => {
+        const git = onBranch(ctx);
+        const sibling = join(ctx.repoRoot, '..', `${basename(ctx.repoRoot)}-wt`);
+        strictEqual(git('worktree', 'add', '-q', '-b', 'feat/other', sibling).status, 0);
+        try {
+          const asked = [];
+          const level = async (args) => { asked.push(args.repoRoot); return { level: 'local', reason: null, detail: null }; };
+          strictEqual((await ensembleRun(ctx, 'review-wt-1', {}, { phase: 'critique', ensembleType: 'review' })).status, 'completed');
+          const s = await settleEnsemble({ repoRoot: sibling, workflowPath: ctx.workflowPath, phase: 'critique', runId: 'review-wt-1', verdict: 'concerns', summary: 's', resolveLevel: level });
+          strictEqual(s.settlement, 'committed');
+          deepStrictEqual(asked, []);
+          strictEqual((await fm(ctx.workflowPath)).critique_rounds_interactive, undefined);
+          // From the workflow's own checkout the same settle shape asks and counts.
+          strictEqual((await ensembleRun(ctx, 'review-wt-2', {}, { phase: 'critique', ensembleType: 'review' })).status, 'completed');
+          const own = await settleEnsemble({ repoRoot: ctx.repoRoot, workflowPath: ctx.workflowPath, phase: 'critique', runId: 'review-wt-2', verdict: 'concerns', summary: 's', resolveLevel: level });
+          deepStrictEqual([asked.length, own.interactive_round?.state], [1, 'counted']);
+          // A checkout that switches branch while the runtime answers counts nothing.
+          strictEqual((await ensembleRun(ctx, 'review-wt-3', {}, { phase: 'critique', ensembleType: 'review' })).status, 'completed');
+          const switched = await settleEnsemble({
+            repoRoot: ctx.repoRoot, workflowPath: ctx.workflowPath, phase: 'critique', runId: 'review-wt-3', verdict: 'concerns', summary: 's',
+            resolveLevel: async () => { git('checkout', '-q', '-b', 'feat/elsewhere'); return { level: 'local', reason: null, detail: null }; },
+          });
+          strictEqual(switched.interactive_round, undefined);
+          deepStrictEqual(JSON.parse((await fm(ctx.workflowPath)).critique_rounds_interactive).counted.map((r) => r.attempt), ['review-wt-2']);
+          git('checkout', '-q', BASELINE.branch);
+        } finally {
+          git('worktree', 'remove', '--force', sibling);
+          await rm(sibling, { recursive: true, force: true });
+        }
+      });
+    });
+  });
+
   describe(`${persona}: settle — completed`, () => {
     it('a usable answer: the synthesis verdict and summary; without either, or with "failed", refused', async () => {
       await withWorkflow(async (ctx) => {

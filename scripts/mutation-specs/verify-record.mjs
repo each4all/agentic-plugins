@@ -612,8 +612,8 @@ export const MUTATIONS = [
   },
   {
     id: 'A41', file: STATE, tests: [T_REC],
-    from: '    return { frontmatter, workflowPath, idempotentSkip: alreadyCommitted, kept };\n  }, { env, host, writer: LANE_WRITERS.settlement, runId: run_id });',
-    to: '    return { frontmatter, workflowPath, idempotentSkip: alreadyCommitted, kept };\n  }, { writer: LANE_WRITERS.settlement, runId: run_id });',
+    from: '    return { frontmatter, workflowPath, idempotentSkip: alreadyCommitted, kept, interactiveRound };\n  }, { env, host, writer: LANE_WRITERS.settlement, runId: run_id });',
+    to: '    return { frontmatter, workflowPath, idempotentSkip: alreadyCommitted, kept, interactiveRound };\n  }, { writer: LANE_WRITERS.settlement, runId: run_id });',
     why: "the step's own settle is admitted as an owner's write, which moves the generation without the mark, so the step can never finish after its peer run",
     killed_by: /the step's own consecutive writes are taken/,
   },

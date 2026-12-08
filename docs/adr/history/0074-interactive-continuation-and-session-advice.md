@@ -572,3 +572,311 @@ implementation: the sensor, its threshold and its freshness.
   so the context is read after the answer; an approval another session wrote
   in that interval binds the earlier note and is not current once the new
   note is recorded.
+
+## Amendment 2026-12-08 — Decision 4, item 1: the count and writer built (B1)
+
+Decision 4, item 1 read: "This needs an interactive round count and cap
+writer, which today exist under autopilot only (new persisted state)." Slice
+B1 built both, so the clause now says the slice builds them beside the
+autopilot ones. The rule is unchanged; how it is built is the implementation
+note below.
+
+## Implementation note 2026-12-08 — the interactive critique cap (B1-critique-cap)
+
+Decision 4, item 1. The plan this slice was composed from offered two
+scopes; the owner confirmed **scope A**. B1 ships the count, the cap state,
+the decision at the cap, its writer, the gate and the grant. The verbs'
+calls to the writer come with slices W1a (engineer) and W1b (founder and
+designer), so until then nothing runs it unprompted. Autopilot behaviour
+is unchanged. With the level `off`, every writer here writes nothing new.
+
+- **The level** (`lib/continuation-level.mjs`, each persona). A writer
+  reads the effective level of the workflow's checkout from the runtime's
+  `interactive-continue.mjs level` (found by `discover-runtime` at 0.106.0
+  or newer, run as a child process) before it takes the workflow's lock.
+  Each of these reads `off`, with its reason: a named autopilot run
+  (`AGENTIC_AUTOPILOT`), no checkout, no runtime, a run that fails or times
+  out (30 s), and a report that is not JSON, names no level or does not say
+  it succeeded (`ok` other than `true`). A report of `off` keeps its own
+  reason. The read never throws.
+- **The count** (`critique_rounds_interactive`, the shape the R1 amendment
+  gave it). A settle counts a round only when all of these hold:
+  - its phase is `critique` (a standalone critique and a lifecycle's review
+    phase both settle with it);
+  - it is a review;
+  - its outcome is passed, concerns or conflict;
+  - the level is on and no autopilot run is named;
+  - its review attempt went from open to closed in this write
+    (`stageReviewAttempt` recorded and changed, nothing kept).
+
+  So a replay, a second concurrent settle or a settle whose result row
+  retention pruned counts nothing more. The first count writes `since`. A
+  count at the limit counts nothing (`past-cap`) until a grant raises it. A
+  record this version cannot read is kept byte for byte, with a warning.
+  `peer-runner settle` asks for the level only for a critique review with a
+  counting outcome, and only of a `--repo-root` whose workflow homes hold the
+  workflow and which has the workflow's branch checked out (a settle from
+  another checkout, or from a linked worktree on another branch that sees
+  the workflow through the shared state root, counts nothing; the commit
+  checks that checkout's branch again under its lock, so a checkout that
+  switched branch since counts nothing either), and prints
+  `interactive_round`. A count the record could not hold is not counted,
+  with a warning, and never stops the settle.
+- **The decision at the cap** is one function, `capFindingsDecision`, read
+  by the autopilot commit refusal (its messages unchanged) and by the new
+  writer. It returns one of:
+  - a gate, for an open CRITICAL or a protected finding;
+  - a deferral, for an open MAJOR;
+  - proceed;
+  - one of three refusals: nothing it can vouch for, a run still pending, or
+    findings it cannot judge;
+  - `unjudged`, when no findings were read at all, which the autopilot
+    refusal passes over (its locked write judges them).
+- **The writer** (`state.mjs critique-cap-dispose`, `plain` lane, under the
+  lock). It is refused under an autopilot run. It writes nothing with the
+  level off. Before the lock it checks two things:
+  - the caller names the attempt its settle closed (`--settled-run-id`, or
+    `--attempt-id` for a no-run attempt);
+  - `--repo-root` is a checkout whose workflow homes hold the workflow (each
+    listed file taken where it lies, never through a link of its own, so a
+    link in one checkout's home to another's workflow holds nothing). The
+    level is read from that checkout, so another checkout decides nothing
+    for it.
+
+  Under the lock it requires, in this order:
+  - the checkout on the workflow's branch (when the workflow records one; a
+    branch git cannot tell is refused);
+  - a count it can read. Below the cap a persona with dispatch_target off
+    returns `below-cap` here, writing nothing, before any check below;
+  - the verb to be critique;
+  - the attempt named to be the critique attempt listed last, and closed.
+    A call whose attempt has a later one after it is stale, so findings are
+    never bound to another session's review;
+  - no other critique run pending;
+  - then a `critique-cap` gate already set at the cap returns `already`;
+  - then a conflict returns `conflict` and writes nothing, with its
+    `peer-conflict` gate pending or no gate, so it keeps the route it has;
+  - no other owner gate pending;
+  - an attempt that vouches for a review (`critiqueAttemptVouches`, the rule
+    the reader applies: a launched run synthesized, or a no-run attempt
+    `local-only` by design). One that reviewed nothing (a failed or empty
+    peer run, a no-run attempt for another reason) records nothing below the
+    cap and is refused at it, as the autopilot cap refuses it.
+
+  A review settled past the cap (not counted) is judged like any other: it
+  is the latest.
+
+  The findings come from the findings file a code critique wrote
+  (`--findings-file`). A findings file beside this critique's review ledger
+  is refused, and a review ledger it cannot read refuses a disposition not
+  already recorded, a file given or not (a call that finds its attempt
+  disposed returns before the ledger is read). With no file they come from the ledger generation this
+  attempt closed: opened after the critique attempt listed before it, and
+  opened and closed around this attempt's registration
+  (`ledgerGenerationOf`, the autopilot path's rule). A retry that reuses an
+  earlier attempt's generation binds none.
+
+  The same attempt's outcome recorded again writes nothing (`already`); another
+  findings file for it is refused where a record holds its digest. Founder
+  and designer, with no record, find the note naming the attempt at the head
+  of its section, outside fenced code blocks (`Critique attempt <id> disposed at the interactive cap`,
+  with the findings file's digest when one was given) and write nothing
+  more; another findings file is refused.
+
+  What the writer does below the cap: with dispatch_target on it records the
+  round's outcome in `critique_outcome`, with no note, so a finding a findings
+  file flagged, or a CRITICAL it listed, stays protected in the rounds after
+  (C2-F1, C3-F1). Founder and designer write nothing there.
+
+  At the cap, a findings file is first checked against the marks the
+  earlier rounds left (a protected finding left out, or restated plain and
+  deferred, is refused), whatever the decision, so a gate never stands on
+  findings that dropped one. Then:
+  - **Gate**: sets `critique-cap` (anchor `critique-cap`) with a
+    `### Critique cap reached` note naming the findings (the CRITICAL ids
+    and the protected ones), and retires a
+    consensus task the gate replaces. With dispatch_target on, the same
+    write records the round's outcome in `critique_outcome`, so the marks
+    this round left (a CRITICAL it found, a flag) stay protected in the
+    rounds a grant opens, and a retry finds the record. A record over its
+    size cap is left out there: the gate is set without it. The note opens with `Critique attempt
+    <id> judged at the interactive cap.`: a second call, with the gate still
+    standing, after the owner cleared it, or below the cap a grant raised,
+    finds the note and writes nothing, so a rerun never undoes the owner's
+    decision. Notes are read outside fenced code blocks; a fence an earlier
+    note never closed hides nothing after it.
+  - **Deferral**: refused with nothing written. Each open MAJOR must be
+    deferred first, in the findings file, or for a document by the review
+    ledger's close.
+  - **Proceed**: records the critique's outcome in `critique_outcome` (its
+    round and limit from the count, `review_attempt` the attempt named,
+    `since` from the attempt listed before it; a ledger-sourced record
+    carries the protection marks an earlier round's findings file left, as
+    the autopilot record does) and a
+    `### Critique cap: known limits recorded` note. Phase 7 and the landing
+    read that record already, so the commit body and the pull request list
+    the limits with no new reader. Founder and designer do not carry
+    `critique_outcome` (dispatch_target), and have no commit: the note is
+    their list.
+- **The gate and the grant.** Founder and designer may set `critique-cap`
+  only on an interactive count at its cap, or one that cannot be read
+  (which reads as a stop). Engineer's check stays as it
+  was. Clearing `critique-cap` with another round (or `peer-conflict` on a
+  critique) at the interactive cap needs `--grant-critique-rounds`. The
+  grant raises the interactive limit to the rounds counted plus the grant,
+  never lower than it was and never past 64 (`INTERACTIVE_CRITIQUE_LIMIT_MAX`:
+  64 counted entries of the longest attempt ids fit the record's size cap,
+  so a later count's write never fails on it). When the interactive count
+  is at its cap and the autopilot count has not reached its own, the grant
+  leaves the autopilot limit as it is. Otherwise engineer's autopilot grant
+  works as before C176 made it (the limit becomes the rounds counted plus
+  the grant). A grant with neither an autopilot cap (dispatch_target) nor an
+  interactive count at its cap is refused. An interactive count that cannot
+  be read stops a clear that starts another round; a clear that accepts the
+  findings (the next step commit or done) goes through.
+- **The plan-verify round of 2026-12-08** (Codex) raised twelve points.
+  These were fixed:
+  - findings bound to whichever attempt was latest;
+  - a document ledger not tied to its attempt, and a findings file beside it;
+  - a call stranded by a review settled past the cap;
+  - protection marks lost between interactive rounds;
+  - an unchecked checkout;
+  - a relative checkout;
+  - a grant that could outgrow the record;
+  - a retried call writing a second note.
+
+  The rest are the last four known limits below.
+- **The critique round of 2026-12-08** (Codex and two local reviewers)
+  raised five MAJOR and eight MINOR points. These were fixed:
+  - an outcome recorded for an attempt that reviewed nothing, which the
+    reader then took as unreviewed (C1-F1);
+  - a settle from another checkout reading that checkout's level (C1-F3);
+  - a grant ceiling of 100 that longest-form ids overflow (C1-F4);
+  - the phase guard on counting, untested (C1-F5);
+  - founder and designer writing a second note on a retry (C1-F6);
+  - documents that said more than the code (C1-F7);
+  - a gate note that named no CRITICAL id (C1-F8);
+  - a conflict refused because its own gate was pending (C1-F9);
+  - the refusals and the no-run path, untested (C1-F10).
+
+  C1-F2, C1-F11, C1-F12 and C1-F13 are known limits below. The refine's
+  verification (Codex) found three more, fixed: a linked worktree on
+  another branch counting with its own level, a note matched anywhere in the
+  body, and a conflict passing another pending owner gate.
+- **The critique round 2 of 2026-12-08** (Codex and a local reviewer) raised
+  five MAJOR and six MINOR points. All are fixed but one MINOR, recorded
+  as a known limit below (a conflict carries no marks):
+  - a gate written before the earlier rounds' protected findings were
+    checked;
+  - an unreadable ledger passed over when a findings file was given;
+  - a note quoted whole in a fenced block taken for the note;
+  - a branch switch during settle's level read;
+  - a branch git cannot tell let through;
+  - a stale call answered `already` by a standing gate;
+  - a ledger-sourced record that dropped the marks the autopilot record
+    carries. C1-F11 as first recorded called that shared; it was not;
+  - a rerun after the owner cleared the gate setting it again (the gate
+    note now names its attempt);
+  - a checkout or workflow named through a link refused or not counted
+    (paths are compared as real paths, and the writer locks and writes the
+    workflow's real path);
+  - documents that said more than the code about the clear and the gate.
+
+  The refine's verification (Codex) then found four more, fixed: a retry
+  after a grant re-judging an attempt already gated, an unclosed fence
+  hiding the gate note, the lock and ledger taking a link's spelling of the
+  workflow path, and settle's branch check made before the commit's lock.
+- **The critique round 3 of 2026-12-08** (Codex and a local reviewer) raised
+  three MAJOR and four MINOR points:
+  - the gate's write recorded no outcome, so a CRITICAL the gated round found
+    could be left out after a grant (both reviewers). Fixed: the gate
+    records it;
+  - a link in another checkout's workflow home admitted that checkout.
+    Fixed: listed files are taken where they lie;
+  - a later fence closing a fence an earlier note left open could hide the
+    founder and designer note. Engineer now rests on the record; for the
+    note it is a known limit below;
+  - the branch compared trimmed in one place and not in the other (fixed:
+    one comparison);
+  - the founder and designer help hid the writer and the grant (fixed);
+  - a level report with `ok` missing or not `true` (fixed: refused);
+  - founder and designer carrying no marks between rounds, a known limit
+    below.
+
+  The refine's verification (Codex) confirmed the owner's acceptance path
+  through a real Phase 7 commit. It found a record over its size cap
+  blocking the gate (fixed: the gate is set without it). It also found two
+  more, recorded as known limits below: a document round after a grant, and
+  a linked workflow home.
+- **Known limits.**
+  - A document critique's at-cap deferral in `critique-close` stays
+    autopilot-only (C4-F4). Interactively, a document at the cap with an
+    open MAJOR is therefore refused by the writer until the ledger defers it.
+    The close's protection of a finding a full review omits at the cap is
+    autopilot-only for the same reason. So after a grant, a document round
+    that omits the CRITICAL the gated round found reads it resolved. W1a
+    wires both with the verb's call.
+  - The writer reads the level once, before the lock. A setting changed
+    between that read and the write is read on the next call.
+  - The count trusts the settle's phase label, as the autopilot count does.
+  - The count outlives the setting. A workflow that reached its interactive
+    cap and then had continuation turned off still asks for a grant to
+    start another round from `critique-cap` or a critique's `peer-conflict`,
+    and founder and designer can still set `critique-cap` on that count.
+    The grant is the exit. The clear reads no level, as it takes no
+    checkout.
+  - A replay counts as a fresh close once both its result row and its
+    attempt entry have been pruned while its peer ledger survives. An
+    attempt settled with the level off, or past the cap, has no id in the
+    count, so a replay of it after continuation is turned on or a grant
+    raises the limit can take a round. This takes retention pruning of
+    the attempts as well, which is rare.
+  - One grant moves both limits when a workflow has reached both its
+    autopilot and its interactive cap. An unreadable interactive count stops
+    the clear of an autopilot `critique-cap` too. Gates carry no
+    provenance, and both cases take one workflow run both ways.
+  - An older persona writer settles a critique without counting it, and
+    keeps the count as it was. During a rolling upgrade or a rollback, the
+    count can understate the rounds run. An older persona clears a
+    `critique-cap` gate the interactive count set without the grant, since
+    it knows the gate but not the count (C1-F13): the same mixed-version
+    case.
+  - Nothing ties a review attempt to the critique run that dispatched it:
+    the body's critique-run markers carry no time and the released attempt
+    schema no run. A disposition run by hand for an earlier critique's
+    attempt after the next critique's Phase 0 (that attempt still the latest,
+    and never disposed, as after a `critique-cap` gate the owner cleared)
+    records it under the new run (C1-F2). The same holds for a call whose
+    level read, before the lock, a next critique's Phase 0 overtakes, which
+    takes two sessions on one workflow. The verbs' runbooks call the writer
+    in the finalize that settled the attempt, so a stale hand call or such a
+    race reaches it; the autopilot path, whose run begins with its own
+    record, is unaffected.
+  - Founder and designer record no outcome (dispatch_target), so nothing
+    carries a round's marks to the next: a CRITICAL or a flagged finding
+    listed below the cap and left out at it is not refused, and a MAJOR
+    that came back after a refine is not marked recurring, so it may be
+    deferred where engineer would gate. Their idempotence rests on the note,
+    read outside fenced code blocks: an earlier note's unclosed fence that a
+    later fence then closes can hide it, which takes hand-written fences in
+    phase notes.
+  - A workflow home that is itself a link into another checkout's state is
+    that checkout's home too: both checkouts hold its workflows, and either
+    one's level decides for them. Membership follows a home directory's
+    link (its real path), and only a file's own link is never followed.
+  - A conflict writes nothing, below the cap too, so a CRITICAL or a
+    flagged finding its findings file listed is not carried as protected
+    into the rounds after. The conflict's consensus route decides it first.
+  - A record whose limit was written past 64 by hand can hold fewer counted
+    entries than its limit once long attempt ids fill it: the next count is
+    not recorded, with a warning, and the cap is not reached. No writer
+    grants past 64.
+  - The interactive writer applies the shared rules of the autopilot path as
+    they are: a ledger-sourced judgement carries the protection marks a code
+    critique's findings file left but does not check the ledger's findings
+    against them, so a deliverable that turns from code to a document is
+    judged by the ledger alone (C1-F11); and a MAJOR listed open
+    by two critique runs with no refine between them reads as recurring
+    (C4-F2's rule, C1-F12), which sends it to the gate rather than a
+    deferral. Both are as rare here as there, and are left to the shared
+    rule's owner.

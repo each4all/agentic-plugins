@@ -172,6 +172,17 @@
       "requires": []
     },
     {
+      "id": "lib-continuation-level",
+      "source": "files/scripts/lib/continuation-level.mjs",
+      "dest": "scripts/lib/continuation-level.mjs",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "requires": []
+    },
+    {
       "id": "lib-direction-records",
       "source": "files/scripts/lib/direction-records.mjs",
       "dest": "scripts/lib/direction-records.mjs",

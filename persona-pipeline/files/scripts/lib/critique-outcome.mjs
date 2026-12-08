@@ -681,7 +681,7 @@ export function projectLedger(ledger, { entries, prior = null, round, atCap }) {
  * critique proceeds only on findings it can read.
  */
 export function capFindings({ findings = null, ledger = null, entries = null, protectedIds = [] } = {}) {
-  const unknown = (reason) => ({ known: false, reason, open_critical: null, open_major: null, protected: [] });
+  const unknown = (reason) => ({ known: false, reason, open_critical: null, open_major: null, critical: [], protected: [] });
   if (findings !== null) {
     const open = findings.findings.filter((f) => f.state === 'open');
     // An id an earlier critique protected (`protectedIds`, the record's
@@ -694,6 +694,7 @@ export function capFindings({ findings = null, ledger = null, entries = null, pr
       reason: 'findings',
       open_critical: open.filter((f) => f.severity === 'CRITICAL').length,
       open_major: open.filter((f) => f.severity === 'MAJOR').length,
+      critical: open.filter((f) => f.severity === 'CRITICAL').map((f) => f.id),
       // A flagged finding is protected whatever its severity: the gate fires
       // on a veto or a contested finding, not only a blocking one.
       protected: open.filter((f) => sticky.has(f.id) || PROTECTED_FLAGS.some((k) => f[k] === true)).map((f) => f.id),
@@ -716,6 +717,7 @@ export function capFindings({ findings = null, ledger = null, entries = null, pr
       reason: 'ledger',
       open_critical: open.filter((f) => f.severity === 'CRITICAL').length,
       open_major: open.filter((f) => f.severity === 'MAJOR').length,
+      critical: open.filter((f) => f.severity === 'CRITICAL').map((f) => f.id),
       protected: unresolved.filter((f) => f.veto === true || f.conflict === true || recurring.has(f.id)).map((f) => f.id),
     };
   }

@@ -751,8 +751,8 @@ export const MUTATIONS = [
     id: 'E14', tests: [T_SETTLE],
     prepare: (copy, tools) => canonicalDefect(copy, tools, {
       dest: 'scripts/peer-runner.mjs',
-      from: "  return { ...base, settlement, verdict: keptVerdict ?? verdict, ...(await cleanup()) };\n}",
-      to: "  return { ...base, settlement, verdict, ...(await cleanup()) };\n}",
+      from: "  return { ...base, settlement, verdict: keptVerdict ?? verdict, ...(interactiveRound === null ? {} : { interactive_round: interactiveRound }), ...(await cleanup()) };\n}",
+      to: "  return { ...base, settlement, verdict, ...(interactiveRound === null ? {} : { interactive_round: interactiveRound }), ...(await cleanup()) };\n}",
     }),
     killed_by: /two concurrent settles of a completed run report the verdict the workflow holds \(Review of code step 6\)$/,
     why: 'the settle that lost a race reports its own verdict, which the workflow does not hold',
@@ -782,8 +782,8 @@ export const MUTATIONS = [
     id: 'E17', tests: [T_SETTLE],
     prepare: (copy, tools) => canonicalDefect(copy, tools, {
       dest: 'scripts/state.mjs',
-      from: '    return { frontmatter, workflowPath, idempotentSkip: alreadyCommitted, kept };\n',
-      to: '    return { frontmatter, workflowPath, idempotentSkip: alreadyCommitted };\n',
+      from: '    return { frontmatter, workflowPath, idempotentSkip: alreadyCommitted, kept, interactiveRound };\n',
+      to: '    return { frontmatter, workflowPath, idempotentSkip: alreadyCommitted, interactiveRound };\n',
     }),
     killed_by: [/a repeated commit returns the entry already recorded, read under its lock \(re-review\)$/, /two concurrent settles of a completed run report the verdict the workflow holds \(Review of code step 6\)$/],
     why: 'the losing settle has no recorded verdict to report, so it reports its own again',

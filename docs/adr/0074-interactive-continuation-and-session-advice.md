@@ -299,10 +299,11 @@ re-checked by a later step; the others stay.
    Decision 2's rule at the cap: open MAJORs of no protected kind become
    known limits listed in the commit and the pull request; a CRITICAL, a
    recurring, peer-contested or veto finding sets `critique-cap`. This
-   needs an interactive round count and cap writer, which today exist
-   under autopilot only (new persisted state). The count is the record
+   needs an interactive round count and its cap writer (new persisted
+   state), which slice B1 builds beside the autopilot ones. The count is the record
    `critique_rounds_interactive`: when continuation was first on, the cap,
    and each counted attempt once, by its id. *Amended 2026-12-07 (the count): [history](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-07--the-continuation-records-r1-readers).*
+   *Amended 2026-12-08 (the count and writer built): [history](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-08--decision-4-item-1-the-count-and-writer-built-b1).*
 2. **Refine** keeps ADR-0073's two-pass budget, its reset rules, its
    final-pass grant and its `refine-cap` gate.
 3. **The chain as a whole** has a budget of continued steps per workflow,
@@ -702,3 +703,7 @@ The records behind this decision, in [the history file](history/0074-interactive
 - 2026-12-07, implementation note: [the setting and the land grant (S1-settings-grant)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-07--the-setting-and-the-land-grant-s1-settings-grant)
 - 2026-12-07, implementation note: [the session advice and its first writer (A1-session-advice)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-07--the-session-advice-and-its-first-writer-a1-session-advice)
 - 2026-12-07, implementation note: [the session field on every proposal (A2-session-field)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-07--the-session-field-on-every-proposal-a2-session-field)
+- 2026-12-07, implementation note: [the context sensor (A3-context-sensor)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-07--the-context-sensor-a3-context-sensor)
+- 2026-12-08, implementation note: [the direction approval and the within-direction mark (D1-direction-approval)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-08--the-direction-approval-and-the-within-direction-mark-d1-direction-approval)
+- 2026-12-08, amendment: [Decision 4, item 1: the count and writer built (B1)](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-08--decision-4-item-1-the-count-and-writer-built-b1)
+- 2026-12-08, implementation note: [the interactive critique cap (B1-critique-cap)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-08--the-interactive-critique-cap-b1-critique-cap)

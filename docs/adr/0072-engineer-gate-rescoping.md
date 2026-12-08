@@ -109,6 +109,19 @@ cap of 3 rounds. What changes is a critique at the cap that is not clean:
 
 Intervention 2 (`recurring-finding`) is unchanged by this decision.
 
+The same rule holds at the interactive critique cap of ADR-0074 Decision 4,
+item 1: in a workflow whose interactive continuation level is `local` or
+`land`, a critique at its third counted round (or at the limit a grant
+raised) defers its open MAJORs of no protected kind as known limits, which
+the commit body and the landing pull request list as above, and sets
+`critique-cap` for a CRITICAL, a recurring, a peer-contested or a veto
+finding. The owner's exit `--grant-critique-rounds` raises that cap. With
+the level `off`, an interactive critique counts no round, and no cap is set
+on a workflow that never counted one, as before; a count a workflow reached
+while the level was on still stands, and its gate still takes the grant.
+*Amended
+2026-12-08 (the interactive cap): [history](history/0072-engineer-gate-rescoping.md#amendment-2026-12-08--decision-2-at-the-interactive-cap-b1-critique-cap).*
+
 ### 3. Small changes to this repository take the native path by default
 
 AGENTS.md principle 4 is amended: the engineer and orchestrator plugins
@@ -166,8 +179,13 @@ and under this rule it would have taken the engineer path.
 **Neutral**:
 
 - The gates, their enum and the owner's exits keep their shape; only when
-  `low-confidence` and `critique-cap` fire changes. Interactive engineer use
-  is unaffected: both rules apply under an autopilot run only.
+  `low-confidence` and `critique-cap` fire changes. Decision 1 applies
+  under an autopilot run only; Decision 2 applies under an autopilot run
+  and, with interactive continuation on, at the interactive cap (ADR-0074
+  Decision 4, item 1). Interactive use with continuation off is unaffected,
+  but for a workflow whose interactive count reached its cap while it was
+  on.
+  *Amended 2026-12-08 (the interactive cap): [history](history/0072-engineer-gate-rescoping.md#amendment-2026-12-08--decision-2-at-the-interactive-cap-b1-critique-cap).*
 - Decisions 1 and 2 are code (the orchestrator driver, engineer `state.mjs`
   and the critique runbook), released as `fix` or `feat` of those packages
   after this ADR is accepted; Decision 3 is the text of AGENTS.md
@@ -191,4 +209,6 @@ and under this rule it would have taken the engineer path.
 
 ## History
 
-None yet.
+The records behind this decision, in [the history file](history/0072-engineer-gate-rescoping.md):
+
+- 2026-12-08, amendment: [Decision 2 at the interactive cap (B1-critique-cap)](history/0072-engineer-gate-rescoping.md#amendment-2026-12-08--decision-2-at-the-interactive-cap-b1-critique-cap)
