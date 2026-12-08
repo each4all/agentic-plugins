@@ -494,6 +494,15 @@ const AWAITING_OWNER_POINTER_RE = /^[A-Za-z0-9._/-]+#[A-Za-z0-9._/-]+$/;
 // cross-plugin import, ADR-0010 §5), held equal by
 // tests/plugin-shape/test-autopilot-enum-parity.mjs. Here it only tells a
 // command that the variable is ignored (autopilotMode).
+/**
+ * Whether the environment names an autopilot run in any form (any non-empty
+ * AGENTIC_AUTOPILOT): what the interactive continuation level is read with
+ * (resolveContinuationLevel's `autopilot`), so a malformed value reads off too.
+ */
+export function autopilotNamed(env = process.env) {
+  return typeof env?.AGENTIC_AUTOPILOT === 'string' && env.AGENTIC_AUTOPILOT !== '';
+}
+
 export function isAutopilotRun(env = process.env) {
   return /^autopilot-\d{8}T\d{6}Z-[0-9a-f]{6}$/.test(env?.AGENTIC_AUTOPILOT ?? '');
 }
@@ -974,7 +983,7 @@ export async function disposeInteractiveCap({
   }
   // The lock, the write and the ledger beside it all take the real path.
   workflowPath = real(workflowPath);
-  const level = await resolveLevel({ repoRoot: checkout, env });
+  const level = await resolveLevel({ repoRoot: checkout, autopilot: autopilotNamed(env), env });
   if (!continuationOn(level.level)) return { workflowPath, disposition: 'off', level: level.level, reason: level.reason ?? null };
   let parsed = null;
   if (findingsBytes !== undefined && findingsBytes !== null) {
