@@ -616,5 +616,82 @@ export function projectMacroContinuation(frontmatter) {
   };
 }
 
+// --- the interactive critique count (ADR-0074 Decision 4, item 1; B1) ----------
+//
+// `critique_rounds_interactive` counts the critiques a workflow settles while
+// continuation is on (the level is the writer's to resolve, before its lock):
+// each critique-phase review attempt that closes with a counting outcome, once,
+// by its id. `since` is when the first round was counted, and stays as it is
+// when continuation is turned off and on again; `limit` is the cap, which an
+// owner's grant raises. A record this version cannot read is never replaced
+// and reads as a stop (interactiveCapState). Pure: the caller writes the
+// returned scalar in its own locked write.
+
+export const INTERACTIVE_CRITIQUE_CAP_DEFAULT = 3;
+/**
+ * The highest interactive critique limit a grant may set: that many counted
+ * entries, each with an attempt id of the longest form (160 bytes) and its
+ * time, fit the record's size cap (DOCUMENT_MAX_BYTES) with room to spare
+ * (C1-F4: 100 did not).
+ */
+export const INTERACTIVE_CRITIQUE_LIMIT_MAX = 64;
+/** The review outcomes a counted round settles with (Decision 4, item 1). */
+export const COUNTING_OUTCOMES = Object.freeze(['passed', 'concerns', 'conflict']);
+
+/**
+ * Count one critique attempt: `{ state, raw, rounds, limit, diagnostic }`.
+ * `state` is `counted` (`raw` the new scalar), `replay` (the attempt is
+ * counted already), `past-cap` (the record is full: nothing is counted until
+ * a grant raises the limit) or `unreadable` (the record is kept as it is).
+ * `at` is the settle's time; one earlier than `since` (a clock that went back)
+ * is counted at `since`.
+ */
+export function countInteractiveRound(raw, { attempt, at, limit = INTERACTIVE_CRITIQUE_CAP_DEFAULT } = {}) {
+  if (!isAttemptId(attempt)) throw new ContinuationRecordError(`${CRITIQUE_ROUNDS_INTERACTIVE_KEY}: ${JSON.stringify(attempt)} is not an attempt id`);
+  if (!isRealInstant(at)) throw new ContinuationRecordError(`${CRITIQUE_ROUNDS_INTERACTIVE_KEY}: ${JSON.stringify(at)} is not a real UTC instant`);
+  const decoded = decodeDocument(CRITIQUE_ROUNDS_INTERACTIVE_KEY, raw);
+  if (decoded.state === 'unreadable') return { state: 'unreadable', raw, rounds: null, limit: null, diagnostic: decoded.diagnostic };
+  const doc = decoded.doc ?? { v: CONTINUATION_VERSION, since: at, limit, counted: [] };
+  const rounds = doc.counted.length;
+  if (doc.counted.some((r) => r.attempt === attempt)) return { state: 'replay', raw, rounds, limit: doc.limit, diagnostic: null };
+  if (rounds >= doc.limit) return { state: 'past-cap', raw, rounds, limit: doc.limit, diagnostic: null };
+  const when = Date.parse(at) < Date.parse(doc.since) ? doc.since : at;
+  const next = { ...doc, counted: [...doc.counted, { attempt, at: when }] };
+  return { state: 'counted', raw: encodeDocument(CRITIQUE_ROUNDS_INTERACTIVE_KEY, next), rounds: rounds + 1, limit: doc.limit, diagnostic: null };
+}
+
+/**
+ * Where a workflow stands against its interactive critique cap:
+ * `{ state, rounds, limit, at_cap, counted, since, diagnostic }`. `absent`
+ * has counted nothing (the default limit); `current` is the record's; an
+ * `unreadable` record is a stop (`at_cap` true, no count), never a pass.
+ */
+export function interactiveCapState(frontmatter) {
+  const d = decodeDocument(CRITIQUE_ROUNDS_INTERACTIVE_KEY, (frontmatter ?? {})[CRITIQUE_ROUNDS_INTERACTIVE_KEY]);
+  if (d.state === 'unreadable') return { state: 'unreadable', rounds: null, limit: null, at_cap: true, counted: [], since: null, diagnostic: d.diagnostic };
+  if (d.state === 'absent') return { state: 'absent', rounds: 0, limit: INTERACTIVE_CRITIQUE_CAP_DEFAULT, at_cap: false, counted: [], since: null, diagnostic: null };
+  const rounds = d.doc.counted.length;
+  return { state: 'current', rounds, limit: d.doc.limit, at_cap: rounds >= d.doc.limit, counted: d.doc.counted.map((r) => r.attempt), since: d.doc.since, diagnostic: null };
+}
+
+/**
+ * The owner's grant of `grant` further rounds on a readable record: the limit
+ * becomes the rounds counted plus the grant, never lower than it was. Returns
+ * the new scalar; throws on a record that is absent or cannot be read.
+ */
+export function grantInteractiveRounds(raw, grant) {
+  if (!isPositive(grant)) throw new ContinuationRecordError(`the critique rounds a grant adds are a whole number of one or more (got ${JSON.stringify(grant)})`);
+  const d = decodeDocument(CRITIQUE_ROUNDS_INTERACTIVE_KEY, raw);
+  if (d.state !== 'ok') throw new ContinuationRecordError(`${CRITIQUE_ROUNDS_INTERACTIVE_KEY}: no readable count to grant rounds on (${d.diagnostic ?? d.state})`);
+  const limit = Math.max(d.doc.limit, d.doc.counted.length + grant);
+  // Every counted attempt id is kept in the record, under the document size
+  // cap: a limit past INTERACTIVE_CRITIQUE_LIMIT_MAX would fail a later
+  // count's write.
+  if (limit > INTERACTIVE_CRITIQUE_LIMIT_MAX) {
+    throw new ContinuationRecordError(`${CRITIQUE_ROUNDS_INTERACTIVE_KEY}: a grant past ${INTERACTIVE_CRITIQUE_LIMIT_MAX} interactive critique rounds is refused (the limit would be ${limit})`);
+  }
+  return encodeDocument(CRITIQUE_ROUNDS_INTERACTIVE_KEY, { ...d.doc, limit });
+}
+
 /** sha256 hex of a text, the digest form every record uses. */
 export const sha256Hex = (text) => createHash('sha256').update(text).digest('hex');
