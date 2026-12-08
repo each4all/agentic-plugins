@@ -1922,6 +1922,18 @@ Output the comparison and one of:
   `decide-conflict` gate, so record the selection with the Owner selection
   step above.
 
+**Direction approval** (ADR-0074 Decision 3, item 2; whether interactive
+continuation is on or not). When you ask the owner to approve the
+recommended direction, show it together with the outline of the plan it leads
+to, ask one question, and record the answer: follow "Record the owner's
+approval" in `core/skills/_shared/references/direction-approval.md`, after
+Phase 2's finalize (its `Phase 1: Decide (synthesized)` note is what the
+approval is bound to). On the conflict path, show the outline of each option
+with the options themselves: the owner's selection is the one answer, and
+the approval is recorded after the Owner selection step's block. Under an
+autopilot run no approval is recorded (the write refuses): the owner
+approves a direction.
+
 Then emit the **Active Next-Action Proposal** the phase note above carries
 (per `core/skills/_shared/references/entry-routing-contract.md`
 § Active Next-Action Proposal), instead of a fixed next verb.

@@ -1354,6 +1354,19 @@ Output the artifact (plan or change set) and one of:
   significant gaps or ordering issues that warrant user input
   before proceeding.
 
+**Within direction** (`--profile=plan` only; ADR-0074 Decision 3, item 2;
+whether interactive continuation is on or not). After Phase 2's finalize (its
+`Phase 1: Compose (synthesized)` note is the plan the mark is bound to),
+judge the plan against the approved direction and record it: follow "Record
+the plan's mark" in `core/skills/_shared/references/direction-approval.md`.
+`HIGH` only when no finding the plan took in changes the direction and no
+deliverable is added or dropped; `MEDIUM` when it stays within the
+direction otherwise; no mark (`NONE`) when the owner must decide. With no
+direction approval recorded the block writes nothing. The mark does not lift
+the plan approval today. The plan note holds no line beginning `### Phase `
+(write the plan's phases as `####` or a list): such a line ends the note the
+mark is bound to.
+
 Then emit the **Active Next-Action Proposal** the phase note above carries
 (per `core/skills/_shared/references/entry-routing-contract.md`
 § Active Next-Action Proposal), instead of a fixed next verb.
