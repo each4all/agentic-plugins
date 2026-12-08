@@ -1014,9 +1014,13 @@ describe('plugins/engineer — hand-written workflow writes, run in a fresh shel
     const blockOf = (heading) => {
       const at = text.indexOf(heading);
       ok(at >= 0, heading);
-      const section = text.slice(at, text.indexOf('\n## ', at + heading.length));
+      // The hand-written block: a generated region's blocks (Phase 1's and
+      // Phase 3's notes, ADR-0074 Decision 3, item 2) are held by their own
+      // region contracts.
+      const section = text.slice(at, text.indexOf('\n## ', at + heading.length))
+        .replace(/<!-- pipeline:begin ([\w-]+) -->[\s\S]*?<!-- pipeline:end \1 -->/g, '');
       const found = bashBlocks(section);
-      strictEqual(found.length, 1, `one block under ${heading}`);
+      strictEqual(found.length, 1, `one hand-written block under ${heading}`);
       return found[0];
     };
     for (const shell of SHELLS) {

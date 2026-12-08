@@ -356,6 +356,8 @@ describe('reference contracts: which personas each reference holds generated reg
       [PROTOCOL]: ['designer', 'engineer', 'founder'],
       [HANDOFF]: ['designer', 'engineer', 'founder'],
       [FINALIZE]: ['designer', 'engineer', 'founder'],
+      // ADR-0074 Decision 3, item 2 — the direction approval is engineer's.
+      'core/skills/_shared/references/direction-approval.md': ['engineer'],
       'core/skills/investigate/references/business-brief-ensemble.md': ['founder'],
       'core/skills/investigate/references/business-brief-spec.md': ['founder'],
       'core/skills/investigate/references/cited-brief-ensemble.md': ['engineer'],

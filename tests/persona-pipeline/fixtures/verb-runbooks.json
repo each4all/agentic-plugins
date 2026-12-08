@@ -9856,6 +9856,122 @@
       "from": "- next_command:          <exact next step: /founder:<verb> … or $founder:<verb> for a verb; the owner's save and commit for commit; none for done; the owner's decision otherwise>\n",
       "to": "- next_command:          <exact next step: /founder:<verb> … or $founder:<verb> for a verb; the owner's save and commit for commit; none for done; the owner's decision otherwise>\n- session:               <in this note: \"live — printed at completion, not recorded (ADR-0074 Decision 6, item 5)\"; in the completion output: same | new | either — the reason, as state.mjs session-advice prints it (entry-routing-contract.md § Session advice)>\n                         new session: <in this note: \"printed with it\"; in the completion output: the command a new session types to take the step, or \"none: <why>\">\n",
       "why": "ADR-0074 Decision 6, item 1 (A2): the proposal's seventh field, session, and its new session: line; a phase note records it as live, never the advice (item 5)"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#4",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "find-active",
+        "args": [
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 3, item 2 (D1): Phase 1 records the decide result under its fixed label, 'Phase 1: Decide (synthesized)', the note the direction approval is bound to; its block finds the workflow itself (a fresh shell)"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#4",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "append",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--current-phase",
+            "phase-1-brainstorm-decide"
+          ],
+          [
+            "--phase-label",
+            "Phase 1: Decide (synthesized)"
+          ],
+          [
+            "--phase-note-file",
+            "<directory from step 1>/note.md"
+          ],
+          [
+            "--event",
+            "updated"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 3, item 2 (D1): Phase 1 records the decide result under its fixed label, 'Phase 1: Decide (synthesized)', the note the direction approval is bound to; its block finds the workflow itself (a fresh shell)"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#8",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "find-active",
+        "args": [
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 3, item 2 (D1): Phase 3 records the final plan under its fixed label, 'Phase 3: Plan (synthesized)', the note the within-direction mark is bound to; its block finds the workflow itself (a fresh shell)"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#7",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "append",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--current-phase",
+            "phase-3-verify"
+          ],
+          [
+            "--phase-label",
+            "Phase 3: Plan (synthesized)"
+          ],
+          [
+            "--phase-note-file",
+            "<directory from step 1>/note.md"
+          ],
+          [
+            "--event",
+            "updated"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 3, item 2 (D1): Phase 3 records the final plan under its fixed label, 'Phase 3: Plan (synthesized)', the note the within-direction mark is bound to; its block finds the workflow itself (a fresh shell)"
     }
   ],
   "runbooks": {
