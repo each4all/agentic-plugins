@@ -225,6 +225,17 @@ it writes in the workflow's `commit_manifest` for the commit. When invoked
 standalone, no workflow file write occurs.
 <!-- pipeline:end compose-state-write -->
 
+### Within direction (`plan` profile — ADR-0074 Decision 3, item 2)
+
+After the `/engineer:compose --profile=plan` command's finalize, the plan is
+judged against the approved direction and a typed mark recorded, whether
+interactive continuation is on or not: `HIGH` only when no finding the plan
+took in changes the direction and no deliverable is added or dropped,
+`MEDIUM` otherwise within the direction, none when the owner must decide
+(`../_shared/references/direction-approval.md` § Record the plan's mark).
+With no direction approval recorded nothing is written. A direct
+`$engineer:compose` mention writes no workflow state, so it records no mark.
+
 ### Layer 2 commit-manifest recording (`code` profile only, command-mode only — ADR-0028 §Layer-2)
 
 When this skill runs in `code` profile **and** is invoked as a sub-step

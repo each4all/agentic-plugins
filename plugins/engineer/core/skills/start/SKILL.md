@@ -398,6 +398,21 @@ the always-max policy (ADR-0020 §Sub-decision 3) — never ask whether
 to invoke the peer; the verb skills' own ensemble protocol handles
 launch-and-collect automatically.
 
+Once decide converges, record the decide result as the note labelled
+`Phase 1: Decide (synthesized)`, then show the owner the direction together
+with the outline of the plan it leads to and ask one question: one answer
+approves both. Record it as a typed direction approval bound to that note,
+whether interactive continuation is on or not (ADR-0074 Decision 3, item 2;
+the `/engineer:start` command's Phase 1 blocks and
+`../_shared/references/direction-approval.md`; on Codex, the same
+`state.mjs` calls inline with `<plugin-root>` and `--host codex`, through
+the blocks of the command and the reference, their directory steps included,
+the note and the answer written with the file tool (ADR-0059): `append --phase-label 'Phase 1: Decide (synthesized)'
+--phase-note-file`, then `direction-context` into `context.json`, then
+`direction-approve --context-file`). After a `decide-conflict` selection the selection is the
+one answer, recorded the same way. Founder's and designer's direction
+approvals are unchanged.
+
 **Do not proceed to Phase 2 until the user approves a direction.**
 
 ### Phase 2 — Explore codebase (investigate --profile=analysis)
@@ -428,6 +443,17 @@ surface this to the user — *"This feature reads as multi-deliverable.
 `engineer:start` is single-pass only. Consider aborting and restarting
 with `/orchestrator:plan` (Claude) or the orchestrator persona's
 equivalent."* The user may abort or proceed in single-pass.
+
+Once the plan-verify has settled and its findings are taken in, record the
+final plan as the note labelled `Phase 3: Plan (synthesized)` and record
+the typed "within direction" mark: `HIGH` only when no finding taken in
+changes the direction and no deliverable is added or dropped, `MEDIUM`
+otherwise within the direction, none when the owner must decide (the
+command's Phase 3 blocks; `../_shared/references/direction-approval.md`;
+on Codex, the same calls inline through those blocks, as in Phase 1:
+`append --phase-label 'Phase 3: Plan (synthesized)' --phase-note-file`,
+`direction-context` into a fresh `context.json`, then `direction-mark --confidence HIGH|MEDIUM|NONE
+--context-file`). The mark does not lift the plan approval today.
 
 **Do not proceed to Phase 4 until the user approves the plan.**
 

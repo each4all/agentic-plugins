@@ -557,6 +557,17 @@ command, the invoking command writes the decision (`chosen`,
 
 When invoked standalone, no workflow file write occurs.
 
+### Direction approval (ADR-0074 Decision 3, item 2)
+
+Where the owner approves a direction (`/engineer:start` Phase 1, a
+standalone `/engineer:decide` command), show the direction together with the
+outline of the plan it leads to, and ask one question: one answer approves
+both. The command records it as a typed direction approval bound to the
+decide result, whether interactive continuation is on or not
+(`../_shared/references/direction-approval.md` § Record the owner's
+approval). A direct `$engineer:decide` mention writes no workflow state, so
+it records none (honest scope, ADR-0001 §5).
+
 ---
 
 ## Completion — Active Next-Action Proposal
