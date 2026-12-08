@@ -38,7 +38,9 @@ import {
   ENSEMBLE_RESULTS_RETENTION_CAP,
   assertWorkflowWritable,
   commitEnsemble,
+  currentGitBranch,
   LANE_WRITER_REFUSED,
+  listWorkflowFiles,
   parseWorkflowFile,
   readTextArgumentFile,
   recordPendingEnsemble,
@@ -47,6 +49,8 @@ import {
   workflowStorage,
 } from './state.mjs';
 import { NO_RUN_REASONS, isReviewType, outcomeOf, treeOf } from './lib/review-attempts.mjs';
+import { COUNTING_OUTCOMES } from './lib/continuation-records.mjs';
+import { resolveContinuationLevel } from './lib/continuation-level.mjs';
 import { bindingOfRun, captureIdentity, macroBranchOf, parseSubject } from './lib/change-identity.mjs';
 import { absorbOutputErrors, exitAfterFlush, isCliEntry } from './lib/cli-entry.mjs';
 import { withEvidenceBoundaryBytes } from './lib/evidence-boundary.mjs';
@@ -270,6 +274,29 @@ async function findPeerRunPaths(repoRoot, runId, workflowPath) {
 export async function peerRunLedgerFound({ repoRoot = process.cwd(), runId, workflowPath } = {}) {
   if (typeof runId !== 'string' || !/^[A-Za-z0-9._:-]+$/.test(runId) || runId.includes('..')) return false;
   return (await findPeerRunPaths(repoRoot, runId, workflowPath)).length > 0;
+}
+
+// Whether the checkout `repoRoot` is the workflow `wf`'s own: its workflow
+// homes hold it (state.mjs listWorkflowFiles), and it has the workflow's
+// branch checked out, since linked worktrees share the default state root and
+// each sees every workflow there (refine-verify of C1-F3). Only that
+// checkout's continuation level counts a round for it, as the cap writer
+// checks the same two. A read that fails holds nothing.
+async function holdsWorkflow(repoRoot, wf) {
+  if (typeof repoRoot !== 'string' || repoRoot === '') return false;
+  const checkout = resolve(repoRoot);
+  try {
+    // Compared as real paths: a link's spelling of either names the same
+    // file. A listed file is taken where it lies, never through a link of its
+    // own, so a link in this checkout's home to another's workflow holds nothing.
+    const real = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+    const target = real(wf);
+    if (!(await listWorkflowFiles(checkout)).some((f) => join(real(dirname(resolve(f))), basename(f)) === target)) return false;
+    const expected = parseWorkflowFile(await readFile(wf, 'utf8')).frontmatter.git_baseline?.branch;
+    return { onBranch: () => typeof expected !== 'string' || expected === '' || currentGitBranch(checkout) === expected };
+  } catch {
+    return false;
+  }
 }
 
 // C1-F1 — the ledger paths settle reads for run `runId` of a workflow (its
@@ -2806,6 +2833,10 @@ async function settleEnsembleInCheckout({
   now = new Date(),
   // C181 — the ender of this call's scope step (a test passes its own).
   scopeEnder = createScopeEnder(),
+  // ADR-0074 Decision 4, item 1 — the interactive_continue level's resolver
+  // (lib/continuation-level.mjs; a test passes its own), asked only for a
+  // critique review whose synthesis counts a round.
+  resolveLevel = resolveContinuationLevel,
 } = {}) {
   for (const [flag, value] of [['--workflow-path', workflowPath], ['--phase', phase]]) {
     if (typeof value !== 'string' || value.length === 0) throw new Error(`settle: ${flag} is required`);
@@ -2834,9 +2865,12 @@ async function settleEnsembleInCheckout({
   // A concurrent settle that won is reported with the verdict the workflow
   // holds, never this call's (PC2b Review of code step 6).
   let keptVerdict = null;
-  const commit = async (fields, review = null) => {
-    const { idempotentSkip, kept } = await commitEnsemble({
+  let interactiveRound = null;
+  const commit = async (fields, review = null, continuationLevel = 'off') => {
+    const { idempotentSkip, kept, interactiveRound: round } = await commitEnsemble({
       review,
+      continuationLevel,
+      continuationCheckout: continuationLevel === 'off' ? null : resolve(repoRoot),
       workflowPath: wf,
       run_id: runId,
       phase,
@@ -2845,6 +2879,7 @@ async function settleEnsembleInCheckout({
       env,
       ...fields,
     });
+    interactiveRound = round ?? null;
     if (!idempotentSkip) return 'committed';
     // Read under the commit's lock: the workflow may be archived right after.
     keptVerdict = kept?.verdict ?? null;
@@ -2957,11 +2992,24 @@ async function settleEnsembleInCheckout({
   if (typeof verdict !== 'string' || verdict.trim() === '') refuse(`run ${runId} completed: settle needs the synthesis --verdict`);
   if (verdict === SETTLE_FAILED_VERDICT) refuse(`run ${runId} completed: '${SETTLE_FAILED_VERDICT}' is reserved for a run that failed`);
   if (typeof summary !== 'string' || summary.trim() === '') refuse(`run ${runId} completed: settle needs the synthesis --summary`);
+  const review = reviewOf({ status: 'completed', verdict });
+  // ADR-0074 Decision 4, item 1 — a critique review whose synthesis counts a
+  // round reads the continuation level of the workflow's own checkout before
+  // the commit's lock; the commit counts it once, on the attempt's close, with
+  // the level on. A checkout whose workflow homes do not hold this workflow (a
+  // settle run from another worktree, or a linked worktree on another
+  // branch) decides nothing for it: off (C1-F3).
+  const counts = phase === 'critique' && isReviewType(handle.ensemble_type) && COUNTING_OUTCOMES.includes(review.outcome);
+  const own = counts ? await holdsWorkflow(repoRoot, wf) : false;
+  // The commit checks the branch again under its lock (continuationCheckout),
+  // so a checkout that switched branch since counts nothing.
+  const level = own && own.onBranch() ? (await resolveLevel({ repoRoot: resolve(repoRoot), env })).level : 'off';
   const settlement = await commit(
     { ensemble_type: handle.ensemble_type, verdict, summary: singleLineSummary(summary) },
-    reviewOf({ status: 'completed', verdict }),
+    review,
+    level,
   );
-  return { ...base, settlement, verdict: keptVerdict ?? verdict, ...(await cleanup()) };
+  return { ...base, settlement, verdict: keptVerdict ?? verdict, ...(interactiveRound === null ? {} : { interactive_round: interactiveRound }), ...(await cleanup()) };
 }
 
 // C163 A1a — a review that launched no run: its attempt, closed with the

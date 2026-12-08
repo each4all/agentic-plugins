@@ -87,6 +87,7 @@ for (const persona of personasFor('scripts/lib/review-scope.mjs')) {
       // What the decision reads: the CRITICAL and the three protected left open.
       const cap = CO.capFindings({ ledger: two.ledger, entries });
       deepStrictEqual([cap.known, cap.open_critical, cap.open_major, cap.protected.sort()], [true, 1, 3, ['G1-F5', 'G1-F6', 'G1-F7']]);
+      strictEqual(cap.critical.length, 1, 'the open CRITICAL is named by its id');
     });
 
     it('a deferral at the cap survives a critique run that recorded no outcome: a later close carries it as deferred at the cap', () => {
@@ -185,7 +186,7 @@ for (const persona of personasFor('scripts/lib/review-scope.mjs')) {
         { id: 'C3-F4', severity: 'MINOR', state: 'open', veto: true },
       ] }));
       // A flagged finding is protected whatever its severity (the MINOR veto).
-      deepStrictEqual(CO.capFindings({ findings: parsed }), { known: true, reason: 'findings', open_critical: 1, open_major: 1, protected: ['C3-F1', 'C3-F4'] });
+      deepStrictEqual(CO.capFindings({ findings: parsed }), { known: true, reason: 'findings', open_critical: 1, open_major: 1, critical: ['C3-F3'], protected: ['C3-F1', 'C3-F4'] });
       const one = critique(RS.emptyLedger('wf'), [NEW('MAJOR')]);
       strictEqual(CO.capFindings({ ledger: one.ledger, entries: 99 }).known, false);
       // A deferral whose limit the outcome cannot hold is unknown here, as the

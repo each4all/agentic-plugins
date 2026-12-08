@@ -458,10 +458,14 @@ for (const persona of personasFor('scripts/state.mjs')) {
     });
 
     for (const [gate, capability] of [['staging-set', 'commit_surface'], ['pr-handling', 'dispatch_target'], ['critique-cap', 'dispatch_target']].filter(([, cap]) => !CAPS[cap])) {
+      // critique-cap stands with dispatch_target off only on an interactive
+      // count at its cap (ADR-0074 Decision 4, item 1); this workflow has none.
       it(`${gate} is refused, naming ${capability} — by the CLI, by finish-verb and by the programmatic path`, async () => {
         await withFile(async (filePath) => {
           const before = await readFile(filePath, 'utf8');
-          const message = new RegExp(`cannot set the owner gate ${gate}: it belongs to ${capability}`);
+          const message = new RegExp(gate === 'critique-cap'
+            ? `cannot set the owner gate ${gate} here: it belongs to ${capability}, which \\w+ has off, and this workflow's interactive critique count has not reached its cap`
+            : `cannot set the owner gate ${gate}: it belongs to ${capability}`);
           const r = cli(['awaiting-owner-set', '--workflow-path', filePath, '--host', 'claude', '--gate', gate, '--anchor', 'x']);
           strictEqual(r.status, 1);
           ok(message.test(r.stderr), r.stderr);

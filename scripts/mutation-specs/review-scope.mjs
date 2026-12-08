@@ -574,17 +574,17 @@ export const MUTATIONS = [
   // ── K: the cap decision on findings (ADR-0072 Decision 2) ─────────────────
   {
     id: 'K12', tests: CD,
-    prepare: every(STATE, '  if (findings.open_critical > 0 || findings.protected.length > 0) {', '  if (findings.open_critical > 0) {'),
+    prepare: every(STATE, "  if (findings.open_critical > 0 || findings.protected.length > 0) return { kind: 'gate',", "  if (findings.open_critical > 0) return { kind: 'gate',"),
     why: 'a recurring, peer-contested or veto finding left open at the cap is let through to commit instead of the critique-cap gate',
   },
   {
     id: 'K13', tests: CD,
-    prepare: every(STATE, '  if (findings.open_major > 0) {', '  if (false) {'),
+    prepare: every(STATE, "  if (findings.open_major > 0) return { kind: 'defer',", "  if (false) return { kind: 'defer',"),
     why: 'a MAJOR left open and undeferred at the cap is committed with no known limit recorded',
   },
   {
     id: 'K14', tests: CD,
-    prepare: every(STATE, '  if (!findings.known) {', '  if (false) {'),
+    prepare: every(STATE, "  if (!findings.known) return { kind: 'unknown', reason: findings.reason };\n", ''),
     why: 'a critique at the cap whose findings cannot be read ends the loop as if it were clean',
   },
   {

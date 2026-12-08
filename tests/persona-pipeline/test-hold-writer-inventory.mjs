@@ -441,6 +441,8 @@ const LOCK_SITES = {
   setAwaitingOwner: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   directionApprove: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   directionMark: { calls: 1, writers: ['LANE_WRITERS.plain'] },
+  // ADR-0074 Decision 4, item 1 — the interactive critique cap's disposition.
+  disposeInteractiveCap: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   clearAwaitingOwner: { calls: 1, writers: ['writerOf(operation)'] },
   recordVerifyRequest: { calls: 1, writers: ['writerOf(operation)'] },
   verifyWrite: { calls: 1, writers: ['=LANE_WRITERS.job', 'writer'] },
@@ -472,6 +474,8 @@ const WRITER_SUBCOMMANDS = [
   'review-attempt-supersede', 'review-accept', 'review-binding-accept', 'review-binding-record', 'refine-run',
   // ADR-0074 Decision 3, item 2 — the direction records (commit_surface).
   'direction-approve', 'direction-mark',
+  // ADR-0074 Decision 4, item 1 — ADR-0072 Decision 2 at the interactive cap.
+  'critique-cap-dispose',
 ];
 const READER_SUBCOMMANDS = [
   'find-active', 'resolve-workflow', 'list-workflows', 'dispatch-selection', 'read', 'review-status', 'ensemble-verdict',
@@ -492,7 +496,7 @@ const READER_SUBCOMMANDS = [
 // them is a function above, so its class is there.
 const IMPORTS = {
   'scripts/dispatch-peer.mjs': ['LANE_WRITER_REFUSED', 'recordPendingEnsemble'],
-  'scripts/peer-runner.mjs': ['ENSEMBLE_RESULTS_RETENTION_CAP', 'LANE_WRITER_REFUSED', 'assertWorkflowWritable', 'commitEnsemble', 'parseWorkflowFile', 'readTextArgumentFile', 'recordPendingEnsemble', 'recordReviewAttempt', 'resolveWorkflowStorage', 'workflowStorage'],
+  'scripts/peer-runner.mjs': ['ENSEMBLE_RESULTS_RETENTION_CAP', 'LANE_WRITER_REFUSED', 'assertWorkflowWritable', 'commitEnsemble', 'currentGitBranch', 'listWorkflowFiles', 'parseWorkflowFile', 'readTextArgumentFile', 'recordPendingEnsemble', 'recordReviewAttempt', 'resolveWorkflowStorage', 'workflowStorage'],
   'scripts/phase7-commit.mjs': ['appendPhase', 'archiveWorkflow', 'autopilotMode', 'beginCommit', 'clearParentWritebackMarker', 'endChildOperation', 'manifestPathsOf', 'noActiveChildrenCheck', 'noPendingEnsembleCheck', 'parseWorkflowFile', 'readCritiqueOutcome', 'readTextArgumentFile', 'recordCommittedComparison', 'reviewBindingCheck', 'reviewBindingHoldText', 'reviewGateCheck', 'reviewHoldText', 'setParentWritebackMarker', 'setTerminal'],
   'scripts/session-handoff.mjs': ['branchTip', 'checkedOutBranch', 'continuationProjection', 'currentGitBranch', 'findActiveWorkflowByBranch', 'legacyStateDirRel', 'readWorkflow', 'terminalPhases', 'workflowDir', 'workflowStateRoot'],
   'scripts/stop-archive.mjs': ['archiveWorkflow', 'branchRefState', 'branchTip', 'checkedOutBranch', 'closeArchivedCommit', 'descendsFrom', 'laneWriterRefusal', 'listWorkflowFilesAllHomes', 'noActiveChildrenCheck', 'parseWorkflowFile', 'snapshot', 'sweepLeavesChild', 'terminalMarkerCheck', 'terminalPhaseCheck'],
@@ -506,7 +510,7 @@ const IMPORTS = {
 
 // Every mention of withFileLock in state.mjs: its definition, the calls above
 // and the comments and messages that name it.
-const WITH_FILE_LOCK_MENTIONS = 66;
+const WITH_FILE_LOCK_MENTIONS = 67;
 
 const FUNCTION_RE = /^(?:export )?(?:async )?function (\w+)/gm;
 
