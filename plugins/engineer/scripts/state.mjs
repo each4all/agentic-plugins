@@ -137,6 +137,8 @@ import {
 import {
   CONTINUATION_DOCUMENT_KEYS,
   CONTINUATION_VERSION,
+  COUNTING_OUTCOMES,
+  CRITIQUE_ROUNDS_INTERACTIVE_KEY,
   DIRECTION_APPROVAL_KEY,
   NEXT_STEP_COMPANION_KEYS,
   NEXT_STEP_DETAIL_KEY,
@@ -145,9 +147,13 @@ import {
   REVISION_KEY,
   WITHIN_CONFIDENCES,
   WITHIN_DIRECTION_KEY,
+  ContinuationRecordError,
+  countInteractiveRound,
   currentNextStep,
   decodeDocument,
   encodeDocument,
+  grantInteractiveRounds,
+  interactiveCapState,
   projectContinuation,
   sha256Hex,
   validateNextStepSession,
@@ -162,6 +168,7 @@ import {
   planBinding,
   planVerifyState,
 } from './lib/direction-records.mjs';
+import { continuationOn, resolveContinuationLevel } from './lib/continuation-level.mjs';
 import { sessionAdvice, sessionAdviceFromInput } from './lib/session-advice.mjs';
 import {
   HOLD_PERSONA_CAPABILITY,
@@ -645,6 +652,26 @@ function continuesCritiqueLoop(nextStep, verifyRequest) {
   return step?.kind === 'verb';
 }
 
+/**
+ * ADR-0072 Decision 2 — what the findings at the cap decide, the one rule the
+ * autopilot refusal (critiqueCapRefusal) and the interactive disposition
+ * (critique-cap-dispose, ADR-0074 Decision 4, item 1) share: `unjudged` (no
+ * findings were read), `vouches-nothing` (the attempt reviewed nothing a
+ * record vouches for), `run-pending` (the run's outcome is not known yet),
+ * `unknown` (no findings it can read), `gate` (a CRITICAL or a protected
+ * finding is open, which only the owner's critique-cap gate ends), `defer`
+ * (a MAJOR is still open, deferred at the cap first) or `proceed`.
+ */
+export function capFindingsDecision(findings) {
+  if (findings === undefined) return { kind: 'unjudged' };
+  if (!findings.known && (findings.reason === 'outcome-unreviewed' || findings.reason === 'outcome-peer-failed')) return { kind: 'vouches-nothing', reason: findings.reason };
+  if (!findings.known && (findings.reason === 'run-not-ended' || findings.reason === 'run-unreadable')) return { kind: 'run-pending', reason: findings.reason };
+  if (!findings.known) return { kind: 'unknown', reason: findings.reason };
+  if (findings.open_critical > 0 || findings.protected.length > 0) return { kind: 'gate', open_critical: findings.open_critical, protected: findings.protected };
+  if (findings.open_major > 0) return { kind: 'defer', open_major: findings.open_major };
+  return { kind: 'proceed' };
+}
+
 const CAP_EXITS = 'End it with the owner gate critique-cap (OWNER_GATE=critique-cap, the next step owner-decision), ' +
   'or, when no CRITICAL, recurring, peer-contested or veto finding is open, defer every open MAJOR as a known limit at the cap ' +
   'and end with commit (ADR-0072 Decision 2, C176)';
@@ -676,9 +703,10 @@ export function critiqueCapRefusal(frontmatter, body, { nextStep, verifyRequest,
     const step = nextStep.kind === 'verify' ? `verify, then ${verifyRequest.on_pass.verb}` : nextStep.verb;
     return `refused under autopilot: ${where}, and its next step (${step}) would start another round. ${CAP_EXITS}`;
   }
-  if (findings === undefined) return null;
+  const decision = capFindingsDecision(findings);
+  if (decision.kind === 'unjudged') return null;
   const step = nextStep.kind === 'verify' ? `verify, then ${verifyRequest?.on_pass?.kind}` : nextStep.kind;
-  if (!findings.known && (findings.reason === 'outcome-unreviewed' || findings.reason === 'outcome-peer-failed')) {
+  if (decision.kind === 'vouches-nothing') {
     // C2-F2 — no deferral makes such an attempt end the loop: it reviewed
     // nothing a record vouches for, whatever the findings file says.
     const failed = findings.reason === 'outcome-peer-failed';
@@ -692,16 +720,16 @@ export function critiqueCapRefusal(frontmatter, body, { nextStep, verifyRequest,
       '(for a document, run critique-scope again before the dispatch and critique-close on the new generation after it) ' +
       '(ADR-0072 Decision 2, C176)';
   }
-  if (!findings.known && (findings.reason === 'run-not-ended' || findings.reason === 'run-unreadable')) {
+  if (decision.kind === 'run-pending') {
     return `refused under autopilot: ${where}, and the peer run this block settles ${findings.reason === 'run-not-ended' ? 'has not ended' : 'has a handle that cannot be read as its own'} ` +
       `(${findings.reason}), so its outcome is not known yet: collect the run first (its notification, or peer-runner.mjs status), then run this block again (ADR-0072 Decision 2, C176)`;
   }
-  if (!findings.known) {
+  if (decision.kind === 'unknown') {
     return `refused under autopilot: ${where}, and its next step (${step}) ends the loop with no findings it can read ` +
       `(${findings.reason}: the critique-findings.json a code deliverable's finalize writes, or the review ledger this critique closed). ` +
       `At the cap a critique ends the loop only on recorded findings. ${CAP_EXITS}`;
   }
-  if (findings.open_critical > 0 || findings.protected.length > 0) {
+  if (decision.kind === 'gate') {
     const what = [
       ...(findings.open_critical > 0 ? [`${findings.open_critical} CRITICAL`] : []),
       ...(findings.protected.length > 0 ? [`protected ${findings.protected.join(', ')} (recurring, peer-contested or veto)`] : []),
@@ -710,7 +738,7 @@ export function critiqueCapRefusal(frontmatter, body, { nextStep, verifyRequest,
       'end it with the owner gate critique-cap (OWNER_GATE=critique-cap, the next step owner-decision), whose exits are the owner\'s ' +
       '(--grant-critique-rounds, or acceptance as known limits) (ADR-0072 Decision 2, item 2)';
   }
-  if (findings.open_major > 0) {
+  if (decision.kind === 'defer') {
     return `refused under autopilot: ${where}, and ${findings.open_major} MAJOR finding(s) are still open: at the cap every open MAJOR ` +
       'is deferred as a known limit, whatever its path, with its severity kept (state deferred with its one-line limit in ' +
       'critique-findings.json and under ### Known limits (deferred) in the note; for a document, critique-close at the cap defers them ' +
@@ -842,11 +870,325 @@ export async function critiqueCapCheck({ workflowPath, host = 'claude', nextStep
     }
   }
   const refusal = nextStep === undefined ? null : critiqueCapRefusal(frontmatter, body, { nextStep, verifyRequest, autopilot, assumeCounted: true, findings });
+  // ADR-0074 Decision 4, item 1 — the interactive count as it stands, which
+  // a continuation check reads (an unreadable count reads at_cap, a stop).
+  const interactive = interactiveCapState(frontmatter);
   return {
     rounds: r.rounds, rounds_after: r.rounds_after, limit: r.limit, at_cap: r.at_cap,
     enforced: autopilot && capabilityOn('dispatch_target'), refusal,
     ...(findings === undefined ? {} : { findings }),
+    interactive: { state: interactive.state, rounds: interactive.rounds, limit: interactive.limit, at_cap: interactive.at_cap },
   };
+}
+
+// The body with its fenced code blocks left out (CRLF read as LF): a line
+// quoted in an example is no note.
+function unfencedBody(body) {
+  const out = [];
+  let fence = null;
+  let held = [];
+  for (const line of String(body).replace(/\r\n/g, '\n').split('\n')) {
+    const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence === null && m) { fence = m[1]; held = [line]; }
+    else if (fence !== null && m && m[1][0] === fence[0] && m[1].length >= fence.length && line.trim() === m[1]) fence = null;
+    else if (fence === null) out.push(line);
+    else held.push(line);
+  }
+  // A fence never closed (a note cut short) hides nothing after it: the
+  // notes appended later are read as written.
+  if (fence !== null) out.push(...held);
+  return out.join('\n');
+}
+
+/**
+ * ADR-0074 Decision 4, item 1 (B1) — ADR-0072 Decision 2's rule at the
+ * interactive critique cap, the one writer that applies it with continuation
+ * on. After a critique's settle it judges the critique attempt that settle
+ * closed, named by the caller (`settledRunId`, or `attemptId` for a no-run
+ * attempt) and still the critique attempt listed last, on its findings: the
+ * findings file a code deliverable's runbook wrote (`findingsBytes`), or
+ * else the review ledger generation this attempt closed. At the cap of the
+ * workflow's interactive count (critique_rounds_interactive):
+ *
+ * - a CRITICAL, or a recurring, peer-contested or veto finding open: sets the
+ *   critique-cap owner gate, with a note naming them (`gate`);
+ * - a MAJOR still open: refused, nothing written; each open MAJOR is
+ *   deferred at the cap first (the findings file, or the ledger's close);
+ * - nothing open that blocks: records the critique's outcome, its findings
+ *   deferred at the cap included, where Phase 7 and the landing read the
+ *   known limits (critique_outcome, dispatch_target's; with it off the
+ *   persona has no commit, and the note lists them) (`deferred`);
+ * - a synthesis `conflict`: writes nothing, its consensus route stands
+ *   (`conflict`), with its peer-conflict gate pending or no gate.
+ *
+ * Below the cap, a persona with dispatch_target on records the round's
+ * outcome (no note), so a finding a findings file flagged, or a CRITICAL it
+ * listed, stays protected in the rounds after (C2-F1, C3-F1); one with it off
+ * writes nothing (`below-cap`). An attempt that reviewed nothing a record
+ * may stand on (critiqueAttemptVouches: a failed or empty peer run, a no-run
+ * attempt for any reason but local-only) records nothing below the cap and is
+ * refused at it. The same attempt's outcome recorded again writes nothing
+ * (`already`; with dispatch_target off, the note naming the attempt at the
+ * head of its section already written); another findings file for it is
+ * refused, by the digest its record or its note holds. With
+ * continuation off (the level of `repoRoot`, which must be a checkout of the
+ * workflow's branch holding it, read before the lock) it writes nothing
+ * (`off`). An unreadable count, a findings file it cannot read, or findings it
+ * cannot judge at the cap stop it with nothing written. Refused under a named
+ * autopilot run, whose own cap decides there. The verbs' runbooks call it from
+ * ADR-0074's W1a and W1b on.
+ */
+export async function disposeInteractiveCap({
+  workflowPath,
+  repoRoot,
+  host = 'claude',
+  findingsBytes,
+  settledRunId,
+  attemptId,
+  env = process.env,
+  now = new Date(),
+  resolveLevel = resolveContinuationLevel,
+}) {
+  validateHost(host);
+  const refuse = (why) => new Error(`critique-cap-dispose: ${why} Nothing was written.`);
+  if (typeof env?.AGENTIC_AUTOPILOT === 'string' && env.AGENTIC_AUTOPILOT !== '') {
+    throw refuse('refused under an autopilot run, where the autopilot critique cap decides (ADR-0072 Decision 2).');
+  }
+  if (typeof repoRoot !== 'string' || repoRoot === '') throw refuse('--repo-root, the workflow\'s checkout, is required.');
+  const launched = typeof settledRunId === 'string' && settledRunId !== '';
+  const noRun = typeof attemptId === 'string' && attemptId !== '';
+  if (launched === noRun) throw refuse('name the critique attempt its settle closed: --settled-run-id <run id> for a launched review, or --attempt-id <id> for a no-run one, not both.');
+  if (!isReviewAttemptId(launched ? settledRunId : attemptId)) throw refuse(`${JSON.stringify(launched ? settledRunId : attemptId)} is not an attempt id.`);
+  const checkout = resolvePath(repoRoot);
+  // The level is the workflow's own checkout's: one that does not hold this
+  // workflow decides nothing for it.
+  // Compared as real paths, so a link's spelling of either (macOS /tmp and
+  // /private/tmp) names the same file.
+  const real = (p) => { try { return realpathSync(p); } catch { return resolvePath(p); } };
+  // A listed file is taken where it lies (its directory's real path), never
+  // through a link of its own: a link in a checkout's workflow home to
+  // another checkout's workflow makes the first checkout hold nothing.
+  const inPlace = (p) => join(real(dirname(resolvePath(p))), basename(p));
+  if (!(await listWorkflowFiles(checkout)).map(inPlace).includes(real(workflowPath))) {
+    throw refuse(`${checkout} is not a checkout whose workflow homes hold ${workflowPath}.`);
+  }
+  // The lock, the write and the ledger beside it all take the real path.
+  workflowPath = real(workflowPath);
+  const level = await resolveLevel({ repoRoot: checkout, env });
+  if (!continuationOn(level.level)) return { workflowPath, disposition: 'off', level: level.level, reason: level.reason ?? null };
+  let parsed = null;
+  if (findingsBytes !== undefined && findingsBytes !== null) {
+    try {
+      parsed = parseCritiqueFindings(findingsBytes);
+    } catch (err) {
+      if (err instanceof CritiqueOutcomeError) throw refuse(`${err.message}.`);
+      throw err;
+    }
+  }
+  return withFileLock(workflowPath, async (ownership) => {
+    const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+    const expected = frontmatter.git_baseline?.branch;
+    // A branch git cannot tell (null) is not the workflow's: it fails closed.
+    if (typeof expected === 'string' && expected !== '') {
+      // As settle's commit compares it (currentGitBranch, '' when detached or
+      // when git cannot tell).
+      const branch = currentGitBranch(checkout);
+      if (branch !== expected) throw refuse(`the checkout ${checkout} is on ${branch || 'a detached HEAD or no branch git can tell'}, not the workflow's branch ${expected}.`);
+    }
+    const cap = interactiveCapState(frontmatter);
+    if (cap.state === 'unreadable') {
+      throw refuse(`the interactive critique count cannot be read (${cap.diagnostic}); it reads as a stop, and the owner decides.`);
+    }
+    const counts = { rounds: cap.rounds, limit: cap.limit };
+    const recordable = capabilityOn('dispatch_target');
+    const done = (disposition, extra = {}) => ({ workflowPath, disposition, level: level.level, ...counts, ...extra });
+    if (!cap.at_cap && !recordable) return done('below-cap', { recorded: false });
+    if (frontmatter.verb !== 'critique') throw refuse(`only a critique judges its cap; this workflow's verb is ${frontmatter.verb}.`);
+    const attempts = decodeReviewAttempts(frontmatter[REVIEW_ATTEMPTS_KEY]);
+    const latest = latestCritiqueAttempt(frontmatter);
+    if (latest === undefined || (attempts.state !== 'ok' && attempts.state !== 'absent')) throw refuse('the review attempts cannot be read.');
+    const target = launched ? settledRunId : attemptId;
+    const isTarget = latest !== null && (launched ? latest.run_id === settledRunId : latest.id === attemptId && typeof latest.run_id !== 'string');
+    if (!isTarget) {
+      throw refuse(`the critique attempt named (${target}) is not the critique attempt listed last (${latest?.id ?? 'none'}): settle it first, or a later attempt was registered since and this call is stale.`);
+    }
+    if (latest.state !== 'closed') throw refuse(`the critique attempt ${latest.id} is not closed; settle its run first (peer-runner.mjs settle), then run this again.`);
+    const pending = Array.isArray(frontmatter.pending_ensemble) ? frontmatter.pending_ensemble : [];
+    if (pending.some((e) => e?.phase === 'critique' && e.run_id !== latest.run_id)) throw refuse('another critique run is pending; settle it first.');
+    // The gate this attempt set stands: nothing more is written.
+    if (cap.at_cap && frontmatter.awaiting_owner_gate === 'critique-cap') return done('gate', { attempt: latest.id, already: true });
+    // A synthesis conflict keeps its consensus route (ADR-0067 Decision 8),
+    // its peer-conflict gate pending or not (C1-F9); another owner gate is
+    // resolved first.
+    const gatePending = frontmatter.awaiting_owner_gate;
+    if (latest.outcome === 'conflict' && (gatePending === undefined || gatePending === 'peer-conflict')) return done(cap.at_cap ? 'conflict' : 'below-cap', { attempt: latest.id, recorded: false });
+    if (frontmatter.awaiting_owner_gate !== undefined) throw refuse(`the owner gate ${frontmatter.awaiting_owner_gate} is pending; resolve it first.`);
+    // An attempt that reviewed nothing a record may stand on (a peer run that
+    // failed or answered nothing, a no-run attempt for any reason but
+    // local-only) is no review the reader would take (critiqueAttemptVouches,
+    // C1-F1): below the cap nothing is recorded; at the cap it is refused, as
+    // the autopilot cap refuses it (vouches-nothing).
+    if (!critiqueAttemptVouches(latest)) {
+      const why = typeof latest.run_id === 'string' ? `its peer run ended ${latest.outcome}` : `it launched no peer run (${latest.reason ?? latest.outcome})`;
+      if (!cap.at_cap) return done('below-cap', { attempt: latest.id, recorded: false, reason: 'unreviewed' });
+      throw refuse(`the critique is at its interactive cap (${cap.rounds} of ${cap.limit} counted rounds), and the critique attempt ${latest.id} reviewed nothing a record vouches for: ${why}. ` +
+        'Deferring findings does not change that: dispatch the review again and settle it, or set the owner gate critique-cap with the findings under ### Critique cap reached (ADR-0072 Decision 2).');
+    }
+    const identity = critiqueRunIdentity(frontmatter, body);
+    const stored = decodeCritiqueOutcome(frontmatter[CRITIQUE_OUTCOME_KEY]);
+    if (stored.state === 'later-version' || stored.state === 'unreadable') {
+      throw refuse(`the critique outcome this workflow holds cannot be read by this version (${stored.diagnostic ?? stored.state}); it is not replaced.`);
+    }
+    const prior = stored.state === 'ok' ? stored.doc : null;
+    // This attempt's outcome already recorded (a retry of this call): the
+    // same source writes nothing, another findings file is refused.
+    if (prior !== null && prior.status === 'recorded' && prior.review_attempt === latest.id) {
+      if (prior.source === 'findings' && parsed !== null && parsed.digest !== prior.findings_digest) {
+        throw refuse(`the critique attempt ${latest.id}'s outcome is already recorded from another findings file (sha256 ${prior.findings_digest}).`);
+      }
+      // The gate's write records the outcome too: its note names the attempt.
+      const gated = `\n${unfencedBody(body)}`.includes(`\n### Critique cap reached\n\nCritique attempt ${latest.id} judged at the interactive cap.\n`);
+      return done(gated ? 'gate' : cap.at_cap ? 'deferred' : 'below-cap', { attempt: latest.id, already: true, recorded: true, ...(gated ? { resolved: frontmatter.awaiting_owner_gate === undefined } : {}) });
+    }
+    // A persona with no record (dispatch_target off) keeps its disposition in
+    // the note alone, which names the findings file's digest as the record
+    // does: the note for this attempt, at the head of its own section, is the
+    // same call again; another findings file is refused (C1-F6).
+    const disposedLine = `Critique attempt ${latest.id} disposed at the interactive cap${parsed !== null ? ` (findings sha256 ${parsed.digest})` : ''}.`;
+    if (!recordable) {
+      const head = `### Critique cap: known limits recorded\n\nCritique attempt ${latest.id} disposed at the interactive cap`;
+      const lf = `\n${unfencedBody(body)}`;
+      const at = lf.indexOf(`\n${head}`);
+      if (at !== -1) {
+        const rest = lf.slice(at + 1 + head.length).split('\n')[0];
+        const digest = /^ \(findings sha256 ([0-9a-f]{64})\)\.$/.exec(rest)?.[1] ?? null;
+        if (rest !== '.' && digest === null) throw refuse(`the note for the critique attempt ${latest.id} cannot be read; it is not written again.`);
+        if (digest !== null && parsed !== null && parsed.digest !== digest) {
+          throw refuse(`the critique attempt ${latest.id} is already disposed from another findings file (sha256 ${digest}).`);
+        }
+        return done('deferred', { attempt: latest.id, already: true, recorded: false });
+      }
+    }
+    const sameRun = prior !== null && prior.run === identity;
+    const entries = critiqueEntries(body);
+    const ledger = await critiqueOutcomeLedger(workflowPath, frontmatter);
+    const gen = ledger.state === 'ok' ? ledger.ledger.generations.at(-1) : null;
+    const ledgerThisCritique = gen !== null && gen?.critique_entries === entries;
+    if (parsed !== null && ledgerThisCritique) {
+      throw refuse(`a findings file was given, but this critique recorded its findings in the review ledger (ledger ${ledger.ledger.ledger_id}, generation ${gen.id}): a document's outcome is read from the ledger.`);
+    }
+    // An unreadable ledger may be this critique's, whatever file is given:
+    // its findings cannot be told apart from a findings file's (fail closed).
+    if (ledger.state === 'unreadable') throw refuse('the review ledger cannot be read; whether this critique recorded its findings there, and what they are, cannot be judged.');
+    // The ledger generation must be this attempt's own: opened after the
+    // critique attempt listed before it, and opened and closed around this
+    // one's registration (ledgerGenerationOf).
+    const all = attempts.doc?.attempts ?? [];
+    const at = all.findIndex((a) => a.id === latest.id);
+    const before = all.slice(0, Math.max(at, 0)).filter((a) => a?.phase === 'critique').at(-1);
+    const boundLedger = parsed === null && ledgerThisCritique && ledgerGenerationOf(gen, latest, before === undefined ? [latest] : [before, latest]);
+    const findings = parsed !== null
+      ? capFindings({ findings: parsed, protectedIds: prior !== null ? guardedIds(carryPriorMarks(prior.protected, sameRun)) : [] })
+      : capFindings({ ledger: boundLedger ? ledger.ledger : null, entries });
+    const decision = capFindingsDecision(findings);
+    const where = `the critique is at its interactive cap (${cap.rounds} of ${cap.limit} counted rounds)`;
+    const unjudged = decision.kind === 'unknown' || decision.kind === 'vouches-nothing' || decision.kind === 'run-pending';
+    if (!cap.at_cap && unjudged) return done('below-cap', { attempt: latest.id, recorded: false, reason: decision.reason });
+    if (unjudged) {
+      throw refuse(`${where}, and its findings cannot be judged (${decision.reason}): give the findings file a code deliverable's critique wrote (--findings-file), or close the review ledger's critique for a document in this attempt.`);
+    }
+    // The projection checks what an earlier round protected is accounted for
+    // (a flagged finding left out, or restated plain), so it runs before the
+    // gate too: a gate never stands on findings that dropped one.
+    let projected;
+    try {
+      projected = parsed !== null
+        ? projectFindings(parsed, { prior, round: cap.rounds, atCap: cap.at_cap, sameRun })
+        : projectLedger(ledger.ledger, { entries, prior, round: cap.rounds, atCap: cap.at_cap });
+    } catch (err) {
+      if (err instanceof CritiqueOutcomeError) throw refuse(`${err.message}.`);
+      throw err;
+    }
+    const nowIso = isoUtc(now);
+    if (projected === null && !(cap.at_cap && decision.kind === 'gate')) throw refuse('the review ledger is not this critique\'s closed one, or holds a deferral whose known limit cannot be recorded.');
+    const since = projected === null ? null : critiqueRunSince(frontmatter);
+    if (projected !== null && since === null) throw refuse('where this critique\'s attempts begin cannot be told (an attempts document this version cannot read, or too many results with no attempt).');
+    if (since !== null) since.after = at > 0 ? all[at - 1].id : null;
+    const hash = (v) => typeof v === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(v);
+    const attemptTree = latest.tree && hash(latest.tree.worktree_tree)
+      ? { head: hash(latest.tree.head) ? latest.tree.head : null, worktree_tree: latest.tree.worktree_tree } : null;
+    const { protected: guarded, ledger: ledgerRef, tree: ledgerTree, ...counted } = projected ?? {};
+    const doc = projected === null ? null : {
+      v: 1,
+      run: identity,
+      attempt: null,
+      round: cap.rounds,
+      limit: cap.limit,
+      status: 'recorded',
+      source: parsed !== null ? 'findings' : 'ledger',
+      review_attempt: latest.id,
+      settled_run_id: typeof latest.run_id === 'string' ? latest.run_id : null,
+      findings_digest: parsed !== null ? parsed.digest : null,
+      open_critical: counted.open_critical,
+      open_major: counted.open_major,
+      deferred: counted.deferred,
+      // A ledger records no marks of its own: the ones an earlier round's
+      // findings file left are carried, as the autopilot record carries them.
+      ...(guarded !== undefined ? { protected: guarded } : prior?.protected !== undefined ? { protected: carryPriorMarks(prior.protected, sameRun) } : {}),
+      ...(ledgerRef === undefined ? {} : { ledger: ledgerRef }),
+      tree: parsed !== null ? attemptTree : (ledgerTree ?? null),
+      since,
+      recorded_at: nowIso,
+    };
+    // A record over its size cap is refused, but never at the gate: the
+    // owner's gate is set without it (its marks then carried by no record).
+    const oversize = doc !== null && Buffer.byteLength(JSON.stringify(doc), 'utf8') > CRITIQUE_OUTCOME_MAX_BYTES;
+    if (oversize && !(cap.at_cap && decision.kind === 'gate')) throw refuse('the critique outcome is over its size cap.');
+    // The record Phase 7 and the landing read is dispatch_target's
+    // (critique_outcome); a persona with it off has no commit or landing, and
+    // its known limits are the note below.
+    // At the gate too, so the marks this round left (a CRITICAL it found, a
+    // flag) stay protected in the rounds a grant opens (critique round 3).
+    if (recordable && doc !== null && !oversize) frontmatter[CRITIQUE_OUTCOME_KEY] = encodeCritiqueOutcome(doc);
+    // The gate note names the attempt it judged: found, this attempt's gate
+    // was set already, standing or since cleared by the owner, whose decision
+    // a rerun never undoes (critique round 2).
+    const judgedLine = `Critique attempt ${latest.id} judged at the interactive cap.`;
+    // Below the cap too: a grant since leaves this attempt judged.
+    if (`\n${unfencedBody(body)}`.includes(`\n### Critique cap reached\n\n${judgedLine}\n`)) {
+      return done('gate', { attempt: latest.id, already: true, resolved: frontmatter.awaiting_owner_gate === undefined });
+    }
+    if (cap.at_cap && decision.kind === 'gate') {
+      const what = [
+        ...(decision.open_critical > 0 ? [`${decision.open_critical} CRITICAL${findings.critical?.length > 0 ? ` (${findings.critical.join(', ')})` : ''}`] : []),
+        ...(decision.protected.length > 0 ? [`protected ${decision.protected.join(', ')} (recurring, peer-contested or veto)`] : []),
+      ].join(' and ');
+      const fields = resolveOwnerGateFields({ workflowPath, ownerGate: { gate: 'critique-cap', anchor: 'critique-cap' }, now });
+      const replaced = applyOwnerGate(frontmatter, fields);
+      const note = `### Critique cap reached\n\n${judgedLine}\n\n${where}, and it leaves open ${what}, which is never deferred (ADR-0072 Decision 2, item 2). ` +
+        `The owner grants further rounds (--grant-critique-rounds with the next step refine) or accepts the open findings as known limits (--resolution naming them, the next step commit), then clears the gate.\n\n`;
+      historyUpdated(frontmatter, host, nowIso);
+      await writeWorkflow(workflowPath, frontmatter, appendToBody(body, note), ownership);
+      if (replaced !== null) await retireConsensusTask(workflowPath, frontmatter.workflow_id, replaced, ownership);
+      return done('gate', { attempt: latest.id, open_critical: decision.open_critical, protected: decision.protected });
+    }
+    if (cap.at_cap && decision.kind === 'defer') {
+      throw refuse(`${where}, and ${decision.open_major} MAJOR finding(s) are still open: at the cap every open MAJOR of no protected kind is deferred as a known limit, its severity kept ` +
+        '(state deferred with its one-line limit in the findings file; for a document, the review ledger\'s close defers them), then run this again (ADR-0072 Decision 2, item 1).');
+    }
+    if (!cap.at_cap) {
+      historyUpdated(frontmatter, host, nowIso);
+      await writeWorkflow(workflowPath, frontmatter, body, ownership);
+      return done('below-cap', { attempt: latest.id, recorded: true });
+    }
+    const limits = doc.deferred.filter((d) => d.deferred_at_cap === true).map((d) => ({ id: d.id, severity: d.severity, limit: d.limit }));
+    const listed = recordable ? 'known limits the commit and the pull request list' : 'known limits, listed here (this persona makes no commit)';
+    const note = `### Critique cap: known limits recorded\n\n${disposedLine}\n\n${where}; no CRITICAL, recurring, peer-contested or veto finding is open, so the open MAJOR findings are ${listed} (ADR-0072 Decision 2, item 1)` +
+      (limits.length === 0 ? ': none.\n\n' : `:\n\n${limits.map((d) => `- ${d.id} (${d.severity}): ${d.limit}`).join('\n')}\n\n`);
+    historyUpdated(frontmatter, host, nowIso);
+    await writeWorkflow(workflowPath, frontmatter, appendToBody(body, note), ownership);
+    return done('deferred', { attempt: latest.id, limits, recorded: recordable });
+  }, { env, host, writer: LANE_WRITERS.plain });
 }
 
 // -----------------------------------------------------------------------------
@@ -1711,6 +2053,10 @@ function dedicatedWriterRefusal(gate, act) {
 function assertSettableOwnerGate(gate) {
   validateEnumScalar('awaiting_owner_gate', gate, VALID_WORKFLOW_OWNER_GATES);
   if (DEDICATED_WRITER_OWNER_GATES.has(gate)) throw dedicatedWriterRefusal(gate, 'set');
+  // ADR-0074 Decision 4, item 1 — critique-cap is also settable where the
+  // workflow's interactive critique count has reached its cap, which is
+  // decided under the lock, on the stored count (applyOwnerGate).
+  if (gate === 'critique-cap') return;
   if (!settableOwnerGates().has(gate)) {
     throw new Error(
       `${personaName()} cannot set the owner gate ${gate}: it belongs to ${CAPABILITY_OWNER_GATES[gate]}, ` +
@@ -5242,6 +5588,35 @@ export async function acceptReviewAttempt({ workflowPath, repoRoot, attemptId, n
 }
 
 /**
+ * ADR-0074 Decision 4, item 1 (B1) — count one critique round in the
+ * caller's locked write, on a frontmatter read under that lock: only a
+ * critique-phase attempt closed with a counting outcome (passed, concerns,
+ * conflict), only with continuation on (`level`, resolved before the lock)
+ * and never under a named autopilot run, whose own cap counts its rounds.
+ * Returns the count's result (lib/continuation-records.mjs
+ * countInteractiveRound), or null when nothing is counted. A record this
+ * writer cannot read is kept as it is, with a warning: counting never stops
+ * the settle it rides on, and the record reads as a stop to every reader.
+ */
+function stageInteractiveRound(frontmatter, { phase, attempt, outcome, level, env, at }) {
+  if (phase !== 'critique' || !COUNTING_OUTCOMES.includes(outcome) || !continuationOn(level)) return null;
+  if (typeof env?.AGENTIC_AUTOPILOT === 'string' && env.AGENTIC_AUTOPILOT !== '') return null;
+  let out;
+  try {
+    out = countInteractiveRound(frontmatter[CRITIQUE_ROUNDS_INTERACTIVE_KEY], { attempt, at });
+  } catch (err) {
+    // A count the record cannot hold (an encode past its size cap) never
+    // stops the settle it rides on: nothing is counted, with a warning.
+    if (!(err instanceof ContinuationRecordError)) throw err;
+    process.stderr.write(`⚠ critique round ${attempt} not counted: ${err.message}\n`);
+    return { state: 'unrecordable', rounds: null, limit: null };
+  }
+  if (out.state === 'unreadable') process.stderr.write(`⚠ critique round ${attempt} not counted: ${out.diagnostic}\n`);
+  if (out.state === 'counted') frontmatter[CRITIQUE_ROUNDS_INTERACTIVE_KEY] = out.raw;
+  return { state: out.state, rounds: out.rounds, limit: out.limit };
+}
+
+/**
  * ADR-0017 §sub-decision 4 — commit an ensemble result via the prescribed
  * three-step atomic mutation in a single `withFileLock` window:
  *
@@ -5280,6 +5655,15 @@ export async function commitEnsemble({
   // evidence of how the run went. The `ensemble-commit` CLI passes
   // VERDICT_ONLY_REVIEW, which closes the attempt `failed`.
   review = null,
+  // ADR-0074 Decision 4, item 1 — the effective interactive_continue level
+  // the caller resolved before this lock (lib/continuation-level.mjs): with
+  // `local` or `land`, a critique-phase review attempt this write closes
+  // with a counting outcome is counted once in critique_rounds_interactive.
+  continuationLevel = 'off',
+  // The checkout that level is read from: given, the level counts only while
+  // it has the workflow's branch checked out, checked under this lock, so a
+  // checkout that switched branch since the level was read counts nothing.
+  continuationCheckout = null,
   // As recordPendingEnsemble's: the attempt mark (withFileLock, ADR-0068
   // Decision 5).
   host = 'claude',
@@ -5366,8 +5750,9 @@ export async function commitEnsemble({
     // prune cuts (`next`, this row appended), so a row appended and pruned in
     // this same write (an older `completed_at`) leaves its gap too.
     const prunes = { listed: next, cap };
+    let interactiveRound = null;
     if (!alreadyCommitted && isReviewType(ensemble_type) && review) {
-      stageReviewAttempt(frontmatter, {
+      const staged = stageReviewAttempt(frontmatter, {
         id: run_id,
         phase,
         type: ensemble_type,
@@ -5384,6 +5769,16 @@ export async function commitEnsemble({
       }, prunes);
       // C163 A2b — what the review was of, from the run's ledger.
       stageReviewBinding(frontmatter, run_id, review.binding ?? null);
+      // ADR-0074 Decision 4, item 1 — counted on the attempt's transition to
+      // closed in this write, never on the result row: a replay finds the
+      // attempt closed (kept), so a pruned row, or a settle repeated after a
+      // grant, counts nothing again.
+      const newlyClosed = staged.recorded && staged.changed && staged.kept === null;
+      if (newlyClosed) {
+        const expected = frontmatter.git_baseline?.branch;
+        const onBranch = continuationCheckout === null || typeof expected !== 'string' || expected === '' || currentGitBranch(continuationCheckout) === expected;
+        interactiveRound = stageInteractiveRound(frontmatter, { phase, attempt: run_id, outcome: review.outcome, level: onBranch ? continuationLevel : 'off', env, at: nowIso });
+      }
     } else {
       stageReviewAttempt(frontmatter, { id: run_id, phase, type: ensemble_type, state: 'gaps' }, prunes);
     }
@@ -5395,7 +5790,7 @@ export async function commitEnsemble({
     await writeWorkflow(workflowPath, frontmatter, body, ownership);
     // `kept`: the entry already recorded for this run id, read under the lock.
     const kept = alreadyCommitted ? existing.find((e) => e.run_id === run_id) : null;
-    return { frontmatter, workflowPath, idempotentSkip: alreadyCommitted, kept };
+    return { frontmatter, workflowPath, idempotentSkip: alreadyCommitted, kept, interactiveRound };
   }, { env, host, writer: LANE_WRITERS.settlement, runId: run_id });
 }
 
@@ -6828,6 +7223,15 @@ function applyOwnerGate(frontmatter, fields) {
       `owner gate ${current} is already set on this workflow; it must be cleared before ${fields.awaiting_owner_gate} can be set`,
     );
   }
+  // ADR-0074 Decision 4, item 1 — with dispatch_target off, critique-cap
+  // stands only on an interactive critique count at its cap (an unreadable
+  // count reads at its cap: a stop).
+  if (fields.awaiting_owner_gate === 'critique-cap' && !capabilityOn('dispatch_target') && !interactiveCapState(frontmatter).at_cap) {
+    throw new Error(
+      `${personaName()} cannot set the owner gate critique-cap here: it belongs to dispatch_target, which ${personaName()} has off, ` +
+        'and this workflow\'s interactive critique count has not reached its cap (ADR-0066 Decision 3, ADR-0074 Decision 4, item 1)',
+    );
+  }
   const replaced = frontmatter.awaiting_owner_run_id;
   Object.assign(frontmatter, fields);
   if (!('awaiting_owner_run_id' in fields)) delete frontmatter.awaiting_owner_run_id;
@@ -6952,9 +7356,6 @@ export async function clearAwaitingOwner({
     if (!Number.isInteger(grantCritiqueRounds) || grantCritiqueRounds < 1) {
       throw new Error(`the critique rounds a grant adds are an integer of 1 or more (got ${JSON.stringify(grantCritiqueRounds)})`);
     }
-    if (!capabilityOn('dispatch_target')) {
-      throw new Error(`${personaName()} has no critique cap (dispatch_target off, C176): a grant is refused`);
-    }
     if (gate !== 'critique-cap' && gate !== 'peer-conflict') {
       throw new Error(`a critique-round grant clears the critique-cap or peer-conflict gate, not ${gate} (C176)`);
     }
@@ -6993,8 +7394,25 @@ export async function clearAwaitingOwner({
     let granted = '';
     // A peer-conflict counts only on a critique: investigate's conflict starts
     // no critique round.
-    if (capabilityOn('dispatch_target') && loopStep && (gate === 'critique-cap' || (gate === 'peer-conflict' && frontmatter.verb === 'critique'))) {
-      const r = critiqueRounds(frontmatter, body);
+    const roundGate = loopStep && (gate === 'critique-cap' || (gate === 'peer-conflict' && frontmatter.verb === 'critique'));
+    // ADR-0074 Decision 4, item 1 — the interactive count, told apart from
+    // the autopilot one by the record, never by the caller's mode: a count at
+    // its cap takes the grant (an unreadable one stops the clear), and a
+    // grant raises every count at its cap.
+    const interactive = interactiveCapState(frontmatter);
+    if (roundGate && interactive.state === 'unreadable') {
+      throw new Error(`the interactive critique count cannot be read (${interactive.diagnostic}): another round is not started on it (ADR-0074 Decision 4, item 1)`);
+    }
+    const interactiveAtCap = roundGate && interactive.state === 'current' && interactive.at_cap;
+    const autopilotCap = roundGate && capabilityOn('dispatch_target');
+    if (grantCritiqueRounds !== undefined && !autopilotCap && !interactiveAtCap) {
+      throw new Error(`${personaName()} has no critique cap to grant rounds on here (dispatch_target off, and no interactive critique count at its cap; C176, ADR-0074 Decision 4, item 1): a grant is refused`);
+    }
+    // A grant given for the interactive count leaves an autopilot count that
+    // has not reached its cap as it is: its limit is never lowered.
+    const autopilotRounds = autopilotCap ? critiqueRounds(frontmatter, body) : null;
+    if (autopilotCap && !(interactiveAtCap && autopilotRounds.rounds < autopilotRounds.limit)) {
+      const r = autopilotRounds;
       if (grantCritiqueRounds !== undefined) {
         frontmatter.critique_round_limit = r.rounds + grantCritiqueRounds;
         granted = `Granted ${grantCritiqueRounds} further critique round${grantCritiqueRounds === 1 ? '' : 's'}: the critique cap is now ${frontmatter.critique_round_limit} (${r.rounds} counted).\n\n`;
@@ -7004,6 +7422,17 @@ export async function clearAwaitingOwner({
             '--grant-critique-rounds <n> (C176)',
         );
       }
+    }
+    if (interactiveAtCap) {
+      if (grantCritiqueRounds === undefined) {
+        throw new Error(
+          `the interactive critique cap is reached (${interactive.rounds} of ${interactive.limit} rounds): another round takes the owner's grant, ` +
+            '--grant-critique-rounds <n> (ADR-0074 Decision 4, item 1)',
+        );
+      }
+      frontmatter[CRITIQUE_ROUNDS_INTERACTIVE_KEY] = grantInteractiveRounds(frontmatter[CRITIQUE_ROUNDS_INTERACTIVE_KEY], grantCritiqueRounds);
+      const now_ = interactiveCapState(frontmatter);
+      granted += `Granted ${grantCritiqueRounds} further interactive critique round${grantCritiqueRounds === 1 ? '' : 's'}: the interactive critique cap is now ${now_.limit} (${now_.rounds} counted).\n\n`;
     }
     // ADR-0067 Decision 8 — the run id goes with the gate's other keys, and
     // the task file of that run is retired once this write has landed.
@@ -10463,7 +10892,9 @@ function cliPrintHelp() {
           '    --findings-file (empty: the review ledger), ADR-0072 Decision 2 — a',
           '    commit or done at the cap is refused too while a CRITICAL, a',
           '    protected (recurring, peer-contested, veto) or an undeferred MAJOR',
-          '    finding is open, or the findings cannot be read.',
+          '    finding is open, or the findings cannot be read. Its report also',
+          '    gives interactive: {state, rounds, limit, at_cap}, the interactive',
+          '    critique count (ADR-0074 Decision 4, item 1; unreadable reads at_cap).',
           '',
           '  finish-verb ... [--critique-findings-file <path or empty>] [--settled-run-id <id or empty>]',
           '                [--staged-run-id <id or empty> [--staged-attempt-key <dir> --staged-attempt-type <type>]]',
@@ -10487,6 +10918,23 @@ function cliPrintHelp() {
           '',
         ]
         : []),
+      // ADR-0074 Decision 4, item 1 — every persona.
+      '  critique-cap-dispose --workflow-path <p> --host <h> --repo-root <checkout>',
+      '                       (--settled-run-id <run id> | --attempt-id <id>) [--findings-file <path or empty>]',
+      '    ADR-0074 Decision 4, item 1 — with continuation on, ADR-0072 Decision 2',
+      '    on the critique attempt named, which must be the one listed last and',
+      '    closed (the findings file, or with none the review ledger generation',
+      '    it closed). Prints {disposition: off|below-cap|conflict|gate|deferred,',
+      '    ...}: at the interactive cap gate sets critique-cap and deferred records',
+      '    the known limits in critique_outcome (dispatch_target; with it off, in',
+      '    the note alone); below it the round\'s outcome is recorded',
+      '    (dispatch_target). Exit 1, nothing written: at the cap while a MAJOR',
+      '    is still open, or on an attempt that reviewed nothing; on a stale,',
+      '    open or unnamed attempt, another critique run or owner gate pending,',
+      '    a verb other than critique, a checkout on another branch or not',
+      '    holding the workflow, a findings file where the review ledger holds',
+      '    the findings, or findings, a ledger or a count it cannot read;',
+      '    refused under an autopilot run.',
       '  verify-request-check --workflow-path <p> --host <h> --request-file <path>',
       '              --next-step-confidence HIGH|MEDIUM|LOW [--settling-run-id <id>]',
       '    Whether finish-verb --next-step-kind verify would take the request now,',
@@ -10554,15 +11002,14 @@ function cliPrintHelp() {
       `    the gate is not the one set, for ${[...DEDICATED_WRITER_OWNER_GATES].join(', ')} (only refine's own writer`,
       `    clears it, ADR-0073)${capabilityOn('dispatch_target') ? ', or under an autopilot run' : ''}. The run id goes with the`,
       '    gate, and the task file of that run is retired (ADR-0067 Decision 8).',
+      '    [--grant-critique-rounds <n>] (C176, ADR-0074 Decision 4, item 1): on',
+      '    critique-cap or peer-conflict, with a verb as the next step (refine),',
       ...(capabilityOn('dispatch_target')
-        ? [
-          '    [--grant-critique-rounds <n>] (C176): on critique-cap or peer-conflict,',
-          '    with a verb as the next step (refine), set the critique cap to the',
-          '    rounds counted plus n. Another round at or over the cap without it,',
-          '    and critique-cap cleared with neither a round nor commit or done with',
-          '    a --resolution naming the accepted findings, exit 1.',
-        ]
-        : []),
+        ? ['    raise the critique cap reached to the rounds counted plus n (the', '    autopilot cap, the interactive one, or both).']
+        : ['    raise the interactive critique cap to the rounds counted plus n.']),
+      '    Another round at or over the cap without it, and critique-cap cleared',
+      '    with neither a round nor commit or done with a --resolution naming the',
+      '    accepted findings, exit 1; a grant past 64 interactive rounds, exit 1.',
       '',
       '  consensus-task --workflow-path <path> --run-id <run id> [--host <host>]',
       '                 (--text <contested items> | --text-file <path>)',
@@ -11597,6 +12044,19 @@ async function cliRun(subcommand, flags) {
         const checked = await critiqueCapCheck({ workflowPath: flags['workflow-path'], host: flags.host, nextStep, verifyRequest, findingsBytes, settle });
         process.stdout.write(`${JSON.stringify(checked)}\n`);
         if (checked.refusal !== null) throw new Error(checked.refusal);
+        return 0;
+      }
+
+      // ADR-0074 Decision 4, item 1 — ADR-0072 Decision 2 at the interactive
+      // critique cap, with continuation on (disposeInteractiveCap).
+      case 'critique-cap-dispose': {
+        cliRequire(flags, ['workflow-path', 'host', 'repo-root']);
+        const findingsBytes = 'findings-file' in flags ? readCritiqueFindingsFile(flags['findings-file'], '--findings-file') : undefined;
+        const disposed = await disposeInteractiveCap({
+          workflowPath: flags['workflow-path'], host: flags.host, repoRoot: flags['repo-root'], findingsBytes,
+          settledRunId: flags['settled-run-id'], attemptId: flags['attempt-id'],
+        });
+        process.stdout.write(`${JSON.stringify(disposed)}\n`);
         return 0;
       }
 
