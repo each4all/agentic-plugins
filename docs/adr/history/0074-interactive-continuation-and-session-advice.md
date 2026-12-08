@@ -595,7 +595,9 @@ is unchanged. With the level `off`, every writer here writes nothing new.
   `interactive-continue.mjs level` (found by `discover-runtime` at 0.106.0
   or newer, run as a child process) before it takes the workflow's lock.
   Each of these reads `off`, with its reason: a named autopilot run
-  (`AGENTIC_AUTOPILOT`), no checkout, no runtime, a run that fails or times
+  (`AGENTIC_AUTOPILOT`, which only `state.mjs` reads and passes in, so a
+  persona with dispatch_target off keeps its rule that only `state.mjs`
+  reads the variable), a caller that does not say, no checkout, no runtime, a run that fails or times
   out (30 s), and a report that is not JSON, names no level or does not say
   it succeeded (`ok` other than `true`). A report of `off` keeps its own
   reason. The read never throws.
