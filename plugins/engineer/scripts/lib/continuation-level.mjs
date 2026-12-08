@@ -9,9 +9,11 @@
 // resolver and runs it as a child process (copy-not-import, ADR-0010 §5).
 //
 // The rules a writer keeps:
-// - Any named autopilot run (AGENTIC_AUTOPILOT set, whatever the host) reads
-//   `off`: the setting is inert under autopilot (Decision 1, item 6), where
-//   the driver decides every step and the autopilot cap counts its own rounds.
+// - Any named autopilot run reads `off`: the setting is inert under autopilot
+//   (Decision 1, item 6), where the driver decides every step and the
+//   autopilot cap counts its own rounds. The caller says whether one is
+//   named (`autopilot`, read by state.mjs, the one script that reads the
+//   environment's autopilot variable); anything but `false` reads `off`.
 // - A runtime that does not resolve, or is older than the first release that
 //   ships the capability (CONTINUATION_RUNTIME_FLOOR), reads `off`, as the
 //   capability's consumer contract says.
@@ -60,14 +62,16 @@ function defaultRun({ root, repoRoot, env }) {
 
 /**
  * The effective level of the checkout `repoRoot` (the workflow's checkout):
- * `{ level, reason, detail }`, `level` one of CONTINUATION_LEVELS. Seams:
+ * `{ level, reason, detail }`, `level` one of CONTINUATION_LEVELS.
+ * `autopilot` is whether an autopilot run is named (autopilotNamed in
+ * state.mjs): only `false` reads further. Seams:
  * `discover({env})` resolves the runtime's root or null; `run({root,
  * repoRoot, env})` runs its `level` command and returns `{status, stdout,
  * stderr, error}`.
  */
-export async function resolveContinuationLevel({ repoRoot, env = process.env, discover = defaultDiscover, run = defaultRun } = {}) {
+export async function resolveContinuationLevel({ repoRoot, autopilot, env = process.env, discover = defaultDiscover, run = defaultRun } = {}) {
   try {
-    if (typeof env?.AGENTIC_AUTOPILOT === 'string' && env.AGENTIC_AUTOPILOT !== '') return off('autopilot-run');
+    if (autopilot !== false) return off(autopilot === true ? 'autopilot-run' : 'autopilot-unknown');
     if (typeof repoRoot !== 'string' || repoRoot === '') return off('no-checkout');
     // A relative checkout is the caller's, resolved once: the runtime runs in it.
     repoRoot = resolve(repoRoot);
