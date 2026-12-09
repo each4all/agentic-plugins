@@ -695,3 +695,282 @@ export function grantInteractiveRounds(raw, grant) {
 
 /** sha256 hex of a text, the digest form every record uses. */
 export const sha256Hex = (text) => createHash('sha256').update(text).digest('hex');
+
+// --- the continued-step budget and its claim (ADR-0074 Decision 4, item 3; B2) ---
+//
+// `continue_claim` holds a workflow's budget of continued steps and the claim
+// of the one step running now. A continued step takes its claim before it
+// edits a file, launches a peer or writes beside the workflow, in one locked
+// write that also compares the workflow's revision and publication digest
+// with what the check before it read (the caller compares both under the
+// lock and passes the result here as `basisMoved`). Pure: the caller resolves
+// the level, the budget's declared default, the executor and its liveness,
+// and the reconciliation facts before its lock, then writes the returned
+// scalar in its locked write (with the revision bump every write makes).
+//
+// The rules (implementation note of 2026-12-09, B2):
+// - An unreadable record is never replaced: every operation stops on it.
+// - A step is the claim's transition and the next step it was taken for
+//   (`before.next`): the same token with another next step is another step.
+// - A held claim whose executor is live, or whose liveness cannot be judged
+//   (`unknown`), keeps every other executor out (`held`). Its own executor
+//   asking again for the same step, while nothing was written since the
+//   claim (the revision is the claim's), gets a `replay` (nothing written):
+//   the retry of a take whose answer was lost. Once the workflow moved past
+//   the claim, the same request is another agent of the one session, kept
+//   out (`held`); for another step it gets `release-first`.
+// - Once its executor is gone (`gone`, a pid reused counted so), the same
+//   step is taken over: a new claim id in the same slot (`used` unchanged),
+//   the old id ending `abandoned`, so a late release by the old executor is
+//   refused. Another step, or an owner's new budget, first needs the old
+//   step's reconciliation facts closed (`reconcile-first`); then the old claim
+//   ends `abandoned`.
+// - A replay and a takeover both tell the caller to reconcile: the facts are
+//   recomputed on every take, so a response lost after a takeover loses
+//   nothing. Facts that keep every step out (`reconcileOpen`: a peer run to
+//   settle, or facts git cannot read) stop a replay and a takeover too; commits
+//   marked with the workflow and not yet recorded (`commitPending`) admit
+//   the commit step alone (a commit transition to a commit next step),
+//   whatever claim stands.
+// - The budget opens with the runtime's declared default (`budgetLimit`) when
+//   there is none; a stored budget is kept as written, so only opening one
+//   needs the declaration. `used == limit` stops a new step (`budget-reached`)
+//   but never the step already holding the last slot.
+// - A chain that stopped (the last claim released `stopped`, a no-progress
+//   stop included) takes no new step (`chain-stopped`) until the owner opens
+//   a new budget. Which budget a stop ended in is told by the budget's count,
+//   never by the clock: a claim is held only with a slot of its budget used,
+//   so a stop recorded with no claim held and a slot used ended in the budget
+//   now open, and an owner's new budget has none used.
+// - A release is fenced by the claim id and the executor. A `done` whose
+//   progress (`after`) equals the claim's `before` is recorded `stopped`: no
+//   progress (Decision 4, item 3). A release repeated after it landed is a
+//   `replay` of the recorded outcome while `last` still names it, a later
+//   claim held or not (`last` keeps no reason: a no-progress stop replays as
+//   `stopped`).
+// - The owner's typed command opens a new budget only after a stop (no
+//   record, the budget used up, or the last claim stopped or abandoned) and
+//   never over a held claim, the caller's own included; it touches nothing
+//   but this record (ADR-0073's refine runs are their own).
+
+export const STEP_BUDGET_MAX = 64;
+export const CLAIM_LIVENESS = Object.freeze(['live', 'gone', 'unknown']);
+
+/** A claim id for `now` (a Date) and 8 hex digits. */
+export function claimIdFor(now, hex8) {
+  if (!(now instanceof Date) || !Number.isFinite(now.getTime())) throw new ContinuationRecordError('a claim id needs a real time');
+  if (typeof hex8 !== 'string' || !/^[0-9a-f]{8}$/.test(hex8)) throw new ContinuationRecordError('a claim id needs 8 lowercase hex digits');
+  return `cs-${now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z')}-${hex8}`;
+}
+
+const nextEqual = (a, b) => (a === null && b === null) || (a !== null && b !== null && sameNextStep(a, b));
+
+/**
+ * Whether two executors are one: host, session, pid, the clock their
+ * fingerprints were read in, and the sealed fingerprints (lib/continue-claim.mjs
+ * sealFingerprint). A side read as `none` is compared by the rest alone: the
+ * session id is the host's own for one session. Two macOS clocks need not be
+ * equal: a boot time moves when the wall clock is set, and the start each
+ * fingerprint read at the fork tells the process.
+ */
+export function sameExecutor(a, b) {
+  if (!isObject(a) || !isObject(b)) return false;
+  if (a.host !== b.host || a.session !== b.session || a.pid !== b.pid) return false;
+  const fa = a.fingerprint ?? null;
+  const fb = b.fingerprint ?? null;
+  if (fa === null || fb === null) return fa === fb;
+  const darwin = (c) => typeof c === 'string' && c.startsWith('darwin-boot/');
+  if (!(darwin(fa.clock) && darwin(fb.clock)) && (fa.clock ?? null) !== (fb.clock ?? null)) return false;
+  if (fa.kind === 'none' || fb.kind === 'none') return true;
+  if (fa.kind !== fb.kind) return false;
+  if (fa.kind === 'linux_proc_starttime') return fa.starttime === fb.starttime;
+  // A macOS process may rewrite the command line ps shows; its start does not
+  // change, so two readings of one process are one by their pinned start.
+  if (fa.kind === 'macos_lstart_command') return (fa.pinned?.lstart ?? null) === (fb.pinned?.lstart ?? null);
+  return false;
+}
+
+/**
+ * Whether a step made no progress: its next step, tree and evidence as before
+ * it, or evidence that could not be read on either side (a null digest), which
+ * cannot show progress.
+ */
+export function progressEqual(before, after) {
+  if (!isObject(before) || !isObject(after)) return false;
+  if ((before.evidence_digest ?? null) === null || (after.evidence_digest ?? null) === null) return true;
+  return nextEqual(before.next ?? null, after.next ?? null)
+    && (before.tree ?? null) === (after.tree ?? null)
+    && (before.evidence_digest ?? null) === (after.evidence_digest ?? null);
+}
+
+const isoOf = (now) => now.toISOString().replace(/\.\d{3}Z$/, 'Z');
+const validLimit = (n) => Number.isSafeInteger(n) && n >= 1 && n <= STEP_BUDGET_MAX;
+const encodeClaim = (doc) => encodeDocument(CONTINUE_CLAIM_KEY, doc);
+// Whether `last` ended in `budget`, read with no claim held: a claim is held
+// only with a slot of its budget used, and a new budget has none, so a slot
+// used tells (never the clock, which a step may see set back).
+const endedIn = (last, budget) => Boolean(last && budget && budget.used > 0);
+const claimResult = (state, extra = {}) => ({ state, raw: null, claim: null, budget: null, reconcile: false, diagnostic: null, ...extra });
+
+/**
+ * Where a workflow stands against its budget, for a reader (C2's check):
+ * `{ state: absent|current|unreadable, budget, remaining, claim, liveness,
+ * last, diagnostic }`. `liveness` is the held claim's executor's, as the
+ * caller judged it (null with no claim). An unreadable record is a stop.
+ */
+export function claimState(raw, { liveness = null } = {}) {
+  const d = decodeDocument(CONTINUE_CLAIM_KEY, raw);
+  if (d.state === 'unreadable') return { state: 'unreadable', budget: null, remaining: 0, claim: null, liveness: null, last: null, diagnostic: d.diagnostic };
+  if (d.state === 'absent') return { state: 'absent', budget: null, remaining: null, claim: null, liveness: null, last: null, diagnostic: null };
+  const { budget, claim, last } = d.doc;
+  return { state: 'current', budget, remaining: budget.limit - budget.used, claim, liveness: claim === null ? null : liveness, last, diagnostic: null };
+}
+
+/**
+ * Take the claim of a continued step. Inputs: `raw` (the record now),
+ * `basisMoved` (the caller's comparison of the revision and the publication
+ * digest with what its check read: a reason string, or null when both are as
+ * read), `revision` (the revision the claim's write gives, recorded in the
+ * claim; the revision now is one less), `transition`,
+ * `next` (the current next step, currentNextStep's form), `executor`,
+ * `before` ({next, tree, evidence_digest}), `now` (a Date), `claimId` (a new
+ * id), `budgetLimit` (the runtime's declared default, or null), `liveness`
+ * (the held claim's executor's: live, gone or unknown), `reconcileOpen`
+ * (whether a fact that keeps every step out is open: a peer run to settle, or
+ * facts git cannot read) and `commitPending` (whether commits marked with
+ * the workflow stand unrecorded, which only the commit step's rerun
+ * reconciles).
+ * Returns `{ state, raw, claim, budget, reconcile, abandoned, diagnostic }`:
+ * `raw` is the scalar to write, null when nothing is written.
+ */
+export function takeClaim(raw, {
+  basisMoved = null, revision, transition, next = null, executor, before, now, claimId,
+  budgetLimit = null, liveness = null, reconcileOpen = false, commitPending = false,
+} = {}) {
+  const d = decodeDocument(CONTINUE_CLAIM_KEY, raw);
+  if (d.state === 'unreadable') return claimResult('unreadable', { diagnostic: d.diagnostic });
+  const doc = d.doc;
+  const at = isoOf(now);
+  const held = doc?.claim ?? null;
+  let last = doc?.last ?? null;
+  let abandoned = null;
+  const sameStep = held !== null && held.transition === transition && nextEqual(held.before.next, next);
+  const unreconciled = (who) => claimResult('reconcile-first', { claim: held, budget: doc?.budget ?? null, reconcile: true, diagnostic: `${who} left work not reconciled yet: settle its peer run, or rerun its commit step, first` });
+  // What keeps this step out: a fact that keeps every step out, or commits
+  // marked with the workflow, which only the commit step records: a commit
+  // transition (`commit`, or `commit:<…>`) to a commit next step.
+  const commitStep = next?.kind === 'commit' && typeof transition === 'string' && /^commit(:|$)/.test(transition);
+  const keptOut = reconcileOpen || (commitPending && !commitStep);
+  if (held !== null && sameExecutor(held.executor, executor)) {
+    if (!sameStep) return claimResult('release-first', { claim: held, budget: doc.budget, diagnostic: `claim ${held.id} (${held.transition}) is still held by this executor; release it first` });
+    // A retry of a take whose answer was lost finds its own claim with
+    // nothing written since (the claim's write gave the revision now). Once
+    // the workflow moved on, the step is running: the request is another
+    // agent of the same session, the same executor to every fingerprint.
+    if (revision - 1 !== held.revision) {
+      return claimResult('held', { claim: held, budget: doc.budget, diagnostic: `claim ${held.id} (${held.transition}) is held by this session, and the workflow was written since it was taken: its step is running` });
+    }
+    if (keptOut) return unreconciled(`claim ${held.id} (${held.transition})`);
+    return claimResult('replay', { claim: held, budget: doc.budget, reconcile: true });
+  }
+  if (basisMoved !== null) return claimResult('basis-moved', { diagnostic: basisMoved });
+  if (held !== null) {
+    if (liveness !== 'gone') {
+      return claimResult('held', { claim: held, budget: doc.budget, diagnostic: `claim ${held.id} (${held.transition}) is held by ${held.executor.host} session ${held.executor.session} pid ${held.executor.pid}, ${liveness === 'live' ? 'still running' : 'whose liveness cannot be judged'}` });
+    }
+    if (keptOut) return unreconciled(`claim ${held.id} (${held.transition}), interrupted,`);
+    if (sameStep) {
+      // The interrupted step's own rerun.
+      const claim = { ...held, id: claimId, revision, claimed_at: at, executor };
+      const next_ = { ...doc, claim, last: { id: held.id, ended_at: at, outcome: 'abandoned' } };
+      return claimResult('takeover', { raw: encodeClaim(next_), claim, budget: doc.budget, reconcile: true, abandoned: held.id });
+    }
+    last = { id: held.id, ended_at: at, outcome: 'abandoned' };
+    abandoned = held.id;
+  } else if (keptOut) {
+    // Read on the workflow, claim or none: a claim abandoned, or a step run
+    // outside the chain, may have left them.
+    return unreconciled('an earlier step');
+  }
+  let budget = doc?.budget ?? null;
+  if (budget === null) {
+    if (!validLimit(budgetLimit)) return claimResult('budget-undeclared', { diagnostic: 'no continued-step budget is open and the runtime declares no default (step_budget)' });
+    budget = { limit: budgetLimit, used: 0, opened_at: at, opened_by: 'default' };
+  }
+  // A chain stopped (a no-progress stop, or a step released `stopped`) stays
+  // stopped until the owner's command opens a budget after it.
+  const last_ = doc?.last ?? null;
+  if (held === null && last_?.outcome === 'stopped' && endedIn(last_, budget)) {
+    return claimResult('chain-stopped', { budget, diagnostic: `the chain stopped at claim ${last_.id}; the owner's own command opens a new budget` });
+  }
+  if (budget.used >= budget.limit) return claimResult('budget-reached', { budget, diagnostic: `the continued-step budget is used up (${budget.used} of ${budget.limit}); the owner's own command opens a new one` });
+  const claim = { id: claimId, transition, revision, claimed_at: at, executor, before };
+  const nextDoc = { v: CONTINUATION_VERSION, budget: { ...budget, used: budget.used + 1 }, claim, last };
+  return claimResult('claimed', { raw: encodeClaim(nextDoc), claim, budget: nextDoc.budget, abandoned });
+}
+
+/**
+ * End a claim: `outcome` done, stopped or abandoned, fenced by `claimId` and
+ * `executor`. A `done` whose `after` shows no progress is recorded `stopped`
+ * (state `no-progress`). Returns `{ state, raw, outcome, diagnostic }`.
+ */
+export function releaseClaim(raw, { claimId, executor, outcome, after = null, now } = {}) {
+  if (!CLAIM_OUTCOMES.includes(outcome)) throw new ContinuationRecordError(`a claim ends ${CLAIM_OUTCOMES.join(', ')} (got ${JSON.stringify(outcome)})`);
+  const d = decodeDocument(CONTINUE_CLAIM_KEY, raw);
+  if (d.state === 'unreadable') return { state: 'unreadable', raw: null, outcome: null, diagnostic: d.diagnostic };
+  const doc = d.doc;
+  if (doc !== null && doc.last?.id === claimId) return { state: 'replay', raw: null, outcome: doc.last.outcome, diagnostic: null };
+  if (doc === null || doc.claim === null || doc.claim.id !== claimId) {
+    return { state: 'not-held', raw: null, outcome: null, diagnostic: `claim ${claimId} is not the claim held${doc?.claim ? ` (${doc.claim.id} is)` : ''}` };
+  }
+  if (!sameExecutor(doc.claim.executor, executor)) return { state: 'not-executor', raw: null, outcome: null, diagnostic: `claim ${claimId} is held by another executor` };
+  const noProgress = outcome === 'done' && after !== null && progressEqual(doc.claim.before, after);
+  const recorded = noProgress ? 'stopped' : outcome;
+  const nextDoc = { ...doc, claim: null, last: { id: claimId, ended_at: isoOf(now), outcome: recorded } };
+  return { state: noProgress ? 'no-progress' : 'released', raw: encodeClaim(nextDoc), outcome: recorded, diagnostic: null };
+}
+
+/**
+ * The owner's new budget after a stop. Returns `{ state, raw, budget,
+ * abandoned, diagnostic }`; `kept` (nothing written) when no stop calls for
+ * one.
+ */
+export function openOwnerBudget(raw, { limit = null, now, liveness = null, reconcileOpen = false, commitPending = false } = {}) {
+  const d = decodeDocument(CONTINUE_CLAIM_KEY, raw);
+  if (d.state === 'unreadable') return { state: 'unreadable', raw: null, budget: null, abandoned: null, diagnostic: d.diagnostic };
+  const doc = d.doc;
+  const at = isoOf(now);
+  let last = doc?.last ?? null;
+  let abandoned = null;
+  if (doc?.claim) {
+    if (liveness !== 'gone') return { state: 'held', raw: null, budget: doc.budget, abandoned: null, diagnostic: `claim ${doc.claim.id} (${doc.claim.transition}) is still held; it ends before a new budget opens` };
+    if (reconcileOpen || commitPending) return { state: 'reconcile-first', raw: null, budget: doc.budget, abandoned: null, diagnostic: `claim ${doc.claim.id} was interrupted and what it did is not reconciled yet` };
+    last = { id: doc.claim.id, ended_at: at, outcome: 'abandoned' };
+    abandoned = doc.claim.id;
+  }
+  // A stop in the budget now open (a slot used); a retry whose answer was lost finds the
+  // budget it opened unused, and keeps it.
+  const stoppedSince = ['stopped', 'abandoned'].includes(doc?.last?.outcome) && endedIn(doc.last, doc.budget);
+  const stopped = doc === null || abandoned !== null || doc.budget.used >= doc.budget.limit || stoppedSince;
+  if (!stopped) return { state: 'kept', raw: null, budget: doc.budget, abandoned: null, diagnostic: null };
+  if (!validLimit(limit)) return { state: 'budget-undeclared', raw: null, budget: doc?.budget ?? null, abandoned: null, diagnostic: 'the runtime declares no continued-step budget (step_budget)' };
+  const budget = { limit, used: 0, opened_at: at, opened_by: 'owner' };
+  return { state: 'opened', raw: encodeClaim({ v: CONTINUATION_VERSION, budget, claim: null, last }), budget, abandoned, diagnostic: null };
+}
+
+/**
+ * The owner's exit for a claim whose executor is gone or cannot be judged:
+ * ends claim `claimId` abandoned. A claim whose executor still runs is
+ * `held`: it ends by that executor's release. What the claim's step left to
+ * reconcile stays on the workflow, where every later take reads it. Returns
+ * `{ state, raw, diagnostic }`.
+ */
+export function abandonClaim(raw, { claimId, now, liveness = null } = {}) {
+  const d = decodeDocument(CONTINUE_CLAIM_KEY, raw);
+  if (d.state === 'unreadable') return { state: 'unreadable', raw: null, diagnostic: d.diagnostic };
+  const doc = d.doc;
+  if (doc !== null && doc.last?.id === claimId) return { state: 'replay', raw: null, diagnostic: null };
+  if (doc?.claim?.id !== claimId) return { state: 'not-held', raw: null, diagnostic: `claim ${claimId} is not the claim held` };
+  if (liveness === 'live') return { state: 'held', raw: null, diagnostic: `claim ${claimId} (${doc.claim.transition}) is held by ${doc.claim.executor.host} session ${doc.claim.executor.session} pid ${doc.claim.executor.pid}, still running` };
+  return { state: 'abandoned', raw: encodeClaim({ ...doc, claim: null, last: { id: claimId, ended_at: isoOf(now), outcome: 'abandoned' } }), diagnostic: null };
+}
