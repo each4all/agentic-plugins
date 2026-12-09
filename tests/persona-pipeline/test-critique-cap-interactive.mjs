@@ -56,17 +56,21 @@ for (const persona of personasFor('scripts/lib/continuation-level.mjs')) {
       const discover = async (args) => { asked = args; return '/runtime'; };
       let ranWith = null;
       const run = async (args) => { ranWith = args; return { status: 0, stdout: JSON.stringify({ ok: true, level: 'land', reason: 'user' }), stderr: '', error: null }; };
-      deepStrictEqual(await L.resolveContinuationLevel({ autopilot: false, repoRoot: '/repo', env: {}, discover, run }), { level: 'land', reason: 'user', detail: null });
+      deepStrictEqual(await L.resolveContinuationLevel({ autopilot: false, repoRoot: '/repo', env: {}, discover, run }), { level: 'land', reason: 'user', detail: null, stepBudget: null });
       deepStrictEqual(ranWith, { root: '/runtime', repoRoot: '/repo', env: {} });
       deepStrictEqual(asked, { env: {} });
       strictEqual((await L.resolveContinuationLevel({ autopilot: false, repoRoot: '/repo', env: {}, discover: root, run: ran({ ok: true, level: 'local' }) })).level, 'local');
+      // The budget's default the runtime declares (B2), a whole number from 1 to 64, or none.
+      for (const [step_budget, want] of [[20, 20], [1, 1], [64, 64], [0, null], [65, null], ['20', null], [2.5, null]]) {
+        strictEqual((await L.resolveContinuationLevel({ autopilot: false, repoRoot: '/repo', env: {}, discover: root, run: ran({ ok: true, level: 'local', step_budget }) })).stepBudget, want, String(step_budget));
+      }
       strictEqual(L.CONTINUATION_RUNTIME_FLOOR, '0.106.0');
       strictEqual(L.CONTINUATION_CAPABILITY, 'interactive-continue.mjs');
     });
 
     it('reads off under any named autopilot run, with no runtime, on a failed or unreadable run, or a failed report; a report\'s own off keeps its reason; it never throws', async () => {
       const never = async () => { throw new Error('not asked'); };
-      deepStrictEqual(await L.resolveContinuationLevel({ repoRoot: '/repo', autopilot: S.autopilotNamed(AUTO), env: AUTO, discover: never, run: never }), { level: 'off', reason: 'autopilot-run', detail: null });
+      deepStrictEqual(await L.resolveContinuationLevel({ repoRoot: '/repo', autopilot: S.autopilotNamed(AUTO), env: AUTO, discover: never, run: never }), { level: 'off', reason: 'autopilot-run', detail: null, stepBudget: null });
       // A caller that does not say reads off, and only state.mjs reads the variable.
       strictEqual((await L.resolveContinuationLevel({ repoRoot: '/repo', env: {}, discover: never, run: never })).reason, 'autopilot-unknown');
       deepStrictEqual([S.autopilotNamed({ AGENTIC_AUTOPILOT: 'x' }), S.autopilotNamed({ AGENTIC_AUTOPILOT: '' }), S.autopilotNamed({})], [true, false, false]);
@@ -76,9 +80,9 @@ for (const persona of personasFor('scripts/lib/continuation-level.mjs')) {
       strictEqual((await L.resolveContinuationLevel({ autopilot: false, repoRoot: '/repo', env: {}, discover: root, run: ran('not json') })).reason, 'level-unreadable');
       strictEqual((await L.resolveContinuationLevel({ autopilot: false, repoRoot: '/repo', env: {}, discover: root, run: ran({ level: 'full' }) })).reason, 'level-unreadable');
       for (const ok of [false, undefined, 'true']) {
-        deepStrictEqual(await L.resolveContinuationLevel({ autopilot: false, repoRoot: '/repo', env: {}, discover: root, run: ran({ ok, level: 'local' }) }), { level: 'off', reason: 'level-unreadable', detail: 'the level report does not say it succeeded' });
+        deepStrictEqual(await L.resolveContinuationLevel({ autopilot: false, repoRoot: '/repo', env: {}, discover: root, run: ran({ ok, level: 'local' }) }), { level: 'off', reason: 'level-unreadable', detail: 'the level report does not say it succeeded', stepBudget: null });
       }
-      deepStrictEqual(await L.resolveContinuationLevel({ autopilot: false, repoRoot: '/repo', env: {}, discover: root, run: ran({ ok: true, level: 'off', reason: 'not-yet-enabled' }) }), { level: 'off', reason: 'not-yet-enabled', detail: null });
+      deepStrictEqual(await L.resolveContinuationLevel({ autopilot: false, repoRoot: '/repo', env: {}, discover: root, run: ran({ ok: true, level: 'off', reason: 'not-yet-enabled', step_budget: 20 }) }), { level: 'off', reason: 'not-yet-enabled', detail: null, stepBudget: null });
       strictEqual((await L.resolveContinuationLevel({ autopilot: false, repoRoot: '/repo', env: {}, discover: async () => { throw new Error('x'); }, run: never })).reason, 'level-failed');
       strictEqual((await L.resolveContinuationLevel({ autopilot: false, repoRoot: '', env: {}, discover: never, run: never })).reason, 'no-checkout');
       deepStrictEqual(['off', 'local', 'land'].map(L.continuationOn), [false, true, true]);

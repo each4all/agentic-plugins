@@ -332,7 +332,12 @@ re-checked by a later step; the others stay.
    it (the next step, the tree and the review evidence's digest, which the
    no-progress rule compares); and how the last claim ended (`done`,
    `stopped` or `abandoned`). The workflow's revision is the flat key
-   `revision`, a whole number, read as 0 when absent. *Amended 2026-12-07 (the reservation and the revision): [history](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-07--the-continuation-records-r1-readers).*
+   `revision`, a whole number, read as 0 when absent; every write of a
+   workflow or macro record moves it on by one, but a snapshot (no change)
+   and the archive's mark-only write. On Codex, where no process that
+   outlives the step can be verified, no claim is taken and a continued
+   step stops before it (an honest limit, principle 5). *Amended 2026-12-07 (the reservation and the revision): [history](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-07--the-continuation-records-r1-readers).*
+   *Amended 2026-12-09 (the claim built): [history](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-09--decision-4-item-3-the-claim-built-b2).*
 4. **CI** gets no automatic fix loop: a red check stops (Decision 2,
    item 4). The proposal names the failing job and, when the failure is in
    the change's own tests, `/engineer:refine` with it.
@@ -707,3 +712,5 @@ The records behind this decision, in [the history file](history/0074-interactive
 - 2026-12-08, implementation note: [the direction approval and the within-direction mark (D1-direction-approval)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-08--the-direction-approval-and-the-within-direction-mark-d1-direction-approval)
 - 2026-12-08, amendment: [Decision 4, item 1: the count and writer built (B1)](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-08--decision-4-item-1-the-count-and-writer-built-b1)
 - 2026-12-08, implementation note: [the interactive critique cap (B1-critique-cap)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-08--the-interactive-critique-cap-b1-critique-cap)
+- 2026-12-09, amendment: [Decision 4, item 3: the claim built (B2)](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-09--decision-4-item-3-the-claim-built-b2)
+- 2026-12-09, implementation note: [the continued-step claim (B2-step-claim)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-09--the-continued-step-claim-b2-step-claim)

@@ -3241,7 +3241,9 @@ describe('ADR-0068 Decision 8, item 7 — the release before this one', () => {
         await old.appendPhase({ workflowPath: fx.macroPath, host: 'codex', phaseLabel: 'n', phaseNote: 'x', event: 'updated' });
         await old.updateSubtask({ workflowPath: fx.macroPath, host: 'codex', subtaskId: 'B', status: 'in_progress', engineerWorkflowId: 'compose-20261020T000000Z-b0b0b0' });
         deepStrictEqual(keys(macroText(fx)), lines);
-        const fm = macroText(fx).slice(4, macroText(fx).indexOf('\n---\n')).split('\n');
+        // The revision (ADR-0074, B2), a key this release does not know either,
+        // is carried after them.
+        const fm = macroText(fx).slice(4, macroText(fx).indexOf('\n---\n')).split('\n').filter((l) => !l.startsWith('revision: '));
         deepStrictEqual(fm.slice(-2), lines, 'still the last keys');
         await rejects(() => old.recordEngineerTerminal({ workflowPath: fx.macroPath, host: 'codex', subtaskId: 'A', engineerWorkflowId: child.id, branchCommit: 'abc1234', expectDispatch: expect }),
           /\(dispatch-changed\)/);

@@ -70,7 +70,8 @@ describe('the macro\'s consensus task file (ADR-0067 Decision 8)', () => {
     let { frontmatter } = await readWorkflow(macro);
     deepStrictEqual([frontmatter.awaiting_owner_gate, frontmatter.awaiting_owner_run_id], ['plan-conflict', RUN]);
     const keys = (await readFile(macro, 'utf8')).split('\n---\n')[0].split('\n').filter((l) => /^[a-z_]+:/.test(l)).map((l) => l.split(':')[0]);
-    strictEqual(keys.at(-1), 'awaiting_owner_run_id', 'the run id is the last key');
+    // The revision (ADR-0074, B2), added after it, follows it.
+    strictEqual(keys.filter((k) => k !== 'revision').at(-1), 'awaiting_owner_run_id', 'the run id is the last key');
     await rejects(setPlan({ workflowPath: macro, host: 'claude', subtasks: SUBTASKS, verdict: 'concerns', runId: RUN }), /a run id goes with the verdict conflict/);
     await rejects(conflictPlan(macro, 'a.b'), /is not a run id/);
     const subtasks = join(macro, '..', 'subtasks.json');

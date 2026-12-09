@@ -228,8 +228,9 @@ for (const persona of VERIFY_PERSONAS) {
         const { opDir } = resume(dir, 'critique', offer(sha));
         // The outcome check runs before the cap check, and registers a run
         // that never launched even when a later check refuses (C2-F2): that
-        // registration, in critique_outcome, is the only write a refusal leaves.
-        const settledPart = (text) => text.replace(/^(updated_at|critique_outcome): .*\n/gm, '').replace(/\n{3,}/g, '\n\n');
+        // registration, in critique_outcome (with the revision its write moves,
+        // ADR-0074 B2), is the only write a refusal leaves.
+        const settledPart = (text) => text.replace(/^(updated_at|critique_outcome|revision): .*\n/gm, '').replace(/\n{3,}/g, '\n\n');
         const before = settledPart(await readFile(wf, 'utf8'));
         for (const files of [{}, { 'verify-request.json': { ...REQ, on_pass: { kind: 'verb', verb: 'refine', confidence: 'HIGH' } } }]) {
           const tdir = await textDir(area, texts(files));

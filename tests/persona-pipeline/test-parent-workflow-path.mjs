@@ -123,7 +123,8 @@ for (const persona of personasFor('scripts/state.mjs')) {
         const r = runState(createArgs(lane, ['--parent-workflow', macroId, '--originating-subtask', 'T1', '--parent-workflow-path', macroPath]));
         strictEqual(r.status, 0, r.stderr);
         const child = r.stdout.trim();
-        const fm = frontmatterOf(readFileSync(child, 'utf8')).trimEnd().split('\n');
+        // The revision (ADR-0074, B2), a later key, is left out.
+        const fm = frontmatterOf(readFileSync(child, 'utf8')).trimEnd().split('\n').filter((l) => !l.startsWith('revision: '));
         // The ADR-0063 S1 rule: an older reader writes a key it does not know
         // after every key it knows, so the key sits last.
         strictEqual(fm.at(-2), `parent_workflow_path: ${JSON.stringify(macroPath)}`, fm.join('\n'));

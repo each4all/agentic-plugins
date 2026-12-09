@@ -443,6 +443,8 @@ const LOCK_SITES = {
   directionMark: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   // ADR-0074 Decision 4, item 1 — the interactive critique cap's disposition.
   disposeInteractiveCap: { calls: 1, writers: ['LANE_WRITERS.plain'] },
+  // ADR-0074 Decision 4, item 3 — the continued-step claim (B2).
+  continueClaim: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   clearAwaitingOwner: { calls: 1, writers: ['writerOf(operation)'] },
   recordVerifyRequest: { calls: 1, writers: ['writerOf(operation)'] },
   verifyWrite: { calls: 1, writers: ['=LANE_WRITERS.job', 'writer'] },
@@ -476,6 +478,8 @@ const WRITER_SUBCOMMANDS = [
   'direction-approve', 'direction-mark',
   // ADR-0074 Decision 4, item 1 — ADR-0072 Decision 2 at the interactive cap.
   'critique-cap-dispose',
+  // ADR-0074 Decision 4, item 3 — the continued-step budget and its claim.
+  'continue-claim',
 ];
 const READER_SUBCOMMANDS = [
   'find-active', 'resolve-workflow', 'list-workflows', 'dispatch-selection', 'read', 'review-status', 'ensemble-verdict',
@@ -510,7 +514,7 @@ const IMPORTS = {
 
 // Every mention of withFileLock in state.mjs: its definition, the calls above
 // and the comments and messages that name it.
-const WITH_FILE_LOCK_MENTIONS = 67;
+const WITH_FILE_LOCK_MENTIONS = 68;
 
 const FUNCTION_RE = /^(?:export )?(?:async )?function (\w+)/gm;
 

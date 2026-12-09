@@ -98,7 +98,8 @@ for (const persona of personasFor('scripts/state.mjs')) {
           env: { ...cleanEnv(), AGENTIC_AUTOPILOT: 'autopilot-20261025T000000Z-abcdef', AGENTIC_AUTOPILOT_STEP: '1' },
         });
         const text = readFileSync(filePath, 'utf8');
-        const fm = text.slice(4, text.indexOf('\n---\n', 4)).split('\n').filter((l) => /^[a-z_]+:/.test(l));
+        // The revision every write records (ADR-0074, B2) is a later key.
+        const fm = text.slice(4, text.indexOf('\n---\n', 4)).split('\n').filter((l) => /^[a-z_]+:/.test(l) && !l.startsWith('revision:'));
         ok(fm.some((l) => l.startsWith('verify_attempt:')), 'the autopilot write left its mark');
         ok(fm.at(-1).startsWith('persona_operations:'), fm.at(-1));
       }));

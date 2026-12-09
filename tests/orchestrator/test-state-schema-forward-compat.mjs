@@ -550,7 +550,7 @@ async function importSchema11Reader(dir, { alsoUnknown = [] } = {}) {
   // directories' make and release (C175), and the session advice (ADR-0074
   // Decision 6), the script imports beside it.
   await mkdir(join(dir, 'lib'), { recursive: true });
-  for (const lib of ['state-root.mjs', 'run-locks.mjs', 'process-identity.mjs', 'cutover.mjs', 'lane-advice.mjs', 'worktree-proposal.mjs', 'command-args.mjs', 'args-file.mjs', 'rebind.mjs', 'holds-records.mjs', 'holds.mjs', 'hold-ops.mjs', 'hold-activation.mjs', 'instructions.mjs', 'instruct-apply.mjs', 'review-attempts.mjs', 'continuation-records.mjs', 'cli-entry.mjs', 'scope.mjs', 'scope-reader.mjs', 'agentic-dir.mjs', 'session-advice.mjs']) {
+  for (const lib of ['state-root.mjs', 'run-locks.mjs', 'process-identity.mjs', 'cutover.mjs', 'lane-advice.mjs', 'worktree-proposal.mjs', 'command-args.mjs', 'args-file.mjs', 'rebind.mjs', 'holds-records.mjs', 'holds.mjs', 'hold-ops.mjs', 'hold-activation.mjs', 'instructions.mjs', 'instruct-apply.mjs', 'review-attempts.mjs', 'continuation-records.mjs', 'continuation-level.mjs', 'continue-claim.mjs', 'peer-snapshot.mjs', 'cli-entry.mjs', 'scope.mjs', 'scope-reader.mjs', 'agentic-dir.mjs', 'session-advice.mjs']) {
     await copyFile(resolve(REPO_ROOT, 'plugins/orchestrator/scripts/lib', lib), join(dir, 'lib', lib));
   }
   return import(pathToFileURL(join(dir, 'state.mjs')).href);
@@ -558,10 +558,11 @@ async function importSchema11Reader(dir, { alsoUnknown = [] } = {}) {
 
 const newKeyLines = (text) => text.match(new RegExp(`^(${SCHEMA_12_KEYS.join('|')}): .*$`, 'gm')) ?? [];
 const frontmatterBlock = (text) => text.slice(0, text.indexOf('\n---\n') + 5);
-// The frontmatter's lines without the ADR-0068 Decision 8 keys, which follow
-// every key these blocks check the place of (the D8 block below checks theirs).
+// The frontmatter's lines without the ADR-0068 Decision 8 keys and the
+// revision every write records (ADR-0074, B2), which follow every key these
+// blocks check the place of (the D8 block below checks theirs).
 const frontmatterLines = (text) => text.slice(4, text.indexOf('\n---\n')).split('\n')
-  .filter((line) => !D8_KEYS.some((k) => line.startsWith(`${k}: `)));
+  .filter((line) => !D8_KEYS.some((k) => line.startsWith(`${k}: `)) && !line.startsWith('revision: '));
 const st = (id, extra = {}) => ({
   id, verb: 'compose', branch: `feat/${id.toLowerCase()}`, blocked_by: [], status: 'pending', ...extra,
 });
@@ -586,6 +587,9 @@ describe('ADR-0063 D6 — a 1.1-era reader carries the 1.2 keys', () => {
         const ownerEnv = { ...process.env };
         delete ownerEnv.AGENTIC_AUTOPILOT;
         await approvePlan({ workflowPath: filePath, host: 'claude', env: ownerEnv });
+        // The revision (ADR-0074, B2) is a key of a later era, which this
+        // simulated reader knows: left out of the byte round trip.
+        await writeFile(filePath, (await readFile(filePath, 'utf8')).replace(/^revision: \d+\n/m, ''));
         const original = await readFile(filePath, 'utf8');
         deepStrictEqual(frontmatterLines(original).slice(-4), ['terminal_marker: false', ...newKeyLines(original)]);
         const lines = newKeyLines(original);

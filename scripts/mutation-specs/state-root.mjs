@@ -2915,8 +2915,8 @@ export const MUTATIONS = [
     to: "    const updateDir = join(creationRoot(resolvePath(workflowPath, '../../../../..')).root, stateDirRel(), 'workflows');\n    await ensureDir(updateDir, 0o700);\n    await writeWorkflow(join(updateDir, basename(workflowPath)), frontmatter, newBody, ownership, { nextStep: nextStepWrite !== null });\n    // ADR-0067 Decision 8 — a gate set again over itself",
     why: 'append writes a local record under the creation root', killed_by: /updated in place, never copied/ },
   { id: 'RE18', file: ORCH_RE, tests: [O_RE],
-    from: '    await atomicWrite(\n      workflowPath,\n      assembleWorkflowFile(frontmatter, newBody),\n      { lockPath, token },\n    );\n    return {\n      frontmatter, workflowPath, promoted, allTerminal,\n',
-    to: "    const updateDir = join(creationRoot(resolvePath(workflowPath, '../../../../..')).root, STATE_DIR_REL, 'workflows');\n    await ensureDir(updateDir, 0o700);\n    await atomicWrite(\n      join(updateDir, basename(workflowPath)),\n      assembleWorkflowFile(frontmatter, newBody),\n      { lockPath, token },\n    );\n    return {\n      frontmatter, workflowPath, promoted, allTerminal,\n",
+    from: '    await atomicWrite(\n      workflowPath,\n      revisedText(frontmatter, newBody),\n      { lockPath, token },\n    );\n    return {\n      frontmatter, workflowPath, promoted, allTerminal,\n',
+    to: "    const updateDir = join(creationRoot(resolvePath(workflowPath, '../../../../..')).root, STATE_DIR_REL, 'workflows');\n    await ensureDir(updateDir, 0o700);\n    await atomicWrite(\n      join(updateDir, basename(workflowPath)),\n      revisedText(frontmatter, newBody),\n      { lockPath, token },\n    );\n    return {\n      frontmatter, workflowPath, promoted, allTerminal,\n",
     why: 'plan-set writes a local macro under the creation root', killed_by: /updated in place, never copied/ },
 
   // ---- DS: the dispatch selection the child records, compared by every binding
