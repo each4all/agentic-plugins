@@ -25,6 +25,12 @@
 //
 // Only `local` and `land` turn the interactive critique cap on (Decision 4,
 // item 1); `land` is `local` for every step that writes nothing remote.
+//
+// The report also carries the continued-step budget's default (Decision 4,
+// item 3; B2): `stepBudget` is the runtime's `step_budget` when it is a
+// whole number from 1 to 64, else null (a runtime that declares none, or a
+// level that is off). The floor stays: a runtime without the declaration
+// still gives its level, and only a step that opens a budget needs it.
 
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
@@ -38,7 +44,9 @@ const LEVEL_TIMEOUT_MS = 30_000;
 /** Whether a level turns the interactive critique cap on. */
 export const continuationOn = (level) => level === 'local' || level === 'land';
 
-const off = (reason, detail = null) => ({ level: 'off', reason, detail });
+const off = (reason, detail = null) => ({ level: 'off', reason, detail, stepBudget: null });
+const STEP_BUDGET_MAX = 64;
+const stepBudgetOf = (report) => (Number.isSafeInteger(report.step_budget) && report.step_budget >= 1 && report.step_budget <= STEP_BUDGET_MAX ? report.step_budget : null);
 
 // The runtime's root with the capability at or over the floor, or null; the
 // default resolver, loaded only when it is used.
@@ -62,7 +70,7 @@ function defaultRun({ root, repoRoot, env }) {
 
 /**
  * The effective level of the checkout `repoRoot` (the workflow's checkout):
- * `{ level, reason, detail }`, `level` one of CONTINUATION_LEVELS.
+ * `{ level, reason, detail, stepBudget }`, `level` one of CONTINUATION_LEVELS.
  * `autopilot` is whether an autopilot run is named (autopilotNamed in
  * state.mjs): only `false` reads further. Seams:
  * `discover({env})` resolves the runtime's root or null; `run({root,
@@ -93,7 +101,7 @@ export async function resolveContinuationLevel({ repoRoot, autopilot, env = proc
     // A level other than off only from a report that says it succeeded (the
     // runtime's `ok` is a boolean): a missing or other value is no level.
     if (report.ok !== true) return off('level-unreadable', 'the level report does not say it succeeded');
-    return { level: report.level, reason: typeof report.reason === 'string' ? report.reason : null, detail: null };
+    return { level: report.level, reason: typeof report.reason === 'string' ? report.reason : null, detail: null, stepBudget: stepBudgetOf(report) };
   } catch (err) {
     return off('level-failed', String(err?.message ?? err));
   }
