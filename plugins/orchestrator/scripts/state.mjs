@@ -62,11 +62,23 @@ import { fileURLToPath } from 'node:url';
 import { landingEvidence, resolveLanding, dispatchTimeFromWorkflowId } from './landing.mjs';
 import {
   CONTINUE_CLAIM_KEY,
+  ContinuationRecordError,
   MACRO_CONTINUATION_KEYS,
   REVISION_KEY,
+  abandonClaim,
+  claimIdFor,
+  claimState,
+  currentNextStep,
+  openOwnerBudget,
   projectMacroContinuation,
+  projectRevision,
+  releaseClaim,
+  takeClaim,
   validateRevision,
 } from './lib/continuation-records.mjs';
+import { continuationOn, resolveContinuationLevel } from './lib/continuation-level.mjs';
+import { evidenceDigest, executorLiveness, headCommit, reconcileFacts, resolveExecutor } from './lib/continue-claim.mjs';
+import { captureWorkingTree } from './lib/peer-snapshot.mjs';
 import { REVIEW_ATTEMPTS_KEY, applyReviewAttempt, decodeReviewAttempts, isReviewType, observeReviewGaps, outcomeOf, treeOf } from './lib/review-attempts.mjs';
 import {
   commandCheckout,
@@ -2195,6 +2207,51 @@ function parseScalar(text) {
 // -----------------------------------------------------------------------------
 // File assembly
 
+/**
+ * ADR-0074 Decision 4, item 3 (implementation note of 2026-12-09, B2) — every
+ * write of a macro record moves its `revision` on by one (absent reads 0), as
+ * the persona's writers do, so a check that read it and a later write can tell
+ * whether the macro changed in between. A snapshot (the Stop hook's) keeps it:
+ * it is no change. Called on the record about to be written, never on a
+ * read-back assembly.
+ */
+export function bumpRevision(frontmatter) {
+  const current = projectRevision(frontmatter);
+  if (current >= Number.MAX_SAFE_INTEGER) {
+    throw new Error(`${REVISION_KEY} ${current} cannot move on: it is the largest whole number a reader keeps; nothing was written`);
+  }
+  frontmatter[REVISION_KEY] = current + 1;
+}
+
+/** The bytes of a write of the record: its revision moved on, then assembled. */
+function revisedText(frontmatter, body) {
+  bumpRevision(frontmatter);
+  return assembleWorkflowFile(frontmatter, body);
+}
+
+/**
+ * ADR-0074 Decision 4, item 3 (B2) — the macro's publication digest, as the
+ * persona's publicationDigest computes a workflow's: sha256 over the canonical
+ * JSON of the frontmatter without the continuation records
+ * (MACRO_CONTINUATION_KEYS), `updated_at`, `last_snapshot` and a snapshot's
+ * `host_history` event, and of the body as written. A continued step's check
+ * reads it with the revision; its claim compares both under the lock. Any
+ * other write moves it. Computed over the record as it reads back from the
+ * file, never over one in memory (history/0074, For the writers (B2)).
+ */
+export function publicationDigest(frontmatter, body) {
+  const fm = { ...frontmatter };
+  for (const k of [...MACRO_CONTINUATION_KEYS, 'updated_at', 'last_snapshot']) delete fm[k];
+  if (Array.isArray(fm.host_history)) fm.host_history = fm.host_history.filter((event) => event?.event !== 'snapshot');
+  for (const { key, value, raw } of frontmatter[FORWARD_COMPAT_UNKNOWNS] ?? []) {
+    const parsed = parseScalar(typeof raw === 'string' ? raw : yamlScalar(value));
+    Object.defineProperty(fm, key, { value: parsed, enumerable: true, writable: true, configurable: true });
+  }
+  const text = String(body ?? '').replace(/^\n+/, '');
+  const written = text.endsWith('\n') ? text : `${text}\n`;
+  return createHash('sha256').update(canonicalJson({ frontmatter: fm, body: written })).digest('hex');
+}
+
 export function assembleWorkflowFile(frontmatter, body) {
   const fmText = serializeFrontmatter(frontmatter);
   const trailingBody = body.endsWith('\n') ? body : `${body}\n`;
@@ -3025,7 +3082,7 @@ export async function createWorkflowUnderLock({
 
   const filePath = join(storage.workflows, `${workflowId}.md`);
   await ensureDir(storage.workflows, 0o700);
-  await atomicWrite(filePath, assembleWorkflowFile(frontmatter, body), ownership);
+  await atomicWrite(filePath, revisedText(frontmatter, body), ownership);
 
   return { workflowId, filePath, frontmatter, body };
 }
@@ -3111,7 +3168,7 @@ export async function appendPhase({
 
     await atomicWrite(
       workflowPath,
-      assembleWorkflowFile(frontmatter, newBody),
+      revisedText(frontmatter, newBody),
       { lockPath, token },
     );
     return { frontmatter, workflowPath, skipped: false };
@@ -3149,6 +3206,7 @@ export async function snapshot({
       { host, at: nowIso, event: 'snapshot' },
     ];
 
+    // A snapshot keeps the revision (bumpRevision): it is no change.
     await atomicWrite(
       workflowPath,
       assembleWorkflowFile(frontmatter, body),
@@ -3193,7 +3251,7 @@ export async function setCheckpoint({
 
     await atomicWrite(
       workflowPath,
-      assembleWorkflowFile(frontmatter, body),
+      revisedText(frontmatter, body),
       { lockPath, token },
     );
     return { frontmatter, workflowPath };
@@ -3296,7 +3354,7 @@ export async function recordPendingEnsemble({
     frontmatter.updated_at = nowIso;
     await atomicWrite(
       workflowPath,
-      assembleWorkflowFile(frontmatter, body),
+      revisedText(frontmatter, body),
       { lockPath, token },
     );
     return { frontmatter, workflowPath };
@@ -3521,7 +3579,7 @@ export async function commitEnsemble({
 
     await atomicWrite(
       workflowPath,
-      assembleWorkflowFile(frontmatter, body),
+      revisedText(frontmatter, body),
       { lockPath, token },
     );
     return { frontmatter, workflowPath, idempotentSkip: alreadyCommitted };
@@ -3762,7 +3820,7 @@ export async function setPlan({
 
     await atomicWrite(
       workflowPath,
-      assembleWorkflowFile(frontmatter, newBody),
+      revisedText(frontmatter, newBody),
       { lockPath, token },
     );
     return {
@@ -4071,7 +4129,7 @@ export async function setAwaitingOwner({
     ];
     await atomicWrite(
       workflowPath,
-      assembleWorkflowFile(frontmatter, body),
+      revisedText(frontmatter, body),
       { lockPath, token },
     );
     const retired = replacedRunId === null
@@ -4139,7 +4197,7 @@ export async function clearAwaitingOwner({
     ];
     await atomicWrite(
       workflowPath,
-      assembleWorkflowFile(frontmatter, `${body}${note}`),
+      revisedText(frontmatter, `${body}${note}`),
       { lockPath, token },
     );
     const retired = runId === undefined
@@ -4389,7 +4447,7 @@ async function writeApproval({ workflowPath, host, expectHash, expectRebind, sca
     ];
     await atomicWrite(
       workflowPath,
-      assembleWorkflowFile(frontmatter, `${body}${note}`),
+      revisedText(frontmatter, `${body}${note}`),
       { lockPath, token },
     );
     return {
@@ -5079,7 +5137,7 @@ export async function updateSubtask(opts) {
 
     await atomicWrite(
       workflowPath,
-      assembleWorkflowFile(frontmatter, newBody),
+      revisedText(frontmatter, newBody),
       { lockPath, token },
     );
     return {
@@ -5349,7 +5407,7 @@ export async function recordEngineerTerminal({
     const retireNote = vouchNote ? `${vouchNote}\n\n` : '';
     await atomicWrite(
       workflowPath,
-      assembleWorkflowFile(frontmatter, `${body}${note}${retireNote}`),
+      revisedText(frontmatter, `${body}${note}${retireNote}`),
       { lockPath, token },
     );
     return { workflowPath, subtask: updated, noted: note.length > 0, boundOwner, promotedToInProgress };
@@ -5452,7 +5510,12 @@ export async function archiveWorkflow({
         ...(frontmatter.host_history ?? []),
         { host, at: nowIso, event: 'archived' },
       ];
-      const archivedBytes = assembleWorkflowFile(frontmatter, body);
+      // ADR-0074 B2 — an archived macro takes no continued step, and no
+      // release reaches it there: a claim still held ends abandoned in the
+      // copy (an unreadable record is kept as it is).
+      const heldClaim = claimState(frontmatter[CONTINUE_CLAIM_KEY]).claim;
+      if (heldClaim) frontmatter[CONTINUE_CLAIM_KEY] = abandonClaim(frontmatter[CONTINUE_CLAIM_KEY], { claimId: heldClaim.id, now: new Date(nowIso) }).raw;
+      const archivedBytes = revisedText(frontmatter, body);
       const destination = await archiveCandidateWithRaceRetry({
         targetDir,
         baseName,
@@ -5596,7 +5659,7 @@ export async function bulkSubtaskStatus({
     ];
     await atomicWrite(
       workflowPath,
-      assembleWorkflowFile(frontmatter, body),
+      revisedText(frontmatter, body),
       { lockPath, token },
     );
     return { workflowPath, transitionedIds };
@@ -5662,7 +5725,7 @@ export async function setMacroTerminal({
     ];
     await atomicWrite(
       workflowPath,
-      assembleWorkflowFile(frontmatter, body),
+      revisedText(frontmatter, body),
       { lockPath, token },
     );
     return { workflowPath, frontmatter };
@@ -6871,7 +6934,7 @@ async function acknowledgeDelivery({ workflowPath, host, deliveryId, now, contes
     frontmatter.host_history = [...(frontmatter.host_history ?? []), { host, at: nowIso, event: 'updated' }];
     const note = `### Owner instruction delivered (${p.delivery_id}) @ ${nowIso}\n\n` +
       `${p.child} (subtask ${p.subtask}) holds the note of the change (ADR-0068 Decision 8, item 4).\n\n`;
-    await atomicWrite(workflowPath, assembleWorkflowFile(frontmatter, `${body}${note}`), { lockPath, token });
+    await atomicWrite(workflowPath, revisedText(frontmatter, `${body}${note}`), { lockPath, token });
     return true;
   });
 }
@@ -7232,6 +7295,135 @@ const shellWord = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
 
 // -----------------------------------------------------------------------------
 // CLI
+
+// -----------------------------------------------------------------------------
+// ADR-0074 Decision 4, item 3 (B2) — the continued-step budget and its claim
+// on a macro, as the persona's continueClaim takes it on a workflow (the same
+// reducer, continuation-records.mjs, and the same resolvers,
+// lib/continue-claim.mjs and lib/continuation-level.mjs, copied byte for
+// byte). See the persona's state.mjs for the operations and their rules.
+
+/** What a runtime entry brief reads of a workflow's frontmatter at most, through its closing delimiter (C2-F6). */
+export const FRONTMATTER_READ_MAX_BYTES = 256 * 1024;
+export const CONTINUE_CLAIM_OPS = Object.freeze(['take', 'release', 'open', 'abandon', 'status']);
+const CLAIM_GO = new Set(['claimed', 'replay', 'takeover', 'released', 'opened', 'kept', 'abandoned', 'current', 'absent']);
+// A release goes on only when its step ended done: a no-progress stop, a step
+// released stopped or abandoned, and a replay of one, stop the chain there.
+export const continueClaimGoes = (state, outcome = null) => CLAIM_GO.has(state) && (outcome === null || outcome === undefined || outcome === 'done');
+/** The CLI's exit for an answer: 0 when the step goes on, 2 at a stop. */
+export const continueClaimExit = (answer) => (continueClaimGoes(answer?.state, answer?.outcome) ? 0 : 2);
+
+export async function continueClaim({
+  op, workflowPath, repoRoot, host = 'claude', transition, claimId, outcome, expectRevision, expectDigest,
+  env = process.env, now = new Date(),
+  resolveLevel = resolveContinuationLevel, executorOf = resolveExecutor, livenessOf = executorLiveness,
+  captureTree = async (cwd) => (await captureWorkingTree({ cwd, env }))?.tree ?? null,
+  hex8 = () => randomBytes(4).toString('hex'),
+}) {
+  validateHost(host);
+  const refuse = (why) => new Error(`continue-claim ${op}: ${why} Nothing was written.`);
+  if (!CONTINUE_CLAIM_OPS.includes(op)) throw new Error(`continue-claim: the operation is one of ${CONTINUE_CLAIM_OPS.join(', ')} (got ${JSON.stringify(op)}). Nothing was written.`);
+  if (typeof env?.AGENTIC_AUTOPILOT === 'string' && env.AGENTIC_AUTOPILOT !== '') throw refuse('refused under an autopilot run, where the driver decides every step (ADR-0074 Decision 1, item 6).');
+  if (typeof repoRoot !== 'string' || repoRoot === '') throw refuse('--repo-root, the macro\'s checkout, is required.');
+  const checkout = resolvePath(repoRoot);
+  const real = (p) => { try { return realpathSync(p); } catch { return resolvePath(p); } };
+  const inPlace = (p) => join(real(dirname(resolvePath(p))), basename(p));
+  if (!(await listWorkflowFiles(checkout)).map(inPlace).includes(real(workflowPath))) {
+    throw refuse(`${checkout} is not a checkout whose workflow homes hold ${workflowPath}.`);
+  }
+  workflowPath = real(workflowPath);
+  if (op === 'take') {
+    if (typeof transition !== 'string' || transition === '') throw refuse('--transition, the step\'s transition token, is required.');
+    if (!Number.isSafeInteger(expectRevision) || expectRevision < 0) throw refuse('--expect-revision, the revision the check read, is required.');
+    if (typeof expectDigest !== 'string' || !/^[0-9a-f]{64}$/.test(expectDigest)) throw refuse('--expect-digest, the publication digest the check read, is required.');
+  }
+  if ((op === 'release' || op === 'abandon') && (typeof claimId !== 'string' || claimId === '')) throw refuse('--claim-id is required.');
+  if (op === 'release' && typeof outcome !== 'string') throw refuse('--outcome (done, stopped or abandoned) is required.');
+
+  let level = null;
+  if (op === 'take' || op === 'open') {
+    level = await resolveLevel({ repoRoot: checkout, autopilot: false, env });
+    if (!continuationOn(level.level)) return { op, state: 'off', level: level.level, reason: level.reason ?? null, workflowPath };
+  }
+  let executor = null;
+  if (op === 'take' || op === 'release') {
+    const resolved = await executorOf({ host, env });
+    if (!resolved.ok) return { op, state: resolved.reason, diagnostic: resolved.detail, workflowPath };
+    executor = resolved.executor;
+  }
+  // A release reads the tree only for a done, and one it cannot read still
+  // ends the claim, as progress it cannot rule out.
+  let tree = null;
+  if (op === 'take') {
+    // The tree the step's progress is judged by: a take that cannot read it
+    // stops, rather than claim a step whose progress no release could tell.
+    tree = await captureTree(checkout).catch(() => null);
+    if (tree === null) return { op, state: 'tree-unreadable', diagnostic: 'the working tree cannot be captured (an unmerged index, or git cannot read it)', workflowPath };
+  }
+  if (op === 'release' && outcome === 'done') tree = await captureTree(checkout).catch(() => null);
+
+  const locked = async (ownership) => {
+    const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+    // No branch is compared: a macro spans its subtasks' branches (ADR-0019
+    // §1), and its commands run on any of them.
+    const raw = frontmatter[CONTINUE_CLAIM_KEY];
+    const held = claimState(raw).claim;
+    const liveness = held ? await livenessOf(held.executor) : null;
+    // A macro commits nothing of its own (its children's commits are theirs,
+    // reconciled on the child): only its pending peer runs are facts here,
+    // read whether or not a claim is held. An interrupted dispatch is
+    // reconciled by its own rerun, /orchestrator:next's re-attach.
+    const reconcile = reconcileFacts(frontmatter, { marked: [] });
+    const factsOf = { reconcileOpen: reconcile.blocking, commitPending: false };
+    const revisionNow = projectRevision(frontmatter);
+    const base = { op, workflowPath, revision: revisionNow };
+    if (op === 'status') return { ...base, ...claimState(raw, { liveness }), reconcile };
+    const progress = () => ({ next: currentNextStep(frontmatter), tree, evidence_digest: evidenceDigest(frontmatter, { head: headCommit({ repoRoot: checkout, env }) }) });
+    let decided;
+    if (op === 'take') {
+      const digestNow = publicationDigest(frontmatter, body);
+      const basisMoved = revisionNow !== expectRevision ? `the revision is ${revisionNow}, not ${expectRevision} as the check read: the macro changed since`
+        : digestNow !== expectDigest ? 'the publication digest is not the one the check read: the macro changed since' : null;
+      const args = {
+        basisMoved, revision: revisionNow + 1, transition, next: currentNextStep(frontmatter), executor, before: progress(), now,
+        claimId: claimIdFor(now, hex8()), budgetLimit: level.stepBudget ?? null, liveness, ...factsOf,
+      };
+      try {
+        decided = takeClaim(raw, args);
+      } catch (err) {
+        if (!(err instanceof ContinuationRecordError)) throw err;
+        throw refuse(`${err.message}.`);
+      }
+    } else if (op === 'release') {
+      decided = releaseClaim(raw, { claimId, executor, outcome, after: outcome === 'done' ? progress() : null, now });
+    } else if (op === 'open') {
+      decided = openOwnerBudget(raw, { limit: level.stepBudget ?? null, now, liveness, ...factsOf });
+    } else {
+      decided = abandonClaim(raw, { claimId, now, liveness });
+    }
+    const answer = { ...base, ...decided, raw: undefined, reconcile: reconcile?.open ? reconcile : undefined };
+    if (decided.raw === null || decided.raw === undefined) return answer;
+    frontmatter[CONTINUE_CLAIM_KEY] = decided.raw;
+    const text = revisedText(frontmatter, body);
+    const end = text.indexOf('\n---\n', 4);
+    // A write that grows the record, or leaves a claim held, is held to the
+    // bound, measured on the frontmatter as written: an entry brief that
+    // cannot read the file cannot see the claim. A release or an abandon that
+    // ends the claim always lands, whatever the rewrite of other fields adds.
+    const fmBytes = Buffer.byteLength(text.slice(0, end + 5), 'utf8');
+    const grows = Buffer.byteLength(decided.raw, 'utf8') > Buffer.byteLength(typeof raw === 'string' ? raw : '', 'utf8');
+    const holds = JSON.parse(decided.raw).claim != null;
+    if (end < 0 || ((grows || holds) && fmBytes > FRONTMATTER_READ_MAX_BYTES)) {
+      throw refuse(`the claim would carry the frontmatter past the ${FRONTMATTER_READ_MAX_BYTES} bytes an entry brief reads (C2-F6).`);
+    }
+    await atomicWrite(workflowPath, text, ownership);
+    return { ...answer, revision: frontmatter[REVISION_KEY] };
+  };
+  // A status reads, unlocked, as every reader does.
+  const reads = op === 'status';
+  if (reads) return locked(null);
+  return withFileLock(workflowPath, locked);
+}
 
 function cliParseFlags(argv) {
   const flags = {};
@@ -7678,6 +7870,14 @@ function cliPrintHelp() {
       '    ADR-0019 PR-E §5 — move macro workflow file from workflows/ to',
       '    archive/. Collision-safe (timestamp-suffix). Idempotent if source is',
       '    already absent. Engineer-pattern mirror.',
+      '',
+      '  continue-claim --op take|release|open|abandon|status --workflow-path <path> --host claude|codex --repo-root <checkout>',
+      '    [--transition <token> --expect-revision <n> --expect-digest <sha256>] [--claim-id <id>] [--outcome done|stopped|abandoned]',
+      "    ADR-0074 Decision 4, item 3 — the continued-step budget and its claim on",
+      "    a macro, as the persona's continue-claim takes it on a workflow. Prints",
+      '    the answer as JSON. Exit 0 when the step goes on, 2 at a stop (held,',
+      '    budget reached, chain stopped, basis moved, reconcile first, a release',
+      '    that ended no step done, off ...).',
       '',
       '  resolve-workflow --repo-root <checkout> (--workflow-id <macro id> | --workflow-id-file <path>)',
       '    Print the macro file <id>.md found in the orchestrator workflows homes',
@@ -9064,6 +9264,21 @@ async function cliRun(subcommand, flags) {
       // one advice function: read-only, it reads the input file the agent
       // wrote and the checkout the command runs in, and prints the field's two
       // lines (or the advice as JSON). It never reads or writes a workflow.
+      // ADR-0074 Decision 4, item 3 (B2) — the continued-step budget and its
+      // claim on a macro. Prints the answer as JSON; exit 0 when the step goes
+      // on, 2 at a stop.
+      case 'continue-claim': {
+        cliRequire(flags, ['op', 'workflow-path', 'host', 'repo-root']);
+        const revisionFlag = flags['expect-revision'];
+        const answer = await continueClaim({
+          op: flags.op, workflowPath: flags['workflow-path'], host: flags.host, repoRoot: flags['repo-root'],
+          transition: flags.transition, claimId: flags['claim-id'], outcome: flags.outcome, expectDigest: flags['expect-digest'],
+          expectRevision: typeof revisionFlag === 'string' && /^(0|[1-9]\d{0,15})$/.test(revisionFlag) ? Number(revisionFlag) : undefined,
+        });
+        process.stdout.write(`${JSON.stringify(answer)}\n`);
+        return continueClaimExit(answer);
+      }
+
       case 'session-advice': {
         cliTmpdirOnly(flags, ['host', 'input-file', 'format']);
         cliRequire(flags, ['host', 'input-file']);
