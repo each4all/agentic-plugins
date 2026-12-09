@@ -137,6 +137,7 @@ import {
 import {
   CONTINUATION_DOCUMENT_KEYS,
   CONTINUATION_VERSION,
+  CONTINUE_CLAIM_KEY,
   COUNTING_OUTCOMES,
   CRITIQUE_ROUNDS_INTERACTIVE_KEY,
   DIRECTION_APPROVAL_KEY,
@@ -148,13 +149,20 @@ import {
   WITHIN_CONFIDENCES,
   WITHIN_DIRECTION_KEY,
   ContinuationRecordError,
+  abandonClaim,
+  claimIdFor,
+  claimState,
   countInteractiveRound,
+  openOwnerBudget,
+  releaseClaim,
+  takeClaim,
   currentNextStep,
   decodeDocument,
   encodeDocument,
   grantInteractiveRounds,
   interactiveCapState,
   projectContinuation,
+  projectRevision,
   sha256Hex,
   validateNextStepSession,
   validateRevision,
@@ -169,6 +177,7 @@ import {
   planVerifyState,
 } from './lib/direction-records.mjs';
 import { continuationOn, resolveContinuationLevel } from './lib/continuation-level.mjs';
+import { evidenceDigest, executorLiveness, headCommit, markedCommits, reconcileFacts, resolveExecutor } from './lib/continue-claim.mjs';
 import { sessionAdvice, sessionAdviceFromInput } from './lib/session-advice.mjs';
 import {
   HOLD_PERSONA_CAPABILITY,
@@ -4676,6 +4685,8 @@ export async function createWorkflowUnderLock({
   // holding its lock: a hold set after createWorkflow's first read and before
   // this one withdraws it, so a hold that misses the workflow is one set after
   // it was there to be seen.
+  // ADR-0074 Decision 4, item 3 — the creation is the workflow's first write.
+  bumpRevision(frontmatter);
   await withFileLock(filePath, async () => {
     await atomicWrite(filePath, assembleWorkflowFile(frontmatter, body), ownership);
     try {
@@ -5065,7 +5076,8 @@ export async function snapshot({
       { host, at: nowIso, event: 'snapshot' },
     ];
 
-    await writeWorkflow(workflowPath, frontmatter, body, ownership);
+    // A snapshot keeps the revision (bumpRevision): it is no change.
+    await writeWorkflow(workflowPath, frontmatter, body, ownership, { keepRevision: true });
     return { frontmatter, workflowPath };
   }, { env, host, writer: LANE_WRITERS.snapshot });
 }
@@ -8899,7 +8911,27 @@ async function admitWrite(workflowPath, { env, host }) {
  */
 function workflowText(frontmatter, body, ownership, flags) {
   if (ownership?.held) markAttempt(frontmatter, ownership.held, flags);
+  if (flags?.keepRevision !== true) bumpRevision(frontmatter);
   return assembleWorkflowFile(frontmatter, body);
+}
+
+/**
+ * ADR-0074 Decision 4, item 3 (implementation note of 2026-12-09, B2) — every
+ * write of a workflow record moves its `revision` on by one (absent reads 0),
+ * so a check that read it and a later write can tell whether the workflow
+ * changed in between. Two writes keep it: a snapshot (the Stop and pre-compact
+ * hooks' `snapshot`, which the content and publication digests leave out as
+ * no change, so a chain resumed after a turn end is not refused for it) and
+ * the archive's mark-only write under an autopilot run, which moves only the
+ * attempt mark before the destination is published. Called on the record
+ * about to be written, never on a read-back assembly.
+ */
+export function bumpRevision(frontmatter) {
+  const current = projectRevision(frontmatter);
+  if (current >= Number.MAX_SAFE_INTEGER) {
+    throw new Error(`${REVISION_KEY} ${current} cannot move on: it is the largest whole number a reader keeps; nothing was written`);
+  }
+  frontmatter[REVISION_KEY] = current + 1;
 }
 
 // Write a workflow record under its lock (`ownership`, as withFileLock gives
@@ -9926,6 +9958,11 @@ export async function archiveWorkflow({
         ...(frontmatter.host_history ?? []),
         { host, at: nowIso, event: 'archived' },
       ];
+      // ADR-0074 B2 — an archived workflow takes no continued step, and no
+      // release reaches it there: a claim still held ends abandoned in the
+      // copy (an unreadable record is kept as it is).
+      const heldClaim = claimState(frontmatter[CONTINUE_CLAIM_KEY]).claim;
+      if (heldClaim) frontmatter[CONTINUE_CLAIM_KEY] = abandonClaim(frontmatter[CONTINUE_CLAIM_KEY], { claimId: heldClaim.id, now: new Date(nowIso) }).raw;
       const archivedBytes = workflowText(frontmatter, body, ownership);
       let current = text;
       // The source lock is still this archive's and the active file still
@@ -9963,7 +10000,9 @@ export async function archiveWorkflow({
       // `archived` event in a workflow still active.
       if (ownership?.held && !ownership.held.bound) {
         const marked = parseWorkflowFile(text);
-        const marking = workflowText(marked.frontmatter, marked.body, ownership);
+        // The mark-only write keeps the revision (bumpRevision); the
+        // destination, assembled above, moves it on.
+        const marking = workflowText(marked.frontmatter, marked.body, ownership, { keepRevision: true });
         // The mark commits only over the bytes this archive read.
         await precommitted(() => atomicWrite(workflowPath, marking, ownership, { precommit: stillHeld }));
         current = marking;
@@ -10150,6 +10189,163 @@ export function noPendingEnsembleCheck(frontmatter) {
 
 // The ADR-0019 §5 detachArchive mid-flight detach (dispatch_target) sits with
 // the other capability-only writers before archiveWorkflow.
+
+// -----------------------------------------------------------------------------
+// Public API: continueClaim (ADR-0074 Decision 4, item 3; B2)
+
+/** What a runtime entry brief reads of a workflow's frontmatter at most, through its closing delimiter (C2-F6). */
+export const FRONTMATTER_READ_MAX_BYTES = 256 * 1024;
+export const CONTINUE_CLAIM_OPS = Object.freeze(['take', 'release', 'open', 'abandon', 'status']);
+// The answers a continued step goes on from; every other one is a stop.
+const CLAIM_GO = new Set(['claimed', 'replay', 'takeover', 'released', 'opened', 'kept', 'abandoned', 'current', 'absent']);
+// A release goes on only when its step ended done: a no-progress stop, a step
+// released stopped or abandoned, and a replay of one, stop the chain there.
+export const continueClaimGoes = (state, outcome = null) => CLAIM_GO.has(state) && (outcome === null || outcome === undefined || outcome === 'done');
+/** The CLI's exit for an answer: 0 when the step goes on, 2 at a stop. */
+export const continueClaimExit = (answer) => (continueClaimGoes(answer?.state, answer?.outcome) ? 0 : 2);
+
+/**
+ * The continued-step budget and its claim, under the workflow's lock
+ * (continuation-records.mjs decides; lib/continue-claim.mjs resolves the
+ * executor, its liveness and the reconciliation facts):
+ * - `take` claims the step `transition` before it edits a file, launches a
+ *   peer or writes beside the workflow. `expectRevision` and `expectDigest`
+ *   are the revision and publication digest the check before it read; either
+ *   moved is a stop. It returns the claim id and the revision the claim's
+ *   write gave, which the release and the step's own first write compare.
+ * - `release` ends the claim `claimId` for its executor, `outcome` done,
+ *   stopped or abandoned; a done with no progress is recorded stopped.
+ * - `open` is the owner's typed command after a stop: a new budget of the
+ *   runtime's declared default, nothing else touched.
+ * - `abandon` is the owner's exit for a claim whose executor cannot be judged.
+ * - `status` reads (C2's check): the record, the held executor's liveness and
+ *   the reconciliation facts; it writes nothing.
+ * `repoRoot` must be a checkout whose workflow homes hold the workflow, on
+ * its branch. `take` and `open` need the level on (`local` or `land`):
+ * off, nothing is written (`off`); `release`, `abandon` and `status` read
+ * no level, so a step taken before a rollback still ends. Refused under a
+ * named autopilot run, where the driver decides every step (Decision 1, item
+ * 6). A write changes the claim record and the revision only. Returns
+ * `{ op, state, ... }`; continueClaimGoes(state, outcome) tells a stop.
+ */
+export async function continueClaim({
+  op, workflowPath, repoRoot, host = 'claude', transition, claimId, outcome, expectRevision, expectDigest,
+  env = process.env, now = new Date(),
+  resolveLevel = resolveContinuationLevel, executorOf = resolveExecutor, livenessOf = executorLiveness,
+  captureTree = async (cwd) => (await captureWorkingTree({ cwd, env }))?.tree ?? null,
+  hex8 = () => randomBytes(4).toString('hex'),
+}) {
+  validateHost(host);
+  const refuse = (why) => new Error(`continue-claim ${op}: ${why} Nothing was written.`);
+  if (!CONTINUE_CLAIM_OPS.includes(op)) throw new Error(`continue-claim: the operation is one of ${CONTINUE_CLAIM_OPS.join(', ')} (got ${JSON.stringify(op)}). Nothing was written.`);
+  if (typeof env?.AGENTIC_AUTOPILOT === 'string' && env.AGENTIC_AUTOPILOT !== '') throw refuse('refused under an autopilot run, where the driver decides every step (ADR-0074 Decision 1, item 6).');
+  if (typeof repoRoot !== 'string' || repoRoot === '') throw refuse('--repo-root, the workflow\'s checkout, is required.');
+  const checkout = resolvePath(repoRoot);
+  const real = (p) => { try { return realpathSync(p); } catch { return resolvePath(p); } };
+  const inPlace = (p) => join(real(dirname(resolvePath(p))), basename(p));
+  if (!(await listWorkflowFiles(checkout)).map(inPlace).includes(real(workflowPath))) {
+    throw refuse(`${checkout} is not a checkout whose workflow homes hold ${workflowPath}.`);
+  }
+  workflowPath = real(workflowPath);
+  if (op === 'take') {
+    if (typeof transition !== 'string' || transition === '') throw refuse('--transition, the step\'s transition token, is required.');
+    if (!Number.isSafeInteger(expectRevision) || expectRevision < 0) throw refuse('--expect-revision, the revision the check read, is required.');
+    if (typeof expectDigest !== 'string' || !/^[0-9a-f]{64}$/.test(expectDigest)) throw refuse('--expect-digest, the publication digest the check read, is required.');
+  }
+  if ((op === 'release' || op === 'abandon') && (typeof claimId !== 'string' || claimId === '')) throw refuse('--claim-id is required.');
+  if (op === 'release' && typeof outcome !== 'string') throw refuse('--outcome (done, stopped or abandoned) is required.');
+
+  let level = null;
+  if (op === 'take' || op === 'open') {
+    level = await resolveLevel({ repoRoot: checkout, autopilot: autopilotNamed(env), env });
+    if (!continuationOn(level.level)) return { op, state: 'off', level: level.level, reason: level.reason ?? null, workflowPath };
+  }
+  let executor = null;
+  if (op === 'take' || op === 'release') {
+    const resolved = await executorOf({ host, env });
+    if (!resolved.ok) return { op, state: resolved.reason, diagnostic: resolved.detail, workflowPath };
+    executor = resolved.executor;
+  }
+  // The tree is read before the lock: a capture is the slow part. A release
+  // reads it only for a done, and one it cannot read (an unmerged index)
+  // still ends the claim, as progress it cannot rule out.
+  let tree = null;
+  if (op === 'take') {
+    // The tree the step's progress is judged by: a take that cannot read it
+    // stops, rather than claim a step whose progress no release could tell.
+    tree = await captureTree(checkout).catch(() => null);
+    if (tree === null) return { op, state: 'tree-unreadable', diagnostic: 'the working tree cannot be captured (an unmerged index, or git cannot read it)', workflowPath };
+  }
+  if (op === 'release' && outcome === 'done') tree = await captureTree(checkout).catch(() => null);
+
+  const locked = async (ownership) => {
+    const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+    const expected = frontmatter.git_baseline?.branch;
+    if (typeof expected === 'string' && expected !== '') {
+      const branch = currentGitBranch(checkout);
+      if (branch !== expected) throw refuse(`the checkout ${checkout} is on ${branch || 'a detached HEAD or no branch git can tell'}, not the workflow's branch ${expected}.`);
+    }
+    const raw = frontmatter[CONTINUE_CLAIM_KEY];
+    const decoded = claimState(raw);
+    const held = decoded.claim;
+    const liveness = held ? await livenessOf(held.executor) : null;
+    // Read whether or not a claim is held: an abandoned claim, or a step run
+    // outside the chain, leaves them on the workflow too.
+    // A release or an abandon reads none: it ends a claim whatever was left,
+    // and the next take reads them.
+    const reconcile = op === 'release' || op === 'abandon' ? null
+      : reconcileFacts(frontmatter, { marked: markedCommits({ repoRoot: checkout, baseline: frontmatter.git_baseline?.head, workflowId: frontmatter.workflow_id, env }) });
+    const factsOf = { reconcileOpen: reconcile?.blocking ?? false, commitPending: reconcile?.facts.some((x) => x.kind === 'commit') ?? false };
+    const revisionNow = projectRevision(frontmatter);
+    const base = { op, workflowPath, revision: revisionNow };
+    if (op === 'status') return { ...base, ...claimState(raw, { liveness }), reconcile };
+    const progress = () => ({ next: currentNextStep(frontmatter), tree, evidence_digest: evidenceDigest(frontmatter, { head: headCommit({ repoRoot: checkout, env }) }) });
+
+    let decided;
+    if (op === 'take') {
+      const digestNow = publicationDigest(frontmatter, body);
+      const basisMoved = revisionNow !== expectRevision ? `the revision is ${revisionNow}, not ${expectRevision} as the check read: the workflow changed since`
+        : digestNow !== expectDigest ? 'the publication digest is not the one the check read: the workflow changed since' : null;
+      const args = {
+        basisMoved, revision: revisionNow + 1, transition, next: currentNextStep(frontmatter), executor, before: progress(), now,
+        claimId: claimIdFor(now, hex8()), budgetLimit: level.stepBudget ?? null, liveness, ...factsOf,
+      };
+      try {
+        decided = takeClaim(raw, args);
+      } catch (err) {
+        if (!(err instanceof ContinuationRecordError)) throw err;
+        throw refuse(`${err.message}.`);
+      }
+    } else if (op === 'release') {
+      decided = releaseClaim(raw, { claimId, executor, outcome, after: outcome === 'done' ? progress() : null, now });
+    } else if (op === 'open') {
+      decided = openOwnerBudget(raw, { limit: level.stepBudget ?? null, now, liveness, ...factsOf });
+    } else {
+      decided = abandonClaim(raw, { claimId, now, liveness });
+    }
+    const answer = { ...base, ...decided, raw: undefined, reconcile: reconcile?.open ? reconcile : undefined };
+    if (decided.raw === null || decided.raw === undefined) return answer;
+    frontmatter[CONTINUE_CLAIM_KEY] = decided.raw;
+    const text = workflowText(frontmatter, body, ownership);
+    const end = text.indexOf('\n---\n', 4);
+    // A write that grows the record, or leaves a claim held, is held to the
+    // bound, measured on the frontmatter as written: an entry brief that
+    // cannot read the file cannot see the claim. A release or an abandon that
+    // ends the claim always lands, whatever the rewrite of other fields adds.
+    const fmBytes = Buffer.byteLength(text.slice(0, end + 5), 'utf8');
+    const grows = Buffer.byteLength(decided.raw, 'utf8') > Buffer.byteLength(typeof raw === 'string' ? raw : '', 'utf8');
+    const holds = JSON.parse(decided.raw).claim != null;
+    if (end < 0 || ((grows || holds) && fmBytes > FRONTMATTER_READ_MAX_BYTES)) {
+      throw refuse(`the claim would carry the frontmatter past the ${FRONTMATTER_READ_MAX_BYTES} bytes an entry brief reads (C2-F6).`);
+    }
+    await atomicWrite(workflowPath, text, ownership);
+    return { ...answer, revision: frontmatter[REVISION_KEY] };
+  };
+  // A status reads, unlocked, as every reader does.
+  const reads = op === 'status';
+  if (reads) return locked(null);
+  return withFileLock(workflowPath, locked, { env, host, writer: LANE_WRITERS.plain });
+}
 
 // -----------------------------------------------------------------------------
 // Public API: diagnoseRedundancy (ADR-0020 §Sub-decision 7)
@@ -10944,6 +11140,16 @@ function cliPrintHelp() {
       '    holding the workflow, a findings file where the review ledger holds',
       '    the findings, or findings, a ledger or a count it cannot read;',
       '    refused under an autopilot run.',
+      // ADR-0074 Decision 4, item 3 (B2).
+      '  continue-claim --op take|release|open|abandon|status --workflow-path <p> --host <h> --repo-root <checkout>',
+      '    [--transition <token> --expect-revision <n> --expect-digest <sha256>] [--claim-id <id>] [--outcome done|stopped|abandoned]',
+      '    ADR-0074 Decision 4, item 3 — the continued-step budget and its claim.',
+      '    take claims a continued step (the revision and publication digest the',
+      '    check read); release ends it for its executor; open is the owner\'s new',
+      '    budget after a stop; abandon ends a claim whose executor cannot be',
+      '    judged; status reads. Prints the answer as JSON. Exit 0 when the step',
+      '    goes on, 2 at a stop (held, budget reached, chain stopped, basis moved,',
+      '    reconcile first, a release that ended no step done, off ...).',
       '  verify-request-check --workflow-path <p> --host <h> --request-file <path>',
       '              --next-step-confidence HIGH|MEDIUM|LOW [--settling-run-id <id>]',
       '    Whether finish-verb --next-step-kind verify would take the request now,',
@@ -12058,6 +12264,22 @@ async function cliRun(subcommand, flags) {
 
       // ADR-0074 Decision 4, item 1 — ADR-0072 Decision 2 at the interactive
       // critique cap, with continuation on (disposeInteractiveCap).
+      // ADR-0074 Decision 4, item 3 (B2) — the continued-step budget and its
+      // claim. Prints the answer as JSON; exit 0 when the step goes on, 2 at
+      // a stop (held, budget reached, basis moved, reconcile first, off …).
+      case 'continue-claim': {
+        cliRequire(flags, ['op', 'workflow-path', 'host', 'repo-root']);
+        const op = flags.op;
+        const revisionFlag = flags['expect-revision'];
+        const answer = await continueClaim({
+          op, workflowPath: flags['workflow-path'], host: flags.host, repoRoot: flags['repo-root'],
+          transition: flags.transition, claimId: flags['claim-id'], outcome: flags.outcome, expectDigest: flags['expect-digest'],
+          expectRevision: typeof revisionFlag === 'string' && /^(0|[1-9]\d{0,15})$/.test(revisionFlag) ? Number(revisionFlag) : undefined,
+        });
+        process.stdout.write(`${JSON.stringify(answer)}\n`);
+        return continueClaimExit(answer);
+      }
+
       case 'critique-cap-dispose': {
         cliRequire(flags, ['workflow-path', 'host', 'repo-root']);
         const findingsBytes = 'findings-file' in flags ? readCritiqueFindingsFile(flags['findings-file'], '--findings-file') : undefined;
