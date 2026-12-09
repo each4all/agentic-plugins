@@ -23,7 +23,9 @@
 //   interactive-continue.mjs level --repo-root <path>
 //     One JSON object: {ok, level, reason, user_level, repo_level, unset_level,
 //     repo_raise_ignored, grants, grant_errors, ignored_repo_keys, errors,
-//     checkout}. Exit 0 (a failure reads level off, ok false; beside the
+//     step_budget, checkout}. `step_budget` is the continued-step budget's
+//     default (ADR-0074 Decision 4, item 3), which a claim writer opens a
+//     workflow's budget with; a report without it declares none. Exit 0 (a failure reads level off, ok false; beside the
 //     loader's reasons, environment-override and checkout-unresolved).
 //   interactive-continue.mjs grant --repo-root <path> --gh-repo <host/owner/name>
 //                                  [--remote <name>] [--expect-binding-digest <hex>]

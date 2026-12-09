@@ -550,6 +550,16 @@ export const INTERACTIVE_CONTINUE_LEVELS = Object.freeze(['off', 'local', 'land'
 // so no earlier release activates continuation.
 export const INTERACTIVE_CONTINUE_UNSET_LEVEL = 'off';
 
+// ADR-0074 Decision 4, item 3 — the continued-step budget's default, declared
+// here and printed in the level report (`step_budget`) for the persona's and
+// the orchestrator's claim writer, which opens a workflow's budget with it.
+// The longest ordinary chain is about 18 steps (start's six phases, three
+// critiques, two refines with their verifications, one changed-binding
+// verification, then commit, archive, land, merge and done), so 20 lets one
+// deliverable finish and still bounds a loop. A reader that finds no
+// declaration (a runtime older than this one) opens no budget.
+export const INTERACTIVE_CONTINUE_STEP_BUDGET = 20;
+
 // Why the effective level is what it is: a closed set.
 export const INTERACTIVE_CONTINUE_REASONS = Object.freeze([
   'set-by-user', 'lowered-by-repo', 'not-yet-enabled', 'default',
@@ -942,7 +952,9 @@ const levelRank = (level) => INTERACTIVE_CONTINUE_LEVELS.indexOf(level);
  * failure reads `off` with `ok: false`.
  *
  * Returns {ok, level, reason, user_level, repo_level, unset_level,
- * repo_raise_ignored, grants, grant_errors, ignored_repo_keys, errors}.
+ * repo_raise_ignored, grants, grant_errors, ignored_repo_keys, errors,
+ * step_budget}: `step_budget` is the continued-step budget's default
+ * (INTERACTIVE_CONTINUE_STEP_BUDGET), whatever the level.
  */
 export function loadInteractiveContinueConfig({ repoRoot, homeDir = os.homedir(), env = process.env } = {}) {
   const userPath = path.join(homeDir, '.agentic-plugins', 'config.toml');
@@ -959,6 +971,7 @@ export function loadInteractiveContinueConfig({ repoRoot, homeDir = os.homedir()
     grant_errors: [],
     ignored_repo_keys: [],
     errors: [],
+    step_budget: INTERACTIVE_CONTINUE_STEP_BUDGET,
   };
   const fail = (reason, errors) => Object.assign(result, { ok: false, level: 'off', reason, grants: [], errors });
   const finish = () => {
