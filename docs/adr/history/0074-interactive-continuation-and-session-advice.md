@@ -882,3 +882,216 @@ is unchanged. With the level `off`, every writer here writes nothing new.
     (C4-F2's rule, C1-F12), which sends it to the gate rather than a
     deferral. Both are as rare here as there, and are left to the shared
     rule's owner.
+
+## Amendment 2026-12-09 — Decision 4, item 3: the claim built (B2)
+
+Decision 4, item 3 named the claim's executor as "the session and process"
+with no word on a host where no such process can be verified, and said the
+workflow's revision is a whole number read as 0 when absent, without saying
+which writes move it. Slice B2 built the claim and the revision, and the
+owner chose (2026-12-09, decision 1, option A) that a host with no
+verifiable executor takes no claim. Two rules now stand in the Decision
+text:
+
+- every write of a workflow or macro record moves `revision` on by one, but
+  a snapshot (the Stop and pre-compact hooks' `snapshot`, no change) and the
+  archive's mark-only write, which keep it; and
+- on Codex no process that outlives the step can be verified, so no claim
+  is taken there and a continued step stops before it, an honest limit
+  (principle 5) until a claim kind of its own is designed.
+
+How it is built is the implementation note below.
+
+## Implementation note 2026-12-09 — the continued-step claim (B2-step-claim)
+
+Decision 4, item 3. The owner confirmed the Codex limit (option A) and a
+budget default of 20. B2 ships the revision writer, the budget's declared
+default, the claim's reducer, its resolvers and its CLI in every persona and
+the orchestrator. Nothing calls the CLI yet: the continue check (C2) and the
+verbs' first writes (C1) do, so until then nothing runs it unprompted.
+Autopilot behaviour is unchanged. With the level `off`, nothing new is
+written but the revision.
+
+- **The revision** (`bumpRevision`, each `state.mjs`). Every write moves it
+  on by one, from 1 at the creation: in a persona through `workflowText`
+  (and `createWorkflow`), in the orchestrator through `revisedText` at each
+  of its fifteen write sites. A snapshot and the archive's mark-only write
+  keep it, with `{ keepRevision: true }` in a persona; the archive's
+  destination moves it. A revision at the largest safe integer refuses the
+  write, nothing written. The assembly of a record that is read back (the
+  forward-compatibility readers, `assembleWorkflowFile` itself) moves
+  nothing.
+- **The budget's default.** The runtime declares it: `interactive-continue
+  level` reports `step_budget` (20, `INTERACTIVE_CONTINUE_STEP_BUDGET`) with
+  every level; the off report of an override or an unresolved checkout
+  declares none. A persona's `resolveContinuationLevel` returns it as
+  `stepBudget` when it is a whole number from 1 to 64, else null. The floor
+  stays 0.106.0: only opening a budget needs the declaration, and a runtime
+  without it refuses that (`budget-undeclared`), never a step under a budget
+  already open. The longest chain the ADR's examples describe takes about
+  eighteen steps.
+- **The reducer** (`continuation-records.mjs`, pure; `takeClaim`,
+  `releaseClaim`, `openOwnerBudget`, `abandonClaim`, `claimState`,
+  `sameExecutor`, `progressEqual`). A step is its transition and the next
+  step it was taken for. A held claim keeps every other executor out while
+  its executor is live or cannot be judged (`held`). Its own executor asking
+  again for the same step gets it back (`replay`, nothing written) only
+  while nothing was written since the claim (the revision is the claim's):
+  the retry of a take whose answer was lost. Once the workflow moved on, the
+  same request is another agent of the one session, which shares its
+  executor, and is `held`; for another step it is `release-first`. Once
+  the executor is gone the same step is taken over with a new id in the same
+  slot, the old id ended `abandoned`, so the old executor's late release
+  changes nothing (it reads its claim's end, `abandoned`). A pending peer
+  run, or a fact git cannot read, keeps every step out, a replay and the
+  interrupted step's rerun included, until it is settled; a marked commit
+  admits the commit step alone (a commit transition, `commit` or
+  `commit:<…>`, to a commit next step), whatever claim stands, since only
+  its recovery records it (`reconcile-first`, nothing written). C2 names
+  the commit step's transition so.
+  The facts are read on the workflow on every take, a claim held or not, so
+  an abandoned claim or a step run outside the chain hides nothing.
+  `used == limit` stops a new step but never the one holding the last slot.
+  A chain whose last claim ended `stopped` (a no-progress stop included)
+  takes no new step (`chain-stopped`) until the owner opens a new budget.
+  Which budget a stop ended in is read from the budget's count, never the
+  clock: a claim is held only with a slot of its budget used, and a new
+  budget has none. A release is fenced by the claim id
+  and the executor; a `done` whose next step, tree and evidence digest are
+  what the claim recorded before is recorded `stopped` (no progress). A
+  release repeated replays its recorded outcome while `last` names it, a
+  later claim held or not, and an `abandon` repeated replays too. The
+  owner's `open` writes a new budget only after a stop (none, used up, or
+  the last claim stopped or abandoned in the budget now open), never over
+  a held claim, and touches nothing but this record: ADR-0073's refine runs
+  are their own; a retry of it finds the budget it opened unused and keeps
+  it. `abandon` ends a claim whose executor is gone or cannot be judged,
+  never one still running (`held`). An archive ends a claim still held in
+  the archived copy, as `abandoned`: no release reaches an archived file.
+  An unreadable record stops every operation and is never replaced.
+- **The executor** (`lib/continue-claim.mjs`, each persona, copied to the
+  orchestrator). On Claude Code it is `CLAUDE_CODE_SESSION_ID` and
+  `CLAUDE_PID`, which must be an ancestor of the CLI's process with the
+  start time its fingerprint reads, the fingerprint carrying the clock it
+  was read in. Anything else is `executor-unknown` and no claim is taken; on
+  Codex it always is (the amendment above). The fingerprint is recorded
+  sealed (`sealFingerprint`): the start time and clock, every command line
+  as its sha256 and, on macOS, the start ps printed in the caller's locale as
+  its sha256 too (it holds the whole line when its date does not split off),
+  never a line itself, which may carry a prompt; the C-locale start of the
+  pinned reading is kept, as the comparison reads it. An executor whose
+  fingerprint no later reader could compare (none, no clock, a macOS reading
+  without its pinned form) is `executor-unknown`. Two executors are one
+  only in one clock, but for two macOS clocks, whose boot time moves when the
+  wall clock is set; two macOS readings are one process by their pinned
+  start, since a process may rewrite the command line ps shows. Liveness: `gone` when a Linux boot id differs (the
+  machine booted since), no process has the pid, or another one does
+  (another sealed fingerprint); `live` on a matching one; `unknown`
+  otherwise, which holds: a reader in another pid or time namespace than the
+  one recorded (a pid there names another process, a start time there is
+  offset), a clock or fingerprint it cannot read. On macOS the process's own
+  start, read at its fork, decides in place of the boot time: another start
+  is `gone`, the same start under another command line `unknown`.
+- **The facts to reconcile** (`reconcileFacts`). A pending peer run on the
+  workflow (settled from its ledger through the verb's own settle), and, in
+  a persona, the commits in baseline..HEAD whose `Workflow-ID` trailer is
+  exactly the workflow's id, of a workflow not yet terminal (Phase 7's
+  recovery records them), listed by hash; git that cannot say (a baseline
+  that is no commit, a tree included, or a HEAD it cannot read, even under a
+  zero baseline) leaves them open. `release` and `abandon` read none: they
+  end a claim whatever was left, and the next take reads them. A macro commits nothing of
+  its own, so only its pending runs count; an interrupted dispatch is
+  reconciled by its own rerun, `/orchestrator:next`'s re-attach. A remote
+  write is a `land` step's, which slice L1a reconciles.
+- **The evidence digest** (`evidenceDigest`): sha256 over the phase, the
+  terminal marker, HEAD, the pending runs, the latest usable review attempt,
+  read by the ledger's own decoder (a closed `passed`, `concerns` or
+  `conflict`: its id, type, outcome and tree; an attempt failed, degraded,
+  unavailable, malformed, superseded, skipped, for whatever reason, since a
+  skip records no review of its own, or still open is no evidence, and a
+  compaction that drops older attempts while the latest usable one stays
+  moves nothing), the committed comparison recorded for HEAD, read by the
+  bindings' own decoder (its state, tree, manifest and whether the owner
+  accepted it: a new comparison, or a change to one, is progress)
+  and, for a macro, each
+  subtask's status and commit. The claim's `before.tree` is the working
+  tree as a review capture takes it (`captureWorkingTree`, which writes its
+  blobs to the repository's object store as every capture does). A ledger or
+  bindings document its decoder refuses gives no digest (null), and a step
+  whose evidence could not be read, before or after it, shows no progress
+  (`progressEqual`): it stops.
+- **The CLI** (`state.mjs continue-claim --op take|release|open|abandon|status
+  --workflow-path <p> --host <h> --repo-root <checkout>`, `plain` lane, in
+  every persona and the orchestrator). Refused under an autopilot run. The
+  checkout must hold the workflow (and, for a persona, have its branch
+  checked out; a macro spans its subtasks' branches). `take` needs
+  `--transition`, `--expect-revision` and `--expect-digest`, the revision
+  and publication digest the check read, and compares both under the lock;
+  it returns the claim id and the revision its write gave, which the claim
+  records. `release` needs `--claim-id` and `--outcome`; it reads the tree
+  only for a `done`, and one it cannot read (an unmerged index) still ends
+  the claim; a `take` whose tree cannot be captured stops
+  (`tree-unreadable`). `take` and `open`
+  read the level (off writes nothing, `off`); `release`, `abandon` and
+  `status` read none, so a step taken before a rollback still ends. A write
+  changes the claim record and the revision only, so a fresh detail stays
+  fresh, and refuses a write that grows the claim record, or leaves a claim
+  held, when the frontmatter as written would pass 256 KiB, since an entry
+  brief that cannot read the file cannot see the claim (a release or an
+  abandon that ends the claim always lands, whatever the rewrite of other
+  fields adds). The answer is JSON;
+  the exit is 0 when the step goes on and 2 at a stop, a release that ended
+  its step other than `done` included (a no-progress stop, `stopped`,
+  `abandoned`, and a replay of one). The orchestrator gained
+  the macro's `publicationDigest`, computed as the persona's.
+
+**For C1 and C2.** The check reads `revision` and `publicationDigest` and
+passes both to `take`; `status` (and `claimState`) gives it the budget left,
+the held claim with its liveness, and the facts. A verb's first write after
+its claim compares the revision the claim returned. A continued step ends
+its claim with `release` on every path, `done` on success.
+
+**Limits.**
+
+- A claim whose executor cannot be judged (no fingerprint, a reader in
+  another pid namespace) holds until its process is gone, and the owner's
+  `abandon` is the way out.
+- A peer run whose `pending_ensemble` registration failed (the runner goes
+  on and records it in its ledger only) is no fact here: the facts read the
+  workflow, not the ledger. The verb's own settle still finds it.
+- The orchestrator's runtime resolver gates on the runtime's version alone
+  (the floor 0.106.0 ships `interactive-continue.mjs`), not on the file;
+  a runtime past the floor that lacks it reads as level `off`.
+- A release after its step archived the workflow is refused (the path is no
+  longer active); the archive has already ended the claim.
+- The tree capture stages into a private index of its own, so a configured
+  clean filter runs on it, as on every review capture.
+- The tree is captured before the lock, so a file written between the
+  capture and the claim is counted as the step's own progress; the revision
+  and digest compare covers the workflow, not the tree.
+- `abandon` and `open` are the owner's commands by the runbook that calls
+  them; the CLI cannot tell who typed them.
+- Live means the session's host process runs: a step interrupted inside a
+  session that stays open (Esc mid-step) holds its claim until that session
+  releases it or ends, and `abandon` refuses it meanwhile.
+- A fact git cannot read (a baseline that is no commit, a broken HEAD) keeps
+  every step out until the checkout or the workflow's baseline is repaired;
+  no owner command overrides it.
+- Two agents of one session are one executor. Both asking for the same
+  step before the workflow is written get the claim (`replay`), and may
+  both edit files before either writes it; either's release ends the claim.
+  A continued step is driven by the session's main agent, so this needs a
+  subagent running `continue-claim` itself, which no runbook does; C1's
+  first write, comparing the revision the claim returned, narrows it.
+- A step whose only new evidence is an older attempt closed in place, while
+  a later usable attempt stands, reads no progress and stops (the safe way).
+  A ledger compaction that drops the only usable attempt, which needs a
+  ledger at its byte bound holding one usable attempt among attempts of no
+  evidence, reads as progress; the budget still bounds the chain.
+- A release repeated replays what `last` recorded without the executor
+  check (nothing is written): another session naming an ended claim's id
+  reads its outcome.
+- A macOS executor is told by its process's start second and sealed command
+  line: after a reboot, a pid reused by the same command started in the same
+  second would read `live`. A Linux clock read on macOS, or the other way,
+  reads `unknown`.

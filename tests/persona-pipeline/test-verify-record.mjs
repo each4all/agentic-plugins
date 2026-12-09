@@ -660,7 +660,8 @@ for (const persona of personasFor('scripts/state.mjs')) {
         await finish(wf, dir, sha);
         await batch(wf, 'b1', { results: [passed(0), passed(1)], end: ended('passed') });
         const text = await readFile(wf, 'utf8');
-        const fmLines = text.slice(0, text.indexOf('\n---\n')).split('\n');
+        // After every other key but the revision (ADR-0074, B2), a later key.
+        const fmLines = text.slice(0, text.indexOf('\n---\n')).split('\n').filter((l) => !l.startsWith('revision: '));
         deepStrictEqual(fmLines.slice(-2).map((l) => l.slice(0, l.indexOf(':'))), ['verify_request', 'verify_results']);
         const { frontmatter, body } = S.parseWorkflowFile(text);
         const block = (t) => t.slice(0, t.indexOf('\n---\n') + 5);
@@ -846,7 +847,7 @@ for (const persona of personasFor('scripts/state.mjs')) {
       await mkdir(join(readerDir, '.claude-plugin'));
       await writeFile(join(scripts, 'state.mjs'), src.replace(keyLine, '').replace(kinds, "new Set(['verb', 'commit', 'owner-decision', 'done'])"));
       await copyFile(P.path('scripts/validate-commit.mjs'), join(scripts, 'validate-commit.mjs'));
-      for (const lib of ['cli-entry.mjs', 'persona.mjs', 'state-root.mjs', 'review-scope.mjs', 'peer-snapshot.mjs', 'scope.mjs', 'scope-reader.mjs', 'process-identity.mjs', 'verify.mjs', 'holds.mjs', 'agentic-dir.mjs', 'review-attempts.mjs', 'change-identity.mjs', 'critique-outcome.mjs', 'refine-runs.mjs', 'continuation-records.mjs', 'continuation-level.mjs', 'direction-records.mjs', 'session-advice.mjs']) {
+      for (const lib of ['cli-entry.mjs', 'persona.mjs', 'state-root.mjs', 'review-scope.mjs', 'peer-snapshot.mjs', 'scope.mjs', 'scope-reader.mjs', 'process-identity.mjs', 'verify.mjs', 'holds.mjs', 'agentic-dir.mjs', 'review-attempts.mjs', 'change-identity.mjs', 'critique-outcome.mjs', 'refine-runs.mjs', 'continuation-records.mjs', 'continuation-level.mjs', 'continue-claim.mjs', 'direction-records.mjs', 'session-advice.mjs']) {
         await copyFile(P.path(`scripts/lib/${lib}`), join(scripts, 'lib', lib));
       }
       await copyFile(P.path('persona.json'), join(readerDir, 'persona.json'));
@@ -862,6 +863,9 @@ for (const persona of personasFor('scripts/state.mjs')) {
         throws(() => old.parseWorkflowFile(readFileSync(wf, 'utf8')), /next_step_kind must be one of verb, commit, owner-decision, done/);
         const id = await batch(wf, 'b1', { results: [passed(0), passed(1)], end: ended('passed') });
         await S.recordPass({ workflowPath: wf, host: 'claude', requestId: id, batchId: 'b1' });
+        // The revision every write records (ADR-0074, B2) is a key of a later
+        // era, which this simulated reader knows: left out of the round trip.
+        await writeFile(wf, (await readFile(wf, 'utf8')).replace(/^revision: \d+\n/m, ''));
         const written = await readFile(wf, 'utf8');
         const parsed = old.parseWorkflowFile(written);
         deepStrictEqual((parsed.frontmatter[old.FORWARD_COMPAT_UNKNOWNS] ?? []).map((e) => e.key).slice(-2), ['verify_request', 'verify_results']);
@@ -879,10 +883,14 @@ for (const persona of personasFor('scripts/state.mjs')) {
   // next step, so they drop its companions (next_step_session,
   // next_step_detail) with it and leave a workflow-scoped record alone.
   describe(`${persona}: the next step's companions go with it (ADR-0074 Decision 7, item 2)`, () => {
+    // In place of the lines of the same keys: every write records a revision (B2).
     const put = async (wf, lines) => {
       const text = await readFile(wf, 'utf8');
       const end = text.indexOf('\n---\n', 4);
-      await writeFile(wf, `${text.slice(0, end)}\n${lines.join('\n')}${text.slice(end)}`);
+      const keyOf = (l) => l.slice(0, l.indexOf(':'));
+      const given = new Set(lines.map(keyOf));
+      const kept = text.slice(0, end).split('\n').filter((l, i) => i === 0 || !given.has(keyOf(l)));
+      await writeFile(wf, `${kept.join('\n')}\n${lines.join('\n')}${text.slice(end)}`);
     };
     const companions = ['next_step_session: "new"', `next_step_detail: ${JSON.stringify(JSON.stringify({ v: 2 }))}`];
     const keys = async (wf) => Object.keys((await read(wf))).filter((k) => ['next_step_session', 'next_step_detail', 'revision'].includes(k));
@@ -893,9 +901,10 @@ for (const persona of personasFor('scripts/state.mjs')) {
         deepStrictEqual(await keys(wf), ['revision']);
         const id = await batch(wf, 'b1', { results: [passed(0), passed(1)], end: ended('passed') });
         await put(wf, companions);
+        const revision = (await read(wf)).revision;
         await S.recordPass({ workflowPath: wf, host: 'claude', requestId: id, batchId: 'b1' });
         deepStrictEqual(await keys(wf), ['revision']);
-        strictEqual((await read(wf)).revision, 3);
+        strictEqual((await read(wf)).revision, revision + 1, 'kept, and moved by the one write');
       });
     });
   });

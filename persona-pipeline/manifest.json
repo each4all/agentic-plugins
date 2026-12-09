@@ -183,6 +183,17 @@
       "requires": []
     },
     {
+      "id": "lib-continue-claim",
+      "source": "files/scripts/lib/continue-claim.mjs",
+      "dest": "scripts/lib/continue-claim.mjs",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "requires": []
+    },
+    {
       "id": "lib-direction-records",
       "source": "files/scripts/lib/direction-records.mjs",
       "dest": "scripts/lib/direction-records.mjs",

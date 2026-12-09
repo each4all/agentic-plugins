@@ -218,11 +218,16 @@ for (const persona of personasFor('scripts/lib/continuation-records.mjs')) {
       `direction_approval: ${scalar(approval())}`,
       `compose_within_direction: ${scalar(within())}`,
     ];
-    // Put `lines` at the end of the frontmatter, as a writer of these keys would.
+    // Put `lines` at the end of the frontmatter, as a writer of these keys
+    // would, in place of the lines of the same keys the file holds (every
+    // write records a revision, B2).
     async function put(workflowPath, lines) {
       const text = await readFile(workflowPath, 'utf8');
       const end = text.indexOf('\n---\n', 4);
-      await writeFile(workflowPath, `${text.slice(0, end)}\n${lines.join('\n')}${text.slice(end)}`);
+      const keyOf = (l) => l.slice(0, l.indexOf(':'));
+      const given = new Set(lines.map(keyOf));
+      const kept = text.slice(0, end).split('\n').filter((l, i) => i === 0 || !given.has(keyOf(l)));
+      await writeFile(workflowPath, `${kept.join('\n')}\n${lines.join('\n')}${text.slice(end)}`);
     }
     const frontLines = async (workflowPath) => {
       const text = await readFile(workflowPath, 'utf8');
@@ -272,7 +277,7 @@ for (const persona of personasFor('scripts/lib/continuation-records.mjs')) {
 
     // Every writer that replaces or clears the next step drops the
     // companions, readable or not, and leaves every workflow-scoped record
-    // as it was.
+    // as it was, but the revision, which every write moves on by one (B2).
     const writers = [
       ['append, a next step replaced', (w) => S.appendPhase({ workflowPath: w, host: 'claude', event: 'updated', nextStep: { kind: 'commit', confidence: 'HIGH' } })],
       ['append, the same next step again', (w) => S.appendPhase({ workflowPath: w, host: 'claude', event: 'updated', nextStep: { kind: 'verb', verb: 'critique', confidence: 'HIGH' } })],
@@ -290,7 +295,7 @@ for (const persona of personasFor('scripts/lib/continuation-records.mjs')) {
     ];
     for (const [name, write, setup] of writers) {
       for (const docVersion of [1, 2]) {
-        it(`${name} drops the companions (detail v${docVersion}) and keeps every workflow-scoped record`, async (t) => {
+        it(`${name} drops the companions (detail v${docVersion}), keeps every workflow-scoped record and moves the revision on`, async (t) => {
           const workflowPath = await workflow(t);
           await S.appendPhase({ workflowPath, host: 'claude', event: 'updated', nextStep: { kind: 'verb', verb: 'critique', confidence: 'HIGH' } });
           if (setup) await setup(workflowPath);
@@ -298,7 +303,7 @@ for (const persona of personasFor('scripts/lib/continuation-records.mjs')) {
           await write(workflowPath);
           const lines = await frontLines(workflowPath);
           ok(!lines.some((l) => l.startsWith('next_step_session:') || l.startsWith('next_step_detail:')), lines.join('\n'));
-          deepStrictEqual(lines.slice(-scoped.length), scoped);
+          deepStrictEqual(lines.slice(-scoped.length), ['revision: 8', ...scoped.slice(1)]);
         });
       }
     }
@@ -367,11 +372,30 @@ for (const persona of personasFor('scripts/lib/continuation-records.mjs')) {
       deepStrictEqual([p.next_step_detail.state, p.next_step_session.state, p.continue_claim.state], ['fresh', 'fresh', 'current']);
     });
 
+    it('every write moves the revision on by one, from 1 at the creation; a snapshot keeps it (B2)', async (t) => {
+      const workflowPath = await workflow(t);
+      const rev = async () => (await read(workflowPath)).frontmatter.revision;
+      strictEqual(await rev(), 1);
+      await S.appendPhase({ workflowPath, host: 'claude', event: 'updated', phaseLabel: 'Phase 2', phaseNote: 'n' });
+      strictEqual(await rev(), 2);
+      await S.snapshot({ workflowPath, host: 'claude', trigger: 'stop', statusDigest: '' });
+      strictEqual(await rev(), 2, 'a snapshot is no change');
+      await S.appendPhase({ workflowPath, host: 'claude', event: 'updated', nextStep: { kind: 'verb', verb: 'critique', confidence: 'HIGH' } });
+      strictEqual(await rev(), 3);
+      await put(workflowPath, [`revision: ${Number.MAX_SAFE_INTEGER}`]);
+      const full = await readFile(workflowPath, 'utf8');
+      await S.appendPhase({ workflowPath, host: 'claude', event: 'updated', phaseLabel: 'Phase 3', phaseNote: 'n' }).then(
+        () => { throw new Error('a revision at the largest safe integer moved on'); },
+        (err) => match(err.message, /cannot move on/),
+      );
+      strictEqual(await readFile(workflowPath, 'utf8'), full, 'nothing was written');
+    });
+
     it('read shows the projection beside the raw keys (the CLI)', async (t) => {
       const workflowPath = await workflow(t);
       const r0 = spawnSync(process.execPath, [P.path('scripts/state.mjs'), 'read', '--workflow-path', workflowPath], { encoding: 'utf8', env: noEnv() });
       strictEqual(r0.status, 0, r0.stderr);
-      strictEqual(JSON.parse(r0.stdout)._continuation, undefined, 'a workflow without the keys shows none');
+      strictEqual(JSON.parse(r0.stdout)._continuation.revision, 1, 'a workflow created records its first revision');
       await put(workflowPath, scoped);
       const r = spawnSync(process.execPath, [P.path('scripts/state.mjs'), 'read', '--workflow-path', workflowPath], { encoding: 'utf8', env: noEnv() });
       strictEqual(r.status, 0, r.stderr);

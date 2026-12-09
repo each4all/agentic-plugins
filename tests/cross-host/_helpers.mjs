@@ -58,4 +58,6 @@ export const APPEND_PHASE_MUTABLE_KEYS = new Set([
   'host_history',
   'current_phase',
   'next_action',
+  // ADR-0074 Decision 4, item 3 (B2): every write moves it on by one.
+  'revision',
 ]);

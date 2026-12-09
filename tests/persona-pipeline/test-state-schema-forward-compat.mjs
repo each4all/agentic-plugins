@@ -568,7 +568,7 @@ for (const persona of personasFor('scripts/state.mjs')) {
     await writeFile(join(scripts, 'state.mjs'), reader);
     await copyFile(P.path('scripts/validate-commit.mjs'), join(scripts, 'validate-commit.mjs'));
     // C120: the review ledger's library and the capture it reads the tree with.
-    for (const lib of ['cli-entry.mjs', 'persona.mjs', 'state-root.mjs', 'review-scope.mjs', 'peer-snapshot.mjs', 'scope.mjs', 'scope-reader.mjs', 'process-identity.mjs', 'verify.mjs', 'holds.mjs', 'agentic-dir.mjs', 'review-attempts.mjs', 'change-identity.mjs', 'critique-outcome.mjs', 'refine-runs.mjs', 'continuation-records.mjs', 'continuation-level.mjs', 'direction-records.mjs', 'session-advice.mjs']) {
+    for (const lib of ['cli-entry.mjs', 'persona.mjs', 'state-root.mjs', 'review-scope.mjs', 'peer-snapshot.mjs', 'scope.mjs', 'scope-reader.mjs', 'process-identity.mjs', 'verify.mjs', 'holds.mjs', 'agentic-dir.mjs', 'review-attempts.mjs', 'change-identity.mjs', 'critique-outcome.mjs', 'refine-runs.mjs', 'continuation-records.mjs', 'continuation-level.mjs', 'continue-claim.mjs', 'direction-records.mjs', 'session-advice.mjs']) {
       await copyFile(P.path(`scripts/lib/${lib}`), join(scripts, 'lib', lib));
     }
     await copyFile(P.path('persona.json'), join(dir, 'persona.json'));
@@ -607,6 +607,10 @@ for (const persona of personasFor('scripts/state.mjs')) {
             pointer: `${P.workflowDirRel}/x.md#decision-pending`,
             since: '2026-09-30T01:02:03Z',
           });
+          // The revision every write records (ADR-0074, B2) is a key of a later
+          // era than the one under test, which this simulated reader knows: left
+          // out, so the round trip compares this era's keys alone.
+          await writeFile(filePath, (await readFile(filePath, 'utf8')).replace(/^revision: \d+\n/m, ''));
           const written = await readFile(filePath, 'utf8');
           const lines = newKeyLines(written);
           strictEqual(lines.length, 6, written);
@@ -673,7 +677,7 @@ for (const persona of personasFor('scripts/state.mjs')) {
     await writeFile(join(scripts, 'state.mjs'), src.replace(PATH_KEY_LINE, ''));
     await copyFile(P.path('scripts/validate-commit.mjs'), join(scripts, 'validate-commit.mjs'));
     // C120: the review ledger's library and the capture it reads the tree with.
-    for (const lib of ['cli-entry.mjs', 'persona.mjs', 'state-root.mjs', 'review-scope.mjs', 'peer-snapshot.mjs', 'scope.mjs', 'scope-reader.mjs', 'process-identity.mjs', 'verify.mjs', 'holds.mjs', 'agentic-dir.mjs', 'review-attempts.mjs', 'change-identity.mjs', 'critique-outcome.mjs', 'refine-runs.mjs', 'continuation-records.mjs', 'continuation-level.mjs', 'direction-records.mjs', 'session-advice.mjs']) {
+    for (const lib of ['cli-entry.mjs', 'persona.mjs', 'state-root.mjs', 'review-scope.mjs', 'peer-snapshot.mjs', 'scope.mjs', 'scope-reader.mjs', 'process-identity.mjs', 'verify.mjs', 'holds.mjs', 'agentic-dir.mjs', 'review-attempts.mjs', 'change-identity.mjs', 'critique-outcome.mjs', 'refine-runs.mjs', 'continuation-records.mjs', 'continuation-level.mjs', 'continue-claim.mjs', 'direction-records.mjs', 'session-advice.mjs']) {
       await copyFile(P.path(`scripts/lib/${lib}`), join(scripts, 'lib', lib));
     }
     await copyFile(P.path('persona.json'), join(dir, 'persona.json'));
@@ -712,6 +716,10 @@ for (const persona of personasFor('scripts/state.mjs')) {
             workflowPath: filePath, host: 'claude', gate: 'decide-conflict',
             pointer: `${P.workflowDirRel}/x.md#decision-pending`, since: '2026-10-08T01:02:03Z',
           });
+          // The revision every write records (ADR-0074, B2) is a key of a later
+          // era than the one under test, which this simulated reader knows: left
+          // out, so the round trip compares this era's keys alone.
+          await writeFile(filePath, (await readFile(filePath, 'utf8')).replace(/^revision: \d+\n/m, ''));
           const pathLine = `parent_workflow_path: ${JSON.stringify(macroPath)}`;
           const lastKey = (text) => frontmatterBlock(text).trimEnd().split('\n').at(-2);
           const written = await readFile(filePath, 'utf8');

@@ -31,10 +31,15 @@ async function macro(t) {
   await S.createWorkflow({ repoRoot, verb: 'plan', host: 'claude', gitBaseline: BASELINE, originalRequest: 'continuation' });
   return S.findActiveWorkflow(repoRoot);
 }
+// In place of the lines of the same keys the file holds: every write records
+// a revision (B2).
 async function put(workflowPath, lines) {
   const text = await readFile(workflowPath, 'utf8');
   const end = text.indexOf('\n---\n', 4);
-  await writeFile(workflowPath, `${text.slice(0, end)}\n${lines.join('\n')}${text.slice(end)}`);
+  const keyOf = (l) => l.slice(0, l.indexOf(':'));
+  const given = new Set(lines.map(keyOf));
+  const kept = text.slice(0, end).split('\n').filter((l, i) => i === 0 || !given.has(keyOf(l)));
+  await writeFile(workflowPath, `${kept.join('\n')}\n${lines.join('\n')}${text.slice(end)}`);
 }
 const frontLines = async (workflowPath) => {
   const text = await readFile(workflowPath, 'utf8');
@@ -56,8 +61,26 @@ describe('orchestrator: the macro continuation records (ADR-0074 Decision 7, ite
     deepStrictEqual((await frontLines(workflowPath)).slice(-3).map((l) => l.slice(0, l.indexOf(':'))), ['review_attempts', 'revision', 'continue_claim']);
     strictEqual((await frontLines(workflowPath)).at(-1), `continue_claim: ${JSON.stringify(newer)}`);
     await S.setCheckpoint({ workflowPath, host: 'claude', summary: 'unrelated' });
+    strictEqual(S.parseWorkflowFile(await readFile(workflowPath, 'utf8')).frontmatter.revision, 6, 'the write moved the revision on');
     deepStrictEqual((await frontLines(workflowPath)).slice(-3).map((l) => l.slice(0, l.indexOf(':'))), ['review_attempts', 'revision', 'continue_claim']);
     strictEqual((await frontLines(workflowPath)).at(-1), `continue_claim: ${JSON.stringify(newer)}`);
+  });
+
+  it('every macro write moves the revision on by one, from 1 at the creation; a snapshot keeps it (B2)', async (t) => {
+    const workflowPath = await macro(t);
+    const rev = async () => S.parseWorkflowFile(await readFile(workflowPath, 'utf8')).frontmatter.revision;
+    strictEqual(await rev(), 1);
+    await S.setCheckpoint({ workflowPath, host: 'claude', summary: 'one' });
+    strictEqual(await rev(), 2);
+    await S.snapshot({ workflowPath, host: 'claude', trigger: 'stop', statusDigest: '' });
+    strictEqual(await rev(), 2, 'a snapshot is no change');
+    await put(workflowPath, [`revision: ${Number.MAX_SAFE_INTEGER}`]);
+    const full = await readFile(workflowPath, 'utf8');
+    await S.setCheckpoint({ workflowPath, host: 'claude', summary: 'two' }).then(
+      () => { throw new Error('a revision at the largest safe integer moved on'); },
+      (err) => match(err.message, /cannot move on/),
+    );
+    strictEqual(await readFile(workflowPath, 'utf8'), full, 'nothing was written');
   });
 
   it('revision out of form and a key given twice are read errors', async (t) => {

@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
+  INTERACTIVE_CONTINUE_STEP_BUDGET,
   INTERACTIVE_CONTINUE_UNSET_LEVEL,
   loadInteractiveContinueConfig,
   parseLandGrants,
@@ -52,6 +53,13 @@ describe('interactive_continue precedence (ADR-0074 Decision 1, item 3)', () => 
     strictEqual(INTERACTIVE_CONTINUE_UNSET_LEVEL, 'off');
     const r = load(layers(t));
     deepStrictEqual([r.ok, r.level, r.reason], [true, 'off', 'not-yet-enabled']);
+  });
+
+  it('the report declares the continued-step budget, whatever the level (ADR-0074 Decision 4, item 3)', (t) => {
+    strictEqual(INTERACTIVE_CONTINUE_STEP_BUDGET, 20);
+    strictEqual(load(layers(t)).step_budget, 20);
+    strictEqual(load(layers(t, { user: 'interactive_continue = "local"\n' })).step_budget, 20);
+    strictEqual(load(layers(t, { user: 'interactive_continue = nope\n' })).step_budget, 20);
   });
 
   it('the user-global layer sets the level', (t) => {
