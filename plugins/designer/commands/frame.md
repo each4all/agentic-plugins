@@ -579,6 +579,19 @@ block:
    file holds its text as written and ends with one newline, which the
    scripts remove. This block releases the directory once its last write
    succeeded; a block that stops keeps it for its rerun.
+3. When the last write's next step is a verb or done, with your file-writing
+   tool create `next-step.json` in that directory: the arguments of the step
+   the proposal's next_command names, `{"args": {…}, "rationale": …}`
+   (ADR-0074 Decision 5, item 2). For a verb, `args` holds what that command
+   is given, each key only when the next_command gives it: `profile` (one of
+   that verb's profiles), `request` (its topic, one line) and `target`
+   (the path or reference it acts on), and for decide `decision_size`
+   (`minor`, `standard` or `major`) with `request`, both required;
+   `{}` for a command given none; and `rationale` is `null`. For done, `args` is `{}` and `rationale` is
+   why no commit follows, in one line. A decide whose options fit none of these
+   keys gets no file. The block checks the file before its first write and
+   passes it to the last; a file it would refuse stops it with nothing written.
+   With no file, the last write records no arguments for a verb or done.
 
 Then run the block with its values set:
 
@@ -736,6 +749,34 @@ case $? in
   8) echo "✗ Could not keep the run in TEXT_DIR ($TEXT_DIR) as finalize-run.json; nothing was written." >&2; exit 1 ;;
   *) echo "✗ Could not check finalize-run.json in TEXT_DIR ($TEXT_DIR); nothing was written." >&2; exit 1 ;;
 esac
+# The next step the last write records, for next-step.json (below); change
+# them with the last write's --next-step-* flags.
+DETAIL_TAKES=yes
+DETAIL_KIND='verb'
+DETAIL_VERB='decide'
+# ADR-0074 Decision 5, item 2 (C1): the next step's arguments, next-step.json
+# in TEXT_DIR, checked before the block's first write against the next step
+# the last write records (DETAIL_KIND, DETAIL_VERB, CONFIDENCE). The digest
+# the check prints (DETAIL_SHA) binds the file the last write reads. A last
+# write that takes none (DETAIL_TAKES empty) refuses the file, never drops it;
+# a state.mjs that records no arguments (an older release) takes none, and
+# says so. A conflict (VERDICT) ignores the file, so a stray one never keeps
+# a conflict from reaching its gate. The check writes nothing; settle, the
+# first write, resets "$@".
+DETAIL_FILE="$TEXT_DIR/next-step.json"
+DETAIL_SHA=''
+if [ "${VERDICT:-}" != conflict ] && { [ -e "$DETAIL_FILE" ] || [ -L "$DETAIL_FILE" ]; }; then
+  [ -n "$DETAIL_TAKES" ] || { echo "✗ next-step.json is in TEXT_DIR ($TEXT_DIR), but the last write records no next step that takes arguments (an owner gate, the verify form, or a lifecycle's clear). Remove the file; nothing was written." >&2; exit 1; }
+  if grep -q -e "'next-step-detail-file'" "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" 2>/dev/null; then
+    set -- --next-step-kind "$DETAIL_KIND"
+    [ -z "$DETAIL_VERB" ] || set -- "$@" --next-step-verb "$DETAIL_VERB"
+    DETAIL_SHA="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" next-step-detail-check "$@" \
+      --next-step-confidence "$CONFIDENCE" --next-step-detail-file "$DETAIL_FILE")" \
+      || { echo "✗ The last write would refuse next-step.json in TEXT_DIR ($TEXT_DIR), for the reason above; nothing was written. Fix it, or remove it where the next step takes no arguments, and run this block again." >&2; exit 1; }
+  else
+    echo "next-step.json: this state.mjs records no next step's arguments (an older release); the last write goes on without them" >&2
+  fi
+fi
 # The texts the agent wrote with its file tool (ADR-0059, amendment of
 # 2026-10-10), each held to every reader's rule before any write: strict
 # UTF-8, no NUL byte, and text left once blanks are trimmed.
@@ -770,6 +811,11 @@ node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
   --next-action-file "$TEXT_DIR/next-action.txt" \
   --event updated || exit $?
 
+# ADR-0074 Decision 5, item 2 (C1): the file next-step-detail-check read, with
+# its digest, for the last write's verb form ("$@"; nothing without a file).
+set --
+[ -z "$DETAIL_SHA" ] || set -- --next-step-detail-file "$DETAIL_FILE" --next-step-detail-sha256 "$DETAIL_SHA"
+
 # ADR-0029 §1 / completion-output contract §2 — next-action.txt, which the
 # append above and this terminal write record, holds the COMPACT form of the
 # proposal above. Step 2 shows the typical-case default; write
@@ -789,7 +835,7 @@ node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" finish-verb \
   --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
   --next-action-file "$TEXT_DIR/next-action.txt" \
   --next-step-kind verb --next-step-verb 'decide' \
-  --next-step-confidence "$CONFIDENCE" || exit $?
+  --next-step-confidence "$CONFIDENCE" "$@" || exit $?
 # The owner-decision form, for an owner gate named above this block: it
 # records the gate with the next step in one write, and the workflow stays
 # open until the owner resolves the gate.
