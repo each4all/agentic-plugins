@@ -24,7 +24,9 @@
 //     whose last write failed is recorded on the rerun; a dangling request
 //     link refuses, and (critique) a conflict for a real peer run stops the
 //     block before settle; an owner gate beside a request, OWNER_GATE's
-//     owner-decision form, the critique cap and NEXT_STEP_KIND;
+//     owner-decision form, the critique cap and NEXT_STEP_KIND; next-step.json
+//     recorded with a verb or done next step, and refused (nothing written)
+//     when the last write would refuse it or takes none (ADR-0074 C1);
 //   - the resume of a verb prints the results: a passed batch's results as
 //     applying to the tree now (the on_pass critique), not applying once the
 //     tree changed, and a warning (exit 0) for a results record a later
@@ -293,6 +295,65 @@ for (const persona of VERIFY_PERSONAS) {
         }
       });
     }
+
+    // ADR-0074 Decision 5, item 2 (C1): next-step.json, the next step's
+    // arguments, checked before the first write and recorded by the last, in
+    // the plain finalize (compose) and the consensus variant (critique).
+    for (const verb of ['compose', 'critique']) {
+      it(`${verb}: next-step.json is recorded with a verb or done next step; one the last write would refuse, or beside the verify form, stops the block before any write`, async () => {
+        const detailOf = (fm) => (typeof fm.next_step_detail === 'string' ? JSON.parse(fm.next_step_detail) : fm.next_step_detail);
+        await withRepo(async ({ dir, sha, wf, area }) => {
+          const { opDir } = resume(dir, verb, offer(sha));
+          const tdir = await textDir(area, texts({ 'next-step.json': { args: { target: 'src/a.mjs' }, rationale: null } }));
+          const r = runBlock(dir, finalize(verb, { tdir, opDir }), offer(sha));
+          strictEqual(r.status, 0, r.stderr);
+          const detail = detailOf(await front(wf));
+          deepStrictEqual([detail.for.kind, detail.for.verb, detail.args, detail.rationale], ['verb', VERBS[verb], { target: 'src/a.mjs' }, null]);
+        });
+        if (verb === 'compose') {
+          await withRepo(async ({ dir, sha, wf, area }) => {
+            const { opDir } = resume(dir, verb, offer(sha));
+            const tdir = await textDir(area, texts({ 'next-step.json': { args: {}, rationale: 'the change is already on main' } }));
+            const r = runBlock(dir, fill(finalize(verb, { tdir, opDir }), "NEXT_STEP_KIND='verb'", "NEXT_STEP_KIND='done'"), offer(sha));
+            strictEqual(r.status, 0, r.stderr);
+            const detail = detailOf(await front(wf));
+            deepStrictEqual([detail.for.kind, detail.args, detail.rationale], ['done', {}, 'the change is already on main']);
+          });
+        }
+        await withRepo(async ({ dir, sha, wf, area }) => {
+          const { opDir } = resume(dir, verb, offer(sha));
+          const before = await readFile(wf, 'utf8');
+          for (const [files, pattern] of [
+            [{ 'next-step.json': { args: { profile: 'no-such-profile' }, rationale: null } }, /The last write would refuse next-step\.json/],
+            [{ 'next-step.json': { args: {}, rationale: 'a verb takes none' } }, /The last write would refuse next-step\.json/],
+            [{ 'next-step.json': { args: {}, rationale: null }, 'verify-request.json': REQ }, /records no next step that takes arguments/],
+          ]) {
+            const tdir = await textDir(area, texts(files));
+            const r = runBlock(dir, finalize(verb, { tdir, opDir }), offer(sha));
+            strictEqual(r.status, 1, `${pattern}: ${r.stderr}`);
+            ok(pattern.test(r.stderr), r.stderr);
+            strictEqual(await readFile(wf, 'utf8'), before, `${pattern}: nothing was written`);
+          }
+        });
+      });
+    }
+
+    // A conflict ignores next-step.json, a malformed one included, so a stray
+    // file never keeps a real conflict from reaching its gate.
+    it('critique: a conflict for a real completed peer run ignores a malformed next-step.json and reaches its gate', async () => {
+      await withRepo(async ({ dir, sha, wf, area }) => {
+        const { opDir } = resume(dir, 'critique', offer(sha));
+        const { ddir } = await realRun({ dir, sha, wf, area, phase: 'critique' });
+        const tdir = await textDir(area, texts({ 'next-step.json': { args: { profile: 'no-such-profile' }, rationale: 'x' }, 'contested.md': 'a contested item' }));
+        const b = finalize('critique', { tdir, opDir, verdict: 'conflict' }).replace("DISPATCH_DIR=''", () => `DISPATCH_DIR='${ddir}'`);
+        const r = runBlock(dir, b, offer(sha));
+        strictEqual(r.status, 0, r.stderr);
+        const fm = await front(wf);
+        ok(fm.awaiting_owner_gate !== undefined, JSON.stringify(fm));
+        const detail = typeof fm.next_step_detail === 'string' ? JSON.parse(fm.next_step_detail) : fm.next_step_detail;
+        ok(detail === undefined || JSON.stringify(detail.args) === '{}', JSON.stringify(detail));
+      });
+    });
 
     // The verify form's usual case: a verb whose peer ran (Plan-verify,
     // Review, Refine-verify) ends with a request. The check sets aside the run

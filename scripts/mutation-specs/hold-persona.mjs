@@ -544,8 +544,8 @@ export const MUTATIONS = [
   },
   {
     id: 'N22', file: STATE, tests: [T_LIFE],
-    from: '      operationDir, closeOperation: Boolean(operationDir),\n',
-    to: '',
+    from: '      operationDir, closeOperation: Boolean(operationDir), recordDetail: true, nextStepDetail,\n',
+    to: '      recordDetail: true, nextStepDetail,\n',
     why: "a verb that ends on an owner gate leaves its operation open",
     killed_by: /an owner gate's finish-verb closes the operation too/,
   },
@@ -786,8 +786,8 @@ export const MUTATIONS = [
   },
   {
     id: 'K8', file: STATE, tests: [T_GATE],
-    from: "          operationDir: flags['operation-dir'],\n          openOperation: flags['open-operation'],\n          closeOperation: cliBoolean(flags, 'close-operation', false),\n        });\n        if (cleared.retired.warning)",
-    to: "        });\n        if (cleared.retired.warning)",
+    from: "          operationDir: flags['operation-dir'],\n          openOperation: flags['open-operation'],\n          closeOperation: cliBoolean(flags, 'close-operation', false),\n          recordDetail: cliNextStep(flags) !== undefined,",
+    to: "          recordDetail: cliNextStep(flags) !== undefined,",
     why: "the CLI's clear drops the runbook's operation arguments",
     killed_by: /the CLI's clear takes the operation directory and kind/,
   },

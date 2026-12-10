@@ -75,7 +75,7 @@ for (const persona of personasFor('scripts/lib/session-advice.mjs')) {
       deepStrictEqual(detail.args, {});
     });
 
-    it('a verb next step records nothing: the detail cannot carry its profile, request or target yet', async (t) => {
+    it('a verb next step with no detail file records nothing: its profile, request and target come only from the file (C1)', async (t) => {
       for (const verb of ['refine', 'frame', 'compose', 'critique', 'decide']) {
         const { dir, head } = repo(t);
         const filePath = await begin(dir, head);

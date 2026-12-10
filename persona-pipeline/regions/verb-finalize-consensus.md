@@ -66,6 +66,37 @@ block:
    file holds its text as written and ends with one newline, which the
    scripts remove. This block releases the directory once its last write
    succeeded; a block that stops keeps it for its rerun.
+{{#capability dispatch_target}}
+3. When the last write's next step is a verb or done, with your file-writing
+   tool create `next-step.json` in that directory: the arguments of the step
+   the proposal's next_command names, `{"args": {…}, "rationale": …}`
+   (ADR-0074 Decision 5, item 2). For a verb, `args` holds what that command
+   is given, each key only when the next_command gives it: `profile` (one of
+   that verb's profiles), `request` (its topic, one line) and `target`
+   (the path or reference it acts on), and for decide `decision_size`
+   (`minor`, `standard` or `major`) with `request`, both required;
+   `{}` for a command given none; and `rationale` is `null`. For done, `args` is `{}` and `rationale` is
+   why no commit follows, in one line. A decide whose options fit none of these
+   keys gets no file. The block checks the file before its first write and
+   passes it to the last; a file it would refuse stops it with nothing written.
+   With no file, the last write records no arguments for a verb or done. An
+   owner gate and the verify form take none: leave the file out then.
+{{/capability}}
+{{^capability dispatch_target}}
+3. When the last write's next step is a verb or done, with your file-writing
+   tool create `next-step.json` in that directory: the arguments of the step
+   the proposal's next_command names, `{"args": {…}, "rationale": …}`
+   (ADR-0074 Decision 5, item 2). For a verb, `args` holds what that command
+   is given, each key only when the next_command gives it: `profile` (one of
+   that verb's profiles), `request` (its topic, one line) and `target`
+   (the path or reference it acts on), and for decide `decision_size`
+   (`minor`, `standard` or `major`) with `request`, both required;
+   `{}` for a command given none; and `rationale` is `null`. For done, `args` is `{}` and `rationale` is
+   why no commit follows, in one line. A decide whose options fit none of these
+   keys gets no file. The block checks the file before its first write and
+   passes it to the last; a file it would refuse stops it with nothing written.
+   With no file, the last write records no arguments for a verb or done.
+{{/capability}}
 
 Then run the block with its values set:
 
@@ -253,7 +284,8 @@ recorded `unreviewed`: a reader takes both as unknown.
 {{/capability}}
 An owner gate named in `OWNER_GATE`, where the block has one, beside `VERDICT`
 `conflict` stops the block before any write: the conflict ends on its own
-gate.
+gate. A conflict records no next step's
+arguments: a `next-step.json` it finds is not recorded.
 
 The last write, `finish-verb`, records the proposal's next step in closed-enum
 {{^capability commit_surface}}
@@ -492,6 +524,23 @@ if [ -e "$VERIFY_FILE" ] || [ -L "$VERIFY_FILE" ]; then
     || { echo "✗ The last write would refuse verify-request.json in TEXT_DIR ($TEXT_DIR), for the reason above; nothing was written. Fix the request, or remove it to end with the verb form, and run this block again." >&2; exit 1; }
 fi
 {{/capability}}
+{{#capability dispatch_target}}
+# The next step the last write records, for next-step.json (below): none for
+# an owner gate or the verify form.
+DETAIL_TAKES=yes
+DETAIL_KIND="$NEXT_STEP_KIND"
+DETAIL_VERB=''
+[ -z "$OWNER_GATE" ] && [ -z "$VERIFY_FORM" ] || DETAIL_TAKES=''
+[ "$NEXT_STEP_KIND" != verb ] || DETAIL_VERB={{next_verb}}
+{{/capability}}
+{{^capability dispatch_target}}
+# The next step the last write records, for next-step.json (below); change
+# them with the last write's --next-step-* flags.
+DETAIL_TAKES=yes
+DETAIL_KIND='verb'
+DETAIL_VERB={{next_verb}}
+{{/capability}}
+{{> next-step-detail}}
 # The texts the agent wrote with its file tool (ADR-0059, amendment of
 # 2026-10-10), each held to every reader's rule before any write: strict
 # UTF-8, no NUL byte, and text left once blanks are trimmed.
@@ -720,6 +769,11 @@ node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
   --next-action-file "$TEXT_DIR/next-action.txt" \
   --event updated || exit $?
 
+# ADR-0074 Decision 5, item 2 (C1): the file next-step-detail-check read, with
+# its digest, for the last write's verb form ("$@"; nothing without a file).
+set --
+[ -z "$DETAIL_SHA" ] || set -- --next-step-detail-file "$DETAIL_FILE" --next-step-detail-sha256 "$DETAIL_SHA"
+
 if [ "$RECORDED" != conflict ]; then
   {{#capability dispatch_target}}
   # The owner-decision form when OWNER_GATE names a gate; otherwise, ADR-0068
@@ -754,7 +808,7 @@ if [ "$RECORDED" != conflict ]; then
       --operation-dir "$OP_DIR" \
       --staged-run-id "$RUN_ID" --staged-attempt-key "$TEXT_DIR" --staged-attempt-type "$ATTEMPT_TYPE" \
       --next-action-file "$TEXT_DIR/next-action.txt" \
-      --next-step-kind "$NEXT_STEP_KIND" --next-step-confidence "$CONFIDENCE" || exit $?
+      --next-step-kind "$NEXT_STEP_KIND" --next-step-confidence "$CONFIDENCE" "$@" || exit $?
   elif [ -z "$VERIFY_FORM" ]; then
   {{/capability}}
   # ADR-0029 §1 / completion-output contract §2 — next-action.txt, which the
@@ -791,7 +845,7 @@ if [ "$RECORDED" != conflict ]; then
   {{/capability}}
     --next-action-file "$TEXT_DIR/next-action.txt" \
     --next-step-kind verb --next-step-verb {{next_verb}} \
-    --next-step-confidence "$CONFIDENCE" || exit $?
+    --next-step-confidence "$CONFIDENCE" "$@" || exit $?
   {{#capability dispatch_target}}
   else
     # The verify form: the request and the next step verify in one write; the

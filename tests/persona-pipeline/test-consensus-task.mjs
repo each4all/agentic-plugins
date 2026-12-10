@@ -146,13 +146,16 @@ for (const persona of personasFor('scripts/state.mjs')) {
       // dispatch_target is on, C176 and ADR-0072) come later, each also
       // appended at the tail.
       const rounds = ['critique_rounds', 'critique_rounds_entry', 'critique_outcome'];
-      // The revision every write records (ADR-0074, B2) comes after them all.
-      const later = new Set(['verify_attempt', 'verify_handoff', 'verify_request', 'verify_results', 'persona_operations', 'review_attempts', 'revision', ...rounds]);
+      // The continuation records (ADR-0074: the revision every write records,
+      // and the detail and session advice this owner decision records beside
+      // its next step) come after them all.
+      const continuation = new Set((await import(pathToFileURL(P.path('scripts/lib/continuation-records.mjs')).href)).PERSONA_CONTINUATION_KEYS);
+      const later = new Set(['verify_attempt', 'verify_handoff', 'verify_request', 'verify_results', 'persona_operations', 'review_attempts', ...continuation, ...rounds]);
       strictEqual(keys.filter((k) => !later.has(k)).at(-1), 'awaiting_owner_run_id', 'the run id is the last key, where an older carrier re-emits it in place');
-      strictEqual(keys.filter((k) => !rounds.includes(k) && k !== 'revision').at(-1), 'review_attempts', 'the review attempts, added after the run id, follow it');
+      strictEqual(keys.filter((k) => !rounds.includes(k) && !continuation.has(k)).at(-1), 'review_attempts', 'the review attempts, added after the run id, follow it');
       const tail = keys.filter((k) => rounds.includes(k));
-      const beforeRevision = keys.filter((k) => k !== 'revision');
-      deepStrictEqual(beforeRevision.slice(beforeRevision.length - tail.length), tail, 'the critique cap keys and the outcome, added last before the revision, are last of all');
+      const beforeRevision = keys.filter((k) => !continuation.has(k));
+      deepStrictEqual(beforeRevision.slice(beforeRevision.length - tail.length), tail, 'the critique cap keys and the outcome, added last before the continuation records, are last of all');
       deepStrictEqual(tail, P.capabilities.dispatch_target ? rounds : [], 'the critique counted once where the cap applies');
       const p = await consensusProposal({ workflowPath: wf });
       deepStrictEqual([p.current, p.gate, p.run_id, p.task_file, p.pointer],

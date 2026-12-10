@@ -691,11 +691,15 @@ describe('each convergent variant is its plain template plus the convergence che
   // confidence, before the first write.
   const FINALIZE_TOP = ["CONFIDENCE='<HIGH|MEDIUM|LOW>'\n", "# The convergence, fail-closed: shell state does not survive between Bash\n# calls, so an unset CONVERGED reads as not converged, never as success.\n# Assign it here, from the re-critique verdict, and, not converged, the next\n# step that resolves the flagged item.\nCONVERGED=\"<yes|no — from the re-critique verdict; unset means no>\"\nRESOLVE_VERB='<refine|decide|investigate — the next step that resolves the flagged item, when not converged>'\n"];
   const FINALIZE_CHECKS = ["the last write records; nothing was written.\" >&2; exit 1 ;;\nesac\n", "# Not converged, the last write records RESOLVE_VERB as the next step: checked\n# here as well.\nif [ \"${CONVERGED:-no}\" != \"yes\" ]; then\n  case \"$RESOLVE_VERB\" in\n    refine|decide|investigate) ;;\n    *) echo \"✗ CONVERGED is not yes, and RESOLVE_VERB is not refine, decide or investigate, the next step that resolves the flagged item; nothing was written.\" >&2; exit 1 ;;\n  esac\nfi\n"];
+  // ADR-0074 Decision 5, item 2 (C1): not converged, next-step.json is checked
+  // against RESOLVE_VERB, the next step the last write records then.
+  const FINALIZE_DETAIL = ['[ "$NEXT_STEP_KIND" != verb ] || DETAIL_VERB={{next_verb}}\n', '# Not converged, the last write records RESOLVE_VERB, and the verify form is\n# not recorded: only an owner gate takes no arguments then.\nif [ "${CONVERGED:-no}" != yes ]; then\n  DETAIL_KIND=verb\n  DETAIL_VERB="$RESOLVE_VERB"\n  [ -n "$OWNER_GATE" ] || DETAIL_TAKES=yes\nfi\n'];
+  const FINALIZE_DETAIL_PLAIN = ["DETAIL_KIND='verb'\nDETAIL_VERB={{next_verb}}\n", '# Not converged, the last write records RESOLVE_VERB.\n[ "${CONVERGED:-no}" = yes ] || DETAIL_VERB="$RESOLVE_VERB"\n'];
   // [plain, variant, the variant's paragraph opening, the paragraph the
   // convergence paragraph precedes, where the plain terminal part opens, and
   // the variant's own lines elsewhere: [the plain line they follow, the lines]]
   const PAIRS = [
-    ['verb-finalize.md', 'verb-finalize-convergent.md', 'This verb closes only once it converged', LAST, terminalStart, [FINALIZE_STEP2, FINALIZE_TOP, FINALIZE_CHECKS]],
+    ['verb-finalize.md', 'verb-finalize-convergent.md', 'This verb closes only once it converged', LAST, terminalStart, [FINALIZE_STEP2, FINALIZE_TOP, FINALIZE_CHECKS, FINALIZE_DETAIL, FINALIZE_DETAIL_PLAIN]],
     ['start-terminal.md', 'start-terminal-convergent.md', 'This lifecycle closes only once Phase 4 converged', LAST, (plain) => plain.indexOf(TERMINAL_COMMENT)],
     // The deferral's clear and terminal write: the Defer block's second clear.
     ['refine-owner-decision.md', 'refine-owner-decision-convergent.md', 'This refine closes only once it converged', '**Fix now.**', (plain) => plain.lastIndexOf('node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" awaiting-owner-clear \\\n')],
@@ -1886,8 +1890,10 @@ describe('runbook regions: the contracts hold for every enrolled persona', { con
               const repo = at(/^REPO_ROOT="\$\(git rev-parse --show-toplevel\)" \|\| exit 1$/m);
               const note = at(/^node "\$CLAUDE_PLUGIN_ROOT\/scripts\/state\.mjs" append --workflow-path "\$ACTIVE" [^\n]*--phase-note-file "\$TEXT_DIR\/note\.md" [^\n]*--next-action-file "\$TEXT_DIR\/next-action\.txt" --event updated \|\| exit \$\?$/m);
               const settle = at(new RegExp(`^node "\\$CLAUDE_PLUGIN_ROOT/scripts/peer-runner\\.mjs" settle --repo-root "\\$REPO_ROOT" --workflow-path "\\$ACTIVE" --host "\\$\\{AGENTIC_HOST:-claude\\}" --phase '${verb}' --run-id "\\$RUN_ID" --verdict "\\$VERDICT" --summary-file "\\$TEXT_DIR/summary\\.txt" "\\$@" \\|\\| exit \\$\\?$`, 'm'));
-              // Indented inside the convergence check in the convergent variant.
-              const terminal = at(/^[ \t]*node "\$CLAUDE_PLUGIN_ROOT\/scripts\/state\.mjs" finish-verb --workflow-path "\$ACTIVE" [^\n]*--next-action-file "\$TEXT_DIR\/next-action\.txt" --next-step-kind verb --next-step-verb '[a-z]+' --next-step-confidence "\$CONFIDENCE" \|\| exit \$\?$/m);
+              // Indented inside the convergence check in the convergent variant;
+              // "$@", the checked next-step.json and its digest when there is one
+              // (ADR-0074 Decision 5, item 2).
+              const terminal = at(/^[ \t]*node "\$CLAUDE_PLUGIN_ROOT\/scripts\/state\.mjs" finish-verb --workflow-path "\$ACTIVE" [^\n]*--next-action-file "\$TEXT_DIR\/next-action\.txt" --next-step-kind verb --next-step-verb '[a-z]+' --next-step-confidence "\$CONFIDENCE" "\$@" \|\| exit \$\?$/m);
               strictEqual(run.length, 1, 'one dispatch');
               ok(run[0] < shellSites(text, /^for TEXT_FILE in note\.md summary\.txt next-action\.txt; do$/m)[0], 'the dispatch precedes the finalize block');
               ok(repo < settle && settle < note && note < terminal, 'REPO_ROOT, settle, append, finish-verb in that order');

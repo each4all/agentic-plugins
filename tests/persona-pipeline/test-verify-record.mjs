@@ -661,7 +661,11 @@ for (const persona of personasFor('scripts/state.mjs')) {
         await batch(wf, 'b1', { results: [passed(0), passed(1)], end: ended('passed') });
         const text = await readFile(wf, 'utf8');
         // After every other key but the revision (ADR-0074, B2), a later key.
-        const fmLines = text.slice(0, text.indexOf('\n---\n')).split('\n').filter((l) => !l.startsWith('revision: '));
+        // The continuation records (the revision, and the detail and session
+        // advice the verify next step records, ADR-0074 Decision 5, item 2)
+        // come after them all.
+        const continuation = ['revision', 'next_step_session', 'next_step_detail'];
+        const fmLines = text.slice(0, text.indexOf('\n---\n')).split('\n').filter((l) => !continuation.includes(l.slice(0, l.indexOf(':'))));
         deepStrictEqual(fmLines.slice(-2).map((l) => l.slice(0, l.indexOf(':'))), ['verify_request', 'verify_results']);
         const { frontmatter, body } = S.parseWorkflowFile(text);
         const block = (t) => t.slice(0, t.indexOf('\n---\n') + 5);
@@ -881,7 +885,10 @@ for (const persona of personasFor('scripts/state.mjs')) {
 
   // ADR-0074 Decision 7, item 2 — the verify request and its pass replace the
   // next step, so they drop its companions (next_step_session,
-  // next_step_detail) with it and leave a workflow-scoped record alone.
+  // next_step_detail) with it and leave a workflow-scoped record alone. The
+  // request then records its own detail, with no arguments, as every writer
+  // of a next step does (Decision 5, item 2); the pass records none (a known
+  // limit: the driver's verify pass records no detail for its on_pass).
   describe(`${persona}: the next step's companions go with it (ADR-0074 Decision 7, item 2)`, () => {
     // In place of the lines of the same keys: every write records a revision (B2).
     const put = async (wf, lines) => {
@@ -898,7 +905,11 @@ for (const persona of personasFor('scripts/state.mjs')) {
       await withWorkflow(async ({ wf, dir, sha }) => {
         await put(wf, [...companions, 'revision: 3']);
         await finish(wf, dir, sha);
-        deepStrictEqual(await keys(wf), ['revision']);
+        const requested = await read(wf);
+        const detail = JSON.parse(requested.next_step_detail);
+        strictEqual(detail.for.kind, 'verify', 'the planted detail is gone: this one is the request\'s own');
+        deepStrictEqual(detail.args, {});
+        strictEqual(requested.next_step_session === 'new', false, 'the planted session advice is gone');
         const id = await batch(wf, 'b1', { results: [passed(0), passed(1)], end: ended('passed') });
         await put(wf, companions);
         const revision = (await read(wf)).revision;

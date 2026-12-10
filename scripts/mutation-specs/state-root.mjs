@@ -1425,8 +1425,8 @@ export const MUTATIONS = [
   },
   {
     id: 'Q24', file: PHASE7, tests: [T_WRITERS],
-    from: "  return repoRoot ? runInCommandDirectory(repoRoot, () => runMain(argv)) : runMain(argv);",
-    to: "  return runMain(argv);",
+    from: "    return await (repoRoot ? runInCommandDirectory(repoRoot, () => runMain(argv)) : runMain(argv));",
+    to: "    return await runMain(argv);",
     why: "Phase 7 run from outside judges the storage root, not the lane --repo-root names",
     killed_by: /Phase 7 from outside every repository judges the lane it names/,
   },
@@ -2893,8 +2893,8 @@ export const MUTATIONS = [
     why: 'orchestrator archive takes only the record home lock', killed_by: /archive waits on the repository's creation lock/ },
   // M10 (e) — subtask-update writes without the macro's file lock.
   { id: 'RE13', file: ORCH_RE, tests: [O_RE],
-    from: "  const result = await withFileLock(workflowPath, async ({ lockPath, token }) => {\n    const text = await readFile(workflowPath, 'utf8');\n    const { frontmatter, body } = parseWorkflowFile(text);\n    ensureMutable(frontmatter);\n\n    const subtasks = frontmatter.plan?.subtasks;",
-    to: "  const result = await (async (f) => f({ lockPath: null, token: null }))(async ({ lockPath, token }) => {\n    const text = await readFile(workflowPath, 'utf8');\n    const { frontmatter, body } = parseWorkflowFile(text);\n    ensureMutable(frontmatter);\n\n    const subtasks = frontmatter.plan?.subtasks;",
+    from: "  const result = await withFileLock(workflowPath, async ({ lockPath, token }) => {\n    const text = await readFile(workflowPath, 'utf8');\n    const { frontmatter, body } = parseWorkflowFile(text);\n    assertFirstWriteBasis(frontmatter, body, expected, workflowPath);\n    ensureMutable(frontmatter);\n\n    const subtasks = frontmatter.plan?.subtasks;",
+    to: "  const result = await (async (f) => f({ lockPath: null, token: null }))(async ({ lockPath, token }) => {\n    const text = await readFile(workflowPath, 'utf8');\n    const { frontmatter, body } = parseWorkflowFile(text);\n    assertFirstWriteBasis(frontmatter, body, expected, workflowPath);\n    ensureMutable(frontmatter);\n\n    const subtasks = frontmatter.plan?.subtasks;",
     why: 'subtask-update takes no macro file lock', killed_by: /two worktrees writing one macro meet on one lock/ },
   // M10 (f) — AGENTIC_STATE_BASE naming the checkout ignored: creation falls
   // through to the default state root (the git common dir's).
@@ -2911,8 +2911,8 @@ export const MUTATIONS = [
   // where a new record would be created (the default state root once shared
   // creation is on), not where it is.
   { id: 'RE17', file: ENG_RE, tests: [W_RE],
-    from: '    await writeWorkflow(workflowPath, frontmatter, newBody, ownership, { nextStep: nextStepWrite !== null });\n    // ADR-0067 Decision 8 — a gate set again over itself',
-    to: "    const updateDir = join(creationRoot(resolvePath(workflowPath, '../../../../..')).root, stateDirRel(), 'workflows');\n    await ensureDir(updateDir, 0o700);\n    await writeWorkflow(join(updateDir, basename(workflowPath)), frontmatter, newBody, ownership, { nextStep: nextStepWrite !== null });\n    // ADR-0067 Decision 8 — a gate set again over itself",
+    from: '    await writeWorkflow(workflowPath, frontmatter, newBody, ownership, { nextStep: nextStepWrite !== null, detail });\n    // ADR-0067 Decision 8 — a gate set again over itself',
+    to: "    const updateDir = join(creationRoot(resolvePath(workflowPath, '../../../../..')).root, stateDirRel(), 'workflows');\n    await ensureDir(updateDir, 0o700);\n    await writeWorkflow(join(updateDir, basename(workflowPath)), frontmatter, newBody, ownership, { nextStep: nextStepWrite !== null, detail });\n    // ADR-0067 Decision 8 — a gate set again over itself",
     why: 'append writes a local record under the creation root', killed_by: /updated in place, never copied/ },
   { id: 'RE18', file: ORCH_RE, tests: [O_RE],
     from: '    await atomicWrite(\n      workflowPath,\n      revisedText(frontmatter, newBody),\n      { lockPath, token },\n    );\n    return {\n      frontmatter, workflowPath, promoted, allTerminal,\n',

@@ -719,7 +719,8 @@ const INCLUDE_RE = /^( *)\{\{> ([a-z][a-z0-9-]*)\}\}$/;
 
 // The closed set of snippets a template may include (ADR-0059 Decision 10,
 // items 1 and 4): the make and the release of a text or operation directory,
-// one source each in persona-pipeline/snippets/. A `-skill` name is the same
+// and the check of a next step's arguments (ADR-0074 Decision 5, item 2), one
+// source each in persona-pipeline/snippets/. A `-skill` name is the same
 // source with the command's root variable spelled as a skill's placeholder.
 const SNIPPET_DIR = new URL('../../persona-pipeline/snippets/', import.meta.url);
 export const SNIPPETS = Object.freeze({
@@ -727,6 +728,10 @@ export const SNIPPETS = Object.freeze({
   'tmpdir-release': { file: 'tmpdir-release.sh', skill: false },
   'tmpdir-make-skill': { file: 'tmpdir-make.sh', skill: true },
   'tmpdir-release-skill': { file: 'tmpdir-release.sh', skill: true },
+  // ADR-0074 Decision 5, item 2 (C1): the check of the next step's arguments
+  // before a finalize's first write.
+  'next-step-detail': { file: 'next-step-detail.sh', skill: false },
+  'next-step-detail-skill': { file: 'next-step-detail.sh', skill: true },
 });
 
 /** A snippet's text, as an include renders it (no indentation). */

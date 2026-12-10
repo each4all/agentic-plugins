@@ -1095,3 +1095,121 @@ its claim with `release` on every path, `done` on success.
   line: after a reboot, a pid reused by the same command started in the same
   second would read `live`. A Linux clock read on macOS, or the other way,
   reads `unknown`.
+
+## Amendment 2026-12-10 — Decision 5, item 2: the first write and the detail built (C1)
+
+Decision 5, item 2 said the next step's first write refuses when the
+workflow's revision moved since the check read it, and that the typed
+arguments are recorded beside the next step, without naming the writes
+that compare, what else they compare, or where the arguments come from.
+Slice C1 built both, and the owner chose (2026-12-10) the commit's
+projection in this slice (O1, option A), no arguments for a decide whose
+options fit none of the keys (O2, option A), and one release whose runbook
+guard probes the very `state.mjs` it calls (O3, option A). Three rules now
+stand in the Decision text:
+
+- the first write compares the publication digest as well as the revision,
+  so a write of an older release, which moves no revision, is caught; the
+  writes that compare are named (a continued verb's Phase 0 `append`,
+  `awaiting-owner-clear`, the archive, the checked archive of item 3 among
+  them, Phase 7's execute on both its paths and its close; the orchestrator's `subtask-update`, `set-terminal` and
+  the read-only `basis-check`), each refusing with exit 11 and nothing
+  written;
+- the commit's admission compares a projection, the staging set with the
+  tree a commit of it would leave, which Phase 7's plan reports; and
+- the arguments are `next-step.json`, which the agent writes; a write with
+  none records none for a verb or `done`, and a decide whose options fit no
+  key records none, so the check stops there (docket item C204 names it).
+
+How it is built is the implementation note below.
+
+## Implementation note 2026-12-10 — the boundary records (C1-boundary-records)
+
+Decision 5, items 2 and 3. Nothing passes the compare's flags yet: the
+continue check (C2) and the runbooks that call it (W1) do, so until then the
+compare runs only when asked. The detail is recorded from this release on,
+by every writer of a next step, interactively and under autopilot.
+
+- **The detail on every writer** (`state.mjs`, each persona). The write that
+  records `next_step_*` records `next_step_detail` in its final
+  serialization (`workflowText`), so its `published_digest` is the digest of
+  the record as it reads back: `finish-verb` in each of its forms (the verify
+  request, the owner gate, the autopilot form, the terminal write), `append`
+  and `awaiting-owner-clear` given a next step. A verb or `done` takes its
+  arguments and rationale from `next-step.json` only; with none it records
+  no detail, and the companions an earlier write left are removed with the
+  next step they described. Any other kind records no arguments. The session
+  advice of Decision 6 is the detail's `session` (`either`, or null under a
+  pending peer run, an owner gate or an owner decision). A detail that would
+  push the frontmatter past what a reader takes refuses the write, nothing
+  written.
+- **The file and its check.** `next-step-detail-check` (read-only) holds the
+  file to the rules the write applies (strict UTF-8, no BOM or NUL, exactly
+  `{args, rationale}`, at most 16 KiB, the arguments valid for the next step
+  and the persona's profiles) and prints its sha256; the write is given the
+  file with that digest (`--next-step-detail-file`,
+  `--next-step-detail-sha256`, together) and refuses a file changed since.
+  The finalize blocks run the check before their first write (before
+  `critique-outcome-check`, which writes, in the consensus variant), under a
+  guard that probes the same `state.mjs` they call, and pass the file to
+  the verb form's last write; an owner gate and the verify form take none,
+  and refuse a file there. Not converged, the convergent finalize records
+  the file for `RESOLVE_VERB`, the verb its last write names. The decide
+  owner selection passes it to its clear and its terminal write. A conflict
+  ignores the file, a malformed one included, so it still reaches its gate.
+- **The first write's basis** (`--expect-revision`, `--expect-digest`,
+  together; `BasisMovedError`, exit 11). Compared right after the parse,
+  inside the lock: `appendPhase`, `clearAwaitingOwner`, `archiveWorkflow`
+  (a source gone, before or after the lock, or before a closing
+  operation's read, is refused, never a quiet no-op), `beginCommit` and
+  `setTerminal` for the close. The checked archive of Decision 5, item 3
+  (`stop-archive`, the Stop gates) takes it too: given one it writes no
+  snapshot, compares the record as read before its gates and again on the
+  locked source, and refuses a moved or gone one with exit 11; the Stop hook
+  passes none. Phase 7's execute, close and autopilot modes also read it
+  once before anything else, so a basis that moved, or a gate set since, is
+  refused before the review admission, which may fetch; the autopilot mode's
+  staging-set gate, its own first write, compares it in the lock and records
+  the gate's detail. Given a basis, Phase 7 takes no optional git lock, so
+  its scans before the compare leave the index's bytes as they were. The CLI
+  prints `basis_checked: true` when the first write compared the basis
+  (taken from that write, not from the flags), which an older release,
+  ignoring the flags, never prints. `set-terminal` given a next step
+  records its detail too. The orchestrator's `updateSubtask` and
+  `setMacroTerminal` compare it the same way, over the macro's digest, and
+  `basis-check` reads it under the macro's lock.
+- **The projection** (`commitProjection`): sha256 over the canonical JSON of
+  the sorted staging set and the tree `projectedTree` computes. Phase 7's
+  plan reports it as `projected` (null with `projected_reason` when the tree
+  cannot be projected); execute, given `--expect-projection`, takes the
+  projection just before `beginCommit`'s lock (staging into a temporary
+  index can take long) and compares it inside, after the basis, refusing
+  `projection-moved`, or `projection-unavailable` when the tree gives none.
+  The result's `projection_checked` says whether a commit's admission
+  compared it: a close and the staging-set gate commit nothing, take the
+  flag and report false. Beside `--include-extra` it is refused before
+  anything: plan projects no extra, and a staging set the owner widened is
+  no continued commit.
+- **The close reason.** `setTerminal` reads, under its lock, the rationale of
+  a fresh `done` detail; Phase 7's close reports it as `close_reason` (null
+  when stale or absent), the reason `done --no-commit` takes.
+
+Known limits (principle 5): the driver's verify pass records no detail for
+its `on_pass`; the writes that record the verb resolving an unconverged item
+in the refine owner decision and at the start lifecycle's end, and the
+refine owner decision's fix clear, record none, the next step there being a
+placeholder the agent fills in; a conflict records none. Each stops the
+continue check, which is the safe side. A Codex skill follows its command's
+blocks. "Nothing written" is the workflow, the index and HEAD: a refusal
+inside the lock leaves an operation's transport file as any refusal there
+does (a rerun continues it), and the projection may leave unreferenced git
+objects. The projection guards the interval from the plan to the moment
+execute takes it, just before the commit's admission (the workflow's lock
+guards the workflow, not the tree, so no lock holds the tree still after
+it): an edit to a staged path after that moment, while the commit waits for
+the lock or while its loop stages, lands, as it always could, and the
+result still reports `projection_checked: true`, the comparison it made; the continued chain drives Phase 7
+itself, so only an edit outside it, during the commit, reaches that. The detail's check reads the file, not the workflow, so a detail
+that fits the file's limit but would carry a frontmatter already near its
+bound past it refuses at the last write, after settle and the phase note
+landed; the rerun with a shorter file finishes it.

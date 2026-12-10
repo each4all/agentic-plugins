@@ -54,6 +54,14 @@ shell source a quote, `$`, backtick or line of it would be read as code
 2. With your file-writing tool, not the shell, create `resolution.txt` in
    that directory, ending with one newline: `Owner selection: ` with the
    direction the owner chose, and why.
+3. Outside a `/{{persona}}:start` lifecycle the next step is compose: when
+   its command is given a profile, a request or a target for the chosen
+   direction, create `next-step.json` there too, `{"args": {…}, "rationale":
+   null}` with `profile` (one of compose's profiles), `request` (its topic,
+   one line) and `target` (the path or reference it acts on), each only when
+   given (ADR-0074 Decision 5, item 2). The block checks it before its first
+   write and records it with the next step; with no file, none is recorded.
+   Inside a lifecycle leave it out: the clear records no next step.
 
 Then run the block with `TEXT_DIR` set to that directory; a selection left
 unwritten stops it before any write. Once its last write succeeded, the block
@@ -109,6 +117,18 @@ WF_TYPE="$(printf '%s' "$WF_JSON" \
 # state.mjs reads it itself, so no line of it is shell source. A file left
 # unwritten stops the block before any write.
 grep -q '[^[:space:]]' "$TEXT_DIR/resolution.txt" 2>/dev/null || { echo "✗ resolution.txt in TEXT_DIR ($TEXT_DIR) is missing or blank; write it with the file tool first. Nothing was written." >&2; exit 1; }
+# The next step both writes record, for next-step.json (below): compose, or
+# none inside a /start lifecycle, whose clear records no next step.
+CONFIDENCE=HIGH
+DETAIL_TAKES=yes
+DETAIL_KIND=verb
+DETAIL_VERB=compose
+[ "$WF_TYPE" != start ] || DETAIL_TAKES=''
+{{> next-step-detail}}
+# ADR-0074 Decision 5, item 2 (C1): the file next-step-detail-check read, with
+# its digest, for both writes ("$@"; nothing without a file).
+set --
+[ -z "$DETAIL_SHA" ] || set -- --next-step-detail-file "$DETAIL_FILE" --next-step-detail-sha256 "$DETAIL_SHA"
 # Inside a /start lifecycle the lifecycle owns its phase order, so the clear
 # records no next step (the lifecycle's resume clears one anyway) and names the
 # resume as the next action; elsewhere the next step is compose. Either way the
@@ -141,7 +161,7 @@ if [ "$WF_TYPE" = start ]; then
   NEXT_STEP=(--clear-next-step true)
 else
   NEXT_ACTION={{next_action}}
-  NEXT_STEP=(--next-step-kind verb --next-step-verb compose --next-step-confidence HIGH)
+  NEXT_STEP=(--next-step-kind verb --next-step-verb compose --next-step-confidence HIGH "$@")
 fi
 # One write records the owner's decision, clears the gate and names the next
 # step, so the next step never becomes runnable without the decision behind
@@ -170,7 +190,7 @@ else
 {{/capability}}
     --next-action {{next_action}} \
     --next-step-kind verb --next-step-verb compose \
-    --next-step-confidence HIGH || exit $?
+    --next-step-confidence HIGH "$@" || exit $?
 fi
 # ADR-0059 Decision 10, item 1 — the last write succeeded (the clear inside a
 # lifecycle, the terminal write elsewhere) and closed the operation: no block,
