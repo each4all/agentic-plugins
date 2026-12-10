@@ -65,6 +65,15 @@ const ENV_OVERRIDE = 'AGENTIC_RUNTIME_ROOT';
 // throw "Unknown argument" on render → the subprocess fail-closes anyway, but
 // gating here avoids spawning a doomed child and gives a clean "too old" signal.
 export const MIN_RUNTIME_VERSION = '0.63.0';
+// The script a root must carry to be the runtime's, by default the footer
+// (ADR-0039); a caller that runs another names it (the context sensor,
+// `context.mjs`, ADR-0074 Decision 6, item 4).
+export const FOOTER_CAPABILITY = 'footer.mjs';
+const CAPABILITY_RE = /^[a-z][a-z0-9-]*\.mjs$/;
+function capabilityOf(capability) {
+  if (typeof capability !== 'string' || !CAPABILITY_RE.test(capability)) throw new Error(`not a runtime script name: ${JSON.stringify(capability)}`);
+  return capability;
+}
 
 async function fileExists(path) {
   try {
@@ -208,7 +217,7 @@ function callerHostOf(selfPath, hosts) {
  * is but none carries scripts/footer.mjs, else `{ state: 'ok', root, version }`
  * for the newest that does.
  */
-async function newestRuntimeInstall({ base, manifest }) {
+async function newestRuntimeInstall({ base, manifest }, capability = FOOTER_CAPABILITY) {
   let entries;
   try {
     entries = await readdir(base, { withFileTypes: true });
@@ -229,7 +238,7 @@ async function newestRuntimeInstall({ base, manifest }) {
     installed.push({
       version: typeof parsed.version === 'string' ? parsed.version : '0.0.0',
       root: versionRoot,
-      capable: await fileExists(join(versionRoot, 'scripts', 'footer.mjs')),
+      capable: await fileExists(join(versionRoot, 'scripts', capability)),
     });
   }
   if (installed.length === 0) return { state: 'absent' };
@@ -257,7 +266,9 @@ export async function locateRuntimePluginRoot({
   env = process.env,
   home = homedir(),
   selfUrl = import.meta.url,
+  capability: wanted = FOOTER_CAPABILITY,
 } = {}) {
+  const capability = capabilityOf(wanted);
   const hosts = hostLayout(env, home);
   const selfPath = selfPathOf(selfUrl);
   const caller = callerHostOf(selfPath, hosts);
@@ -267,7 +278,7 @@ export async function locateRuntimePluginRoot({
   // falls through to the caches.
   const overrideRoot = env[ENV_OVERRIDE];
   if (typeof overrideRoot === 'string' && overrideRoot.length > 0) {
-    if (isAbsolute(overrideRoot) && (await fileExists(join(overrideRoot, 'scripts', 'footer.mjs')))) {
+    if (isAbsolute(overrideRoot) && (await fileExists(join(overrideRoot, 'scripts', capability)))) {
       return { root: realOrResolved(overrideRoot), source: 'env', host: null, callerHost, crossHostFallback: false };
     }
     return {
@@ -276,14 +287,14 @@ export async function locateRuntimePluginRoot({
       host: null,
       callerHost,
       crossHostFallback: false,
-      reason: `${ENV_OVERRIDE}=${overrideRoot} is not an absolute runtime root with scripts/footer.mjs`,
+      reason: `${ENV_OVERRIDE}=${overrideRoot} is not an absolute runtime root with scripts/${capability}`,
     };
   }
 
   // 2. Install caches, the caller's own host first.
   const order = caller === 'codex' ? ['codex', 'claude'] : ['claude', 'codex'];
   for (const host of order) {
-    const install = await newestRuntimeInstall(hosts[host]);
+    const install = await newestRuntimeInstall(hosts[host], capability);
     if (install.state === 'absent') continue;
     const provenance = {
       source: `${host}-cache`,
@@ -295,7 +306,7 @@ export async function locateRuntimePluginRoot({
       return {
         root: null,
         ...provenance,
-        reason: `runtime ${install.version} in ${hosts[host].base} ships no scripts/footer.mjs`,
+        reason: `runtime ${install.version} in ${hosts[host].base} ships no scripts/${capability}`,
       };
     }
     return { root: realOrResolved(install.root), ...provenance, version: install.version };
@@ -308,7 +319,7 @@ export async function locateRuntimePluginRoot({
     // A sibling that resolves into an install cache or a marketplace clone is
     // not a checkout.
     const hostTrees = [...hosts.codex.roots, ...hosts.claude.roots];
-    if (ownership(sibling, hostTrees) === 0 && (await fileExists(join(sibling, 'scripts', 'footer.mjs')))) {
+    if (ownership(sibling, hostTrees) === 0 && (await fileExists(join(sibling, 'scripts', capability)))) {
       return { root: realOrResolved(sibling), source: 'sibling', host: null, callerHost, crossHostFallback: false };
     }
   }
@@ -409,6 +420,7 @@ export async function resolveRuntimePluginRoot({
  * @param {string} [args.home=homedir()]
  * @param {string} [args.selfUrl=import.meta.url]
  * @param {string} [args.minVersion=MIN_RUNTIME_VERSION]
+ * @param {string} [args.capability=FOOTER_CAPABILITY] the script the root must carry
  * @param {{write:(s:string)=>void}} [args.stderr=process.stderr]
  * @returns {Promise<?string>}
  */
@@ -417,9 +429,10 @@ export async function discoverRuntimePluginRoot({
   home = homedir(),
   selfUrl = import.meta.url,
   minVersion = MIN_RUNTIME_VERSION,
+  capability = FOOTER_CAPABILITY,
   stderr = process.stderr,
 } = {}) {
-  const located = await locateRuntimePluginRoot({ env, home, selfUrl });
+  const located = await locateRuntimePluginRoot({ env, home, selfUrl, capability });
   if (!located.root) return null;
   if (!(await runtimeVersionAtLeast(located.root, minVersion))) return null;
   reportCrossHostFallback(located, stderr);
