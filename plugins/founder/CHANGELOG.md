@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.0](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.24.0...plugin-founder-v0.25.0) (2026-12-10)
+
+
+### Features
+
+* **founder:** record the next step's detail and compare a continued step's first write ([1a09d3d](https://github.com/each4all/agentic-plugins/commit/1a09d3d87b354b7062a3c4583dd3dc8a27efdeb4))
+
 ## [0.24.0](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.23.0...plugin-founder-v0.24.0) (2026-12-09)
 
 

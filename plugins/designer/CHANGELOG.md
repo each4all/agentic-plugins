@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.23.0...plugin-designer-v0.24.0) (2026-12-10)
+
+
+### Features
+
+* **designer:** record the next step's detail and compare a continued step's first write ([d822d98](https://github.com/each4all/agentic-plugins/commit/d822d98823957afbe35f4d72567d80114c4ee0fa))
+
 ## [0.23.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.22.0...plugin-designer-v0.23.0) (2026-12-09)
 
 
