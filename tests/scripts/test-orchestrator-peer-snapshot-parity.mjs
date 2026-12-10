@@ -3,7 +3,7 @@
 //
 // A plugin may not import another's script (ADR-0010 §5), and the
 // persona-pipeline manifest generates only into personas (ADR-0066), so
-// plugins/orchestrator/scripts/lib/{peer-snapshot,process-identity,cli-entry,evidence-boundary,scope,scope-reader,scope-launch,scope-run,agentic-dir,session-advice}.mjs
+// plugins/orchestrator/scripts/lib/{peer-snapshot,process-identity,cli-entry,evidence-boundary,scope,scope-reader,scope-launch,scope-run,agentic-dir,session-advice,continue-check,context-reading}.mjs
 // are copies of the persona-pipeline sources: a three-line copy notice, then
 // the source byte for byte. One owner-record schema, worktree lock reason and
 // reclaim rule must hold across the four plugins, since a reclaim run by any
@@ -31,7 +31,7 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // operation directories, so either CLI judges what the other made.
 // session-advice.mjs (ADR-0074 Decision 6) computes every proposal's session
 // field, so a macro's proposal and a persona's give the same advice.
-const LIBS = ['peer-snapshot.mjs', 'process-identity.mjs', 'cli-entry.mjs', 'evidence-boundary.mjs', 'scope.mjs', 'scope-reader.mjs', 'scope-launch.mjs', 'scope-run.mjs', 'agentic-dir.mjs', 'session-advice.mjs'];
+const LIBS = ['peer-snapshot.mjs', 'process-identity.mjs', 'cli-entry.mjs', 'evidence-boundary.mjs', 'scope.mjs', 'scope-reader.mjs', 'scope-launch.mjs', 'scope-run.mjs', 'agentic-dir.mjs', 'session-advice.mjs', 'continue-check.mjs', 'context-reading.mjs'];
 // The other packages' copies of the cli-entry helper.
 const CLI_ENTRY_COPIES = [
   'plugins/runtime/scripts/lib/cli-entry.mjs',

@@ -1213,3 +1213,267 @@ itself, so only an edit outside it, during the commit, reaches that. The detail'
 that fits the file's limit but would carry a frontmatter already near its
 bound past it refuses at the last write, after settle and the phase note
 landed; the rerun with a shorter file finishes it.
+
+## Implementation note 2026-12-10 — the continue check (C2-continue-check)
+
+Slice C2 built Decision 5, items 1 and 2 (the check, the input at each
+boundary) and the stops of Decision 2, read-only, in each persona's
+`state.mjs` (generated from `persona-pipeline/`) and the orchestrator's.
+The owner chose (2026-12-10) the start lifecycle's edges declared in
+`persona.json` (O1, option A), the commit boundary's read-only Phase 7 facts
+in this slice with the review binding's comparison left to V1 (O2,
+option A), and an orchestrator check that never continues in this release
+(O3, option A).
+
+- **One decision, one gatherer.** `lib/continue-check.mjs` holds the closed
+  sets and the decision, pure: `RULE_ORDER` (21 rules, the first that stops
+  wins), `REASONS` (41: `admitted` and 40 stops), `TRANSITION_KINDS` (the
+  Decision's list), `PERSONA_BOUNDARIES` (`verb`, `start-phase`,
+  `plan-approval`, `commit`, `close`, `archive`, `close-done`, `land`) and
+  `MACRO_BOUNDARIES` (`macro-plan`, `macro-approve`, `macro-next`,
+  `macro-done`). `state.mjs continueCheck` gathers the facts from one parsed
+  snapshot of the workflow, writing nothing (no lock, no workflow write, no
+  temporary index; the CLI sets `GIT_OPTIONAL_LOCKS=0`, so no index refresh
+  either). Its git reads run with no optional lock, no lazy fetch and
+  `core.fsmonitor` off (the last through `GIT_CONFIG_PARAMETERS`); the level
+  reads the caller's environment with the first two only, since the
+  runtime's `level` reads a `GIT_CONFIG_PARAMETERS` it was not given by the
+  caller as a checkout override, and so off (critique 3 of C2, C3-F1). The
+  caller's environment is the one it passed, unless that is the live
+  `process.env` (or none), which an overlapping check may have changed: then
+  a copy with the values the first overlapping check found put back
+  (`callerEnvironment`, shared with the orchestrator's check). On Claude a
+  check that read no claim, or whose claim read threw, stops `unreadable`. The orchestrator copies the library byte for byte below a
+  three-line header.
+- **The answer.** One JSON object: `v` (1), `decision`, `reason`,
+  `transition`, `boundary`, `invocation` (the command as `<plugin>:<verb>`
+  and its arguments as data, or null), `next_command` (the invocation in
+  the host's syntax, null past 512 characters or with a control character,
+  where `resume_command` stands for it), `resume_command`,
+  `session_advice` (Decision 6, computed in process), `revision` and
+  `digest` (the basis a claim's take and the next step's first write
+  compare), `evidence` and `detail` (its message, an owner gate, the
+  consensus proposal of a conflict, the sensor's outcome). Exit 0 continue,
+  2 stop, 1 an error, which prints no JSON. The decision is the first
+  stop's; the session advice reads the first stop about the workflow,
+  passing over the level off, the host, the claim's budget and executor and
+  the context reading, which say only whether a continuation can run here
+  (a claim another session holds, a chain stopped, a reconcile the take asks
+  for and a claim the take cannot read stay stops about the workflow): an owner's judgment
+  behind them (the level is off by default) still keeps the conversation
+  that met it, its gate in `detail`, and the end of a deliverable or a
+  ready archive behind them is still a clean seam (critique 2 of C2, C2-F1), while a step not
+  complete or a proposal below HIGH decides the advice as it does the
+  decision (its refine-verify). An owner gate, an owner decision or a
+  conflict a record states outright stays the advice's beside an unreadable
+  fact (an ensemble list at its cap), Phase 7's questions to the owner (the
+  staging set, a subject the rule leaves open) keep the conversation, and
+  the archive's ready seam stands only where no stop about the workflow
+  does.
+- **Under an autopilot run** (a non-empty `AGENTIC_AUTOPILOT`) the answer is
+  `stop`/`autopilot` before anything is read: the checkout, the level, an
+  input file, the sensor.
+- **A parse that classifies.** The strict reader runs first; where it
+  refuses, a parse without the schema's checks (`parseWorkflowFile(text,
+  { validate: false })`, used by nothing that writes) tells a gate this
+  version does not know (`owner-gate`) and a next step kind it does not know
+  (`next-step-unrecognized`) from anything else (`unreadable`).
+- **The verb boundary** reads the terminal marker, the fresh next step and
+  its detail (`argument-missing` for a verb or `done` with none, `stale` for
+  a commit with none, since its freshness cannot be shown), the confidence,
+  a synthesis conflict of the verb's own phase not resolved by a later
+  detail, pending peer runs, the macro's holds, and for the step proposed:
+  the critique cap (a critique), an open CRITICAL in the current critique
+  outcome (leaving a critique for anything but refine; an outcome that is not
+  the current critique's is `unreadable`), the refine record (an open pass,
+  a run still open where the step leaves refine, an incomplete end with no
+  critique since), and the approvals of Decision 3: after decide, the
+  direction approval, which passes once its record is current; after a plan
+  compose, the plan approval's three records; founder's and designer's plan
+  or spec and their refine choices stay the owner's (`owner-approval`), and
+  so does a standalone refine in a verb chain (Decision 3: it is asked for
+  by hand), read ahead of the direction and plan approvals, whose current
+  record says nothing about the refine after them (C2-F2). A critique of a persona that records no critique outcome
+  (founder, designer) leads to nothing but refine: whether a CRITICAL is
+  open cannot be told (`unreadable`).
+- **The plan approval** (`planApprovalStop`) passes only on a current
+  direction approval, the latest plan-verify attempt in ledger order closed
+  at `passed` or `concerns` and registered strictly after the approval (a
+  newer attempt of any outcome is the one read; a plan-verify result an
+  older writer recorded with no attempt stops it), and a current `HIGH`
+  mark naming that attempt.
+- **The start lifecycle** is declared in `persona.json` (format 1.5):
+  `lifecycle.phases[]` (`id`, `verb`, `next`, `gate` of `none`,
+  `direction-approval`, `plan-approval`, `owner-approval`) and
+  `lifecycle.end` (`commit` with the commit surface, `owner-publish`
+  without). The generator checks the cross-field rules (each id once, each
+  edge to a declared phase or `end`, the plan approval and the commit end
+  only with the commit surface) and a test holds the declaration to each
+  `--current-phase`/`--verb` pair `commands/start.md` records. The check
+  reads the declared phase, its edges (a phase with two needs `--to`) and
+  its gate, but reads no phase complete: a phase's entry moves the verb and
+  the phase and keeps earlier results, and a failed run settles a result
+  too, so no record shows a phase's last write succeeded. The start
+  boundary stops `step-incomplete` until the lifecycle's wiring records the
+  completion (W1a), the safe side (the Codex review of the slice reproduced
+  a continue on the earlier heuristic).
+- **The commit boundary** (engineer) reads Phase 7's facts through
+  `phase7-commit.mjs commitAdmissionFacts` and the review gate, in that
+  order: `review-hold`, `subject-rule-absent` (any commit with no subject
+  rule: no package map, the subject is the owner's), `staging-ask-user`;
+  then `review-binding-inactive`, since the commit reads the review binding,
+  which takes effect only with ADR-0069 Decision 3 (V1). Founder and
+  designer stop at `owner-publish`. The `close` boundary reads Phase 7's
+  active-children refusal and the no-change classifier (`close-refused`
+  unless it reads `close`); `archive` reads the checked archive's gates and
+  a Phase 7 result (Phase 7's own `commit-complete` write and a commit
+  marked with the workflow since its baseline; a done proposal's rationale
+  is a proposal, never a result; `archive-refused` otherwise), after the
+  workflow-wide holds and the conflicts every step reads; `close-done`
+  reads the close result the caller kept, a regular file only (`archived_to`
+  in an archive home, `close_reason`; `close-result-missing` otherwise) and,
+  inside a macro,
+  the archived workflow's terminal marker and the parent's revision, then
+  stops `orchestrator-no-continue`, since the macro's done is the
+  orchestrator's (O3); outside a macro the archive ends the chain
+  (`end-of-deliverable`). `land` stops at `review-binding-inactive`.
+- **The claim's dry take.** On Claude the check runs `takeClaim` on the
+  snapshot (nothing written) with the resolved executor, its liveness, the
+  facts to reconcile and the level's step budget, and maps its state
+  (`CLAIM_ADMISSION`), after the branch check the locked take makes; the
+  locked take stays the authority (its working-tree capture, an unmerged
+  index refused, is not run by the check). On Codex it stops at
+  `host-no-claim`.
+- **Stops read at every step, not only at the commit** (the refine of the
+  slice's first critique). A compose given no profile, or one it does not
+  declare, is read as its verb's declared default, a plan, whose approval
+  the owner keeps (the command runs an unknown profile as a plan). Every
+  synthesis conflict of the workflow, of any phase (a verb interrupted
+  before its gate leaves one for the next), is read before the next step
+  and stands until its run's consensus task is renamed resolved (a regular
+  file), the rule the decide and investigate runbooks' own hold reads;
+  every way a conflict gate leaves retires the task. The workflow's prose
+  is never read for it, since text an owner or a peer wrote can quote any
+  clear, and a next step recorded since resolves nothing. A results list at
+  its retention cap (20) is unreadable: the prune keeps no record of what
+  it cut, so a conflict may have gone with it. A refine
+  run that ended incomplete holds
+  whatever step is proposed (a critique proposed to recover included) until
+  a critique attempt of a critique review type, begun after the end, closed
+  with a completed synthesis, the refine writer's own test. A review hold
+  (`reviewGate`, a later-version review record included) stops every step
+  and the archive; an owner acceptance of the held attempt stops
+  `unreadable`, since only a capture of the working tree, a write, shows it
+  is the tree the acceptance was given for (Phase 7 compares it).
+- **Read-only, also as a function.** `continueCheck` sets
+  `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1` and `core.fsmonitor=false`
+  (appended to `GIT_CONFIG_PARAMETERS`, the environment's configuration of
+  highest precedence) for its own run (overlapping checks in one process, of any
+  persona, share one count on the process: the last to end restores the
+  values the first found), so Phase 7's
+  helpers, which run git with the process environment, write no index
+  refresh; a workflow the checkout does not hold, or a path that is not a
+  regular file, is never opened; an admission read that fails reads
+  `unreadable` rather than ending in an error.
+- **The context reading** (`lib/context-reading.mjs`, Decision 6, item 4):
+  on Claude the check, and `state.mjs session-advice` in both packages (once
+  the input file has passed, so a refused input spawns nothing), run
+  the runtime's `context.mjs reading --host claude --format json`, resolved
+  by discover-runtime with the capability `context.mjs` at runtime 0.107.0
+  or newer (the orchestrator's discovery gained the capability option), and
+  pass its `measured_context` in memory, a reading whose time a calendar
+  holds and whose report names no reason and no status but `measured`.
+  Every outcome is an answer
+  (`measured`, `unavailable`, `host-unsupported`, `runtime-unresolved`,
+  `failed`, `malformed`); only `measured` cites the context, and at the
+  threshold the chain stops (`context-threshold`). On Codex nothing is
+  spawned.
+- **The orchestrator** stops at every macro boundary: `autopilot`,
+  `level-off`, `unreadable`, `owner-gate`, `end-of-deliverable` at
+  `macro-done` once every subtask is terminal, and otherwise
+  `orchestrator-no-continue`. It reports the macro's publication digest.
+
+Known limits (principle 5): no runbook calls the check yet (the
+continuation's wiring does, W1a), so it decides nothing anyone runs; the
+start boundary never continues before W1a. Founder's and designer's
+lifecycles declare only their discovery phase, their later phases being
+unnamed in their runbooks. The direction approval's reader compares the
+decide note's digest only, so a decide rerun with the same note keeps its
+approval current (D1's reader, unchanged here). The level is read even where the
+answer is already decided by an earlier fact, and a check whose level is
+off still reads the workflow (its `revision` and `digest` are reported). A
+check reads the facts as they are at its read; the claim's locked take and
+the first write's basis comparison catch what moved after it. An
+interactive critique records no outcome (`critique_outcome` is written
+under an autopilot run only, ADR-0072 groundwork), so a critique followed by
+any step but refine stops `unreadable` until its writer records one
+interactively (docket item C206). The archive's Phase 7 result is
+Phase 7's terminal write with a marked commit: Phase 7 records no list of
+the commits it made, so a branch reset after a split commit to one of its
+commits still reads as landed (the archive's own gates still run). The
+claim's dry take refuses an unmerged index (the repository's own index,
+whatever GIT_INDEX_FILE selects), as the locked take does, and is measured
+against the frontmatter bound with its tree and evidence digest at their
+longest, the attempt mark
+the lock adds aside; no test reaches the bound (a snapshot can grow the
+frontmatter while the next step stays fresh), and the locked take refuses
+past it in any case. A path checked as a regular file may still be
+replaced before it is opened. Before git 2.44, which reads no
+`GIT_NO_LAZY_FETCH`, a `git status` in a partial clone may still fetch a
+missing object, and a filter or other command the repository configures
+(a clean filter `git status` runs) is the repository's own code, which may
+write: the check runs git's reads as Phase 7 does and promises only that it
+writes nothing itself. A conflict with no task to retire keeps stopping the
+check, and the owner continues by hand: a compose, frame or refine conflict
+Decision 2 routes straight to the owner, a clear whose rename failed, a gate
+set before ADR-0067. A conflict gate set again on the same gate for a later
+run retires the earlier run's task, so the owner's ruling on the later run
+resolves both, by design: the later run redid the work the earlier one
+reviewed. Four rarer paths critique 2 found are left to the steps that
+follow the check (C176 rule, MAJOR kept): an operation record left open by
+a step that died reads nowhere in the check (the next write's operation
+check refuses it); two active workflows on one branch are not compared
+(find-active refuses them first); a manifest path written by hand at the
+close is read as Phase 7 left it (Phase 7's own staging checks it); and the
+check reads the persona declaration and the `-file` flags of the step it
+names before an autopilot run would stop it, a read with no write. The
+advice reads only the facts the gatherer reached: a stale or missing next
+step ends the read before the approvals (the conflicts are read first), a
+next step kind this version does not know ends it while parsing, before
+the conflicts, and an ensemble list at its cap stops the conflict scan; the
+advice then follows that stop and the measured context (an owner gate,
+decision or conflict read before a capped list aside), and the owner's
+resume reads the rest. At a completed macro the new-session command is the
+macro's next, which finds nothing left to dispatch, and the orchestrator's
+strict parse refuses a macro gate this version does not know before the
+advice can name it (it stops `unreadable`).
+A ready archive's seam still advises a new session where the chain's step
+budget is spent (the owner continues by hand, as well in a new session as
+in this one), and where the check runs on Codex or with no executor
+identified it reads no claim, so a live claim another session holds on the
+same workflow does not suppress the seam (two sessions on one workflow,
+a rare path; the claim still refuses any take). A close result naming an
+archived child with no `close_reason` stops `close-result-missing` without
+the terminal-marker check, behind any owner gate the archived file still
+carries (predating C2's refine). Critique 3 of C2 left four more to the
+owner (MINOR, or MAJOR on a rare path, C176): git tracing an operator
+points at a file (`GIT_TRACE` and its kin) is appended to by the check's
+git reads, as by Phase 7's, being the operator's own request; at an
+archived macro child's close the commands are the macro's done, given
+without the close reason the done asks for, and a resume that finds the
+archived child no longer active; at a clean seam (a standalone close, a
+ready archive) the new-session command is the persona's resume, which a
+Stop-hook archive leaves nothing to resume, where the next deliverable
+takes a start; and a code compose reached from investigate or frame at
+HIGH continues with no approval read, Decision 3 reading the approvals
+after decide or a plan compose only. A peer run pending on the workflow
+stops the check, and its advice follows that stop as any other: a pending
+row names no session, so the check cannot tell whether this session
+launched the run (Decision 6, rule 1 keeps a task this session launched),
+and the owner, who knows, collects it here. A macro check that begins with
+no persona check holding the environment reads the level from the live
+`process.env`, which keeps the platform's own lookup (case-insensitive on
+Windows); a persona check that an embedding caller starts in the same
+process while the macro check awaits its runtime can then put the
+read-only variables in front of that read, and the level reads off, a stop
+(the CLIs run one check per process).

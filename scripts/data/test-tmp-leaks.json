@@ -61,7 +61,6 @@
     "tests/persona-pipeline/test-region-engine.mjs",
     "tests/persona-pipeline/test-session-handoff.mjs",
     "tests/persona-pipeline/test-sync-persona-pipeline.mjs",
-    "tests/persona-pipeline/test-verify-record.mjs",
     "tests/runtime/test-bootstrap-cli.mjs",
     "tests/runtime/test-bootstrap-value-grammar.mjs",
     "tests/runtime/test-bootstrap.mjs",

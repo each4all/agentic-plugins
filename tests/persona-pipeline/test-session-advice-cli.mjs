@@ -113,10 +113,30 @@ describe('session-advice through each CLI dispatcher', () => {
       const input = join(repo, 'advice.json');
       writeFileSync(input, `${JSON.stringify({ command: `/${plugin}:resume` })}\n`);
       const cli = join(REPO_ROOT, 'plugins', plugin, 'scripts', 'state.mjs');
-      const out = spawnSync(process.execPath, [cli, 'session-advice', '--host', 'claude', '--input-file', input], { cwd: join(repo, 'sub'), encoding: 'utf8' });
+      // No runtime sensor resolves (the override names none): no reading.
+      const out = spawnSync(process.execPath, [cli, 'session-advice', '--host', 'claude', '--input-file', input], { cwd: join(repo, 'sub'), encoding: 'utf8', env: { ...process.env, AGENTIC_RUNTIME_ROOT: join(repo, 'no-runtime') } });
       strictEqual(out.status, 0, out.stderr);
       const top = realpathSync(repo);
       strictEqual(out.stdout.split('\n')[1], `            new session: in ${top}: /${plugin}:resume`);
+    });
+
+    it(`${plugin} state.mjs takes the context reading from the runtime's sensor in this process, on Claude only (C2)`, (t) => {
+      const dir = tmpDir(t, 'session-advice-sensor-');
+      const runtime = join(dir, 'runtime');
+      mkdirSync(join(runtime, '.claude-plugin'), { recursive: true });
+      mkdirSync(join(runtime, 'scripts'), { recursive: true });
+      writeFileSync(join(runtime, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'runtime', version: '0.107.0' }));
+      const reading = { command: 'reading', status: 'measured', reason: null, measured_context: { atOrOverThreshold: true, measuredAt: '2026-12-10T05:00:00Z', source: 'stub sensor' } };
+      writeFileSync(join(runtime, 'scripts', 'context.mjs'), `process.stdout.write(${JSON.stringify(JSON.stringify(reading))} + '\\n');\n`);
+      const input = join(dir, 'advice.json');
+      writeFileSync(input, `${JSON.stringify({ command: `/${plugin}:resume`, checkout: CHECKOUT })}\n`);
+      const cli = join(REPO_ROOT, 'plugins', plugin, 'scripts', 'state.mjs');
+      const env = { ...process.env, AGENTIC_RUNTIME_ROOT: runtime };
+      const claude = spawnSync(process.execPath, [cli, 'session-advice', '--host', 'claude', '--input-file', input, '--format', 'json'], { cwd: dir, encoding: 'utf8', env });
+      strictEqual(claude.status, 0, claude.stderr);
+      deepStrictEqual([JSON.parse(claude.stdout).session, JSON.parse(claude.stdout).rule_name], ['new', 'measured-context']);
+      const codex = spawnSync(process.execPath, [cli, 'session-advice', '--host', 'codex', '--input-file', input, '--format', 'json'], { cwd: dir, encoding: 'utf8', env });
+      strictEqual(JSON.parse(codex.stdout).session, 'either', 'Codex never cites the context');
     });
   }
 });

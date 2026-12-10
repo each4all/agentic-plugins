@@ -1352,10 +1352,10 @@ export const MUTATIONS = [
     id: 'V1', tests: [T_DECL],
     prepare: (copy, tools) => canonicalDefect(copy, tools, {
       dest: 'scripts/lib/persona.mjs',
-      from: 'const READER_MINOR = 4;',
-      to: 'const READER_MINOR = 3;',
+      from: 'const READER_MINOR = 5;',
+      to: 'const READER_MINOR = 4;',
     }),
-    why: 'the loader reads as 1.3 again and forgives an unknown scalar the schema refuses at the same minor (the readers disagree)',
+    why: 'the loader reads as 1.4 again and forgives an unknown scalar the schema refuses at the same minor (the readers disagree)',
   },
   {
     id: 'V2', tests: [T_DECL],
@@ -3032,9 +3032,9 @@ export const MUTATIONS = [
   },
   {
     id: 'N43', tests: [T_DECL], file: 'scripts/sync-persona-pipeline.mjs',
-    from: "const DECLARATION_FAMILY = 'persona-declaration-1.4';", to: "const DECLARATION_FAMILY = 'persona-declaration-1.3';",
+    from: "const DECLARATION_FAMILY = 'persona-declaration-1.5';", to: "const DECLARATION_FAMILY = 'persona-declaration-1.4';",
     killed_by: /fails on an unknown scalar in a declaration of the format the loader reads$/,
-    why: "the generator reads engineer's 1.4 declaration as a newer minor and forgives an unknown key its loader refuses, so every state write would fail",
+    why: "the generator reads the 1.5 declarations as a newer minor and forgives an unknown key their loader refuses, so every state write would fail",
   },
   {
     id: 'N44', tests: [T_VERBS],

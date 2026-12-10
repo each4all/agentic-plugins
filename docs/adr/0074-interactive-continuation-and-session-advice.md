@@ -735,3 +735,4 @@ The records behind this decision, in [the history file](history/0074-interactive
 - 2026-12-09, implementation note: [the continued-step claim (B2-step-claim)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-09--the-continued-step-claim-b2-step-claim)
 - 2026-12-10, amendment: [Decision 5, item 2: the first write and the detail built (C1)](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-10--decision-5-item-2-the-first-write-and-the-detail-built-c1)
 - 2026-12-10, implementation note: [the boundary records (C1-boundary-records)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-10--the-boundary-records-c1-boundary-records)
+- 2026-12-10, implementation note: [the continue check (C2-continue-check)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-10--the-continue-check-c2-continue-check)

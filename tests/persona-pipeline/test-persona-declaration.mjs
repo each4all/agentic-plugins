@@ -19,7 +19,7 @@ import { fileTmpDirs } from '../_tmp.mjs';
 const tmp = fileTmpDirs();
 
 const SCHEMA = JSON.parse(readFileSync(join(REPO_ROOT, 'persona-pipeline/persona.schema.json'), 'utf8'));
-const validate = (doc) => validateAgainstSchema(doc, SCHEMA, { readerVersion: 'persona-declaration-1.4' });
+const validate = (doc) => validateAgainstSchema(doc, SCHEMA, { readerVersion: 'persona-declaration-1.5' });
 const clone = (v) => JSON.parse(JSON.stringify(v));
 
 // Documents the schema rejects; the loader must reject each of them too.
@@ -60,6 +60,16 @@ const SCHEMA_REJECTS = {
   'a privacy spec that climbs out of the plugin': (d) => { d.peer.privacy_spec = '../engineer/README.md'; },
   'a privacy spec with an empty segment': (d) => { d.peer.privacy_spec = 'core//spec.md'; },
   'a peer value that is not an object': (d) => { d.peer = ['images']; },
+  // Format 1.5 (ADR-0074 Decision 5, item 2), structure only.
+  'a lifecycle with no end': (d) => { delete d.lifecycle.end; },
+  'a lifecycle with no phase': (d) => { d.lifecycle.phases = []; },
+  'a lifecycle end the reader does not know': (d) => { d.lifecycle.end = 'merge'; },
+  'a phase id off its grammar': (d) => { d.lifecycle.phases[0].id = 'discover'; },
+  'a phase verb that is not one of the six': (d) => { d.lifecycle.phases[0].verb = 'ideate'; },
+  'a phase gate the reader does not know': (d) => { d.lifecycle.phases[0].gate = 'owner-merge'; },
+  'a phase edge off its grammar': (d) => { d.lifecycle.phases[0].next = ['Phase-2']; },
+  'a phase without its gate': (d) => { delete d.lifecycle.phases[0].gate; },
+  'an unknown phase key': (d) => { d.lifecycle.phases[0].label = 'Discover'; },
   // Every field within its bounds, the document over the validator's 64 KiB
   // cap (Codex review of PC2a2: the loader had no cap).
   'a declaration larger than 64 KiB': (d) => {
@@ -171,9 +181,11 @@ describe('scripts/lib/persona.mjs — the loader', () => {
       'verbs.compose': (d) => d.verbs.compose,
       'verbs.refine': (d) => d.verbs.refine,
       peer: (d) => d.peer,
+      lifecycle: (d) => d.lifecycle,
+      'lifecycle.phases[0]': (d) => d.lifecycle.phases[0],
     };
     const values = { scalar: 1, object: { x: 1 }, list: [1] };
-    const minors = { older: '1.3', same: '1.4', newer: '1.5' };
+    const minors = { older: '1.4', same: '1.5', newer: '1.6' };
     let forgiven = 0;
     let refused = 0;
     for (const [minorName, minor] of Object.entries(minors)) {
@@ -192,7 +204,7 @@ describe('scripts/lib/persona.mjs — the loader', () => {
         }
       }
     }
-    // Both verdicts occur, at every depth (11 forgiven, 88 refused).
+    // Both verdicts occur, at every depth (13 forgiven, 104 refused).
     strictEqual(forgiven, Object.keys(at).length);
     strictEqual(refused, Object.keys(at).length * 8);
   });
@@ -336,6 +348,14 @@ describe('cross-field rules (the generator check)', () => {
     'an investigate artifact naming another brief file': ['founder', (d) => { d.verbs.investigate.artifact = ['### Brief saved', '', '<absolute path to venture_brief.md>']; }, /verbs\.investigate\.artifact must name exactly one \*\.md file, business_brief\.md \(the brief profile business-brief with - → _\); it names venture_brief\.md/],
     'an investigate artifact naming the brief file with a suffix': ['founder', (d) => { d.verbs.investigate.artifact = ['### Brief saved', '', '<absolute path to business_brief.md.bak>']; }, /must name exactly one \*\.md file, business_brief\.md .*; it names none/],
     'an investigate artifact naming no file': ['designer', (d) => { d.verbs.investigate.artifact = ['### Brief saved', '', '<absolute path to the brief>']; }, /verbs\.investigate\.artifact must name exactly one \*\.md file, design_brief\.md .*; it names none/],
+    // Format 1.5: the lifecycle's edges, verbs and ends.
+    'a phase declared twice': ['founder', (d) => { d.lifecycle.phases.push({ ...d.lifecycle.phases[0] }); }, /lifecycle phase phase-1-discover is declared twice/],
+    'an edge to a phase not declared': ['engineer', (d) => { d.lifecycle.phases[0].next = ['phase-9-later']; }, /lifecycle phase phase-1-brainstorm-investigate leads to phase-9-later, which is not a declared phase/],
+    'a phase that leads to itself': ['engineer', (d) => { d.lifecycle.phases[0].next = [d.lifecycle.phases[0].id]; }, /lifecycle phase phase-1-brainstorm-investigate leads to itself/],
+    'the commit end without the commit surface': ['founder', (d) => { d.lifecycle.end = 'commit'; }, /lifecycle\.end is commit, but capabilities\.commit_surface is off/],
+    'the owner\'s publish with the commit surface': ['engineer', (d) => { d.lifecycle.end = 'owner-publish'; }, /lifecycle\.end is owner-publish, but capabilities\.commit_surface is on/],
+    'a plan approval a persona without the commit surface passes': ['designer', (d) => { d.lifecycle.phases[0].gate = 'plan-approval'; }, /a lifecycle phase passes the plan approval/],
+    'a commit lifecycle no phase ends': ['engineer', (d) => { for (const p of d.lifecycle.phases) p.next = p.next.filter((n) => n !== 'end'); }, /no lifecycle phase leads to end/],
     // PC3 U7 (format 1.3): the brief's declared names belong to investigate.
     'a brief file declared on another verb': ['engineer', (d) => { d.verbs.frame.brief_file = 'frame_brief.md'; }, /verbs\.frame\.brief_file is declared, but only investigate saves a brief/],
     'an output-root variable declared on another verb': ['engineer', (d) => { d.verbs.compose.output_root_env = 'COMPOSE_ROOT'; }, /verbs\.compose\.output_root_env is declared, but only investigate saves a brief/],
@@ -406,8 +426,8 @@ describe('cross-field rules (the generator check)', () => {
 
   it('a newer minor\'s extra scalar, which both readers ignore, is not read as a preset reference', async () => {
     const root = repoSubsetCopy();
-    editDecl(root, 'founder', (d) => { d.schema = 'persona-declaration-1.5'; d.decide.size_presets.future_label = 'later'; });
-    editDecl(root, 'designer', (d) => { d.schema = 'persona-declaration-1.5'; d.decide.profile_presets['Future Key'] = 'later'; });
+    editDecl(root, 'founder', (d) => { d.schema = 'persona-declaration-1.6'; d.decide.size_presets.future_label = 'later'; });
+    editDecl(root, 'designer', (d) => { d.schema = 'persona-declaration-1.6'; d.decide.profile_presets['Future Key'] = 'later'; });
     const { code, err } = await check(root);
     strictEqual(code, 0, err);
   });

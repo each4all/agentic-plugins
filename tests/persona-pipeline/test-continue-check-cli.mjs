@@ -1,0 +1,535 @@
+// ADR-0074 Decision 5, items 1 and 2, and Decision 2 (C2-continue-check): the
+// continue check as the state CLI gathers it, through the function the CLI
+// calls (continueCheck), on real workflows in a temporary git checkout, with
+// the level, the context reading and the executor as seams. Medium: git. The
+// decision's rules are held in process by test-continue-check-core.mjs; one
+// CLI call covers the dispatcher's flags, output and exit codes.
+
+import { describe, it } from 'node:test';
+import { deepStrictEqual, match, notStrictEqual, ok, strictEqual } from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+import { tmpDir } from '../_tmp.mjs';
+import { personaInfo, personasFor } from './_personas.mjs';
+
+const NOW = new Date('2026-12-10T05:00:00Z');
+const fp = { kind: 'linux_proc_starttime', starttime: '100', command: 'claude', clock: null };
+const ME = { host: 'claude', session: 'sess-me', pid: 4242, fingerprint: fp };
+const noEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('AGENTIC_') && !k.startsWith('GIT_')));
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...noEnv(), GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).trim();
+const ON = async () => ({ level: 'local', reason: null, detail: null, stepBudget: 3 });
+const NO_READING = async () => ({ measured: null, sensor: { state: 'unavailable', reason: 'window-undeclared' } });
+const seams = { executorOf: async () => ({ ok: true, executor: ME }), livenessOf: async () => 'live' };
+const detail = (args = {}, rationale = null) => ({ args, rationale });
+
+for (const persona of personasFor('scripts/lib/continue-check.mjs')) {
+  const P = personaInfo(persona);
+  const S = await import(pathToFileURL(join(P.root, 'scripts/state.mjs')).href);
+  const engineer = P.capabilities.commit_surface === true;
+
+  describe(`${persona}: continue-check (ADR-0074 Decision 5)`, () => {
+    async function checkout(t, { workflowType = 'verb-chain' } = {}) {
+      const repoRoot = tmpDir(t, `${persona}-cc-`);
+      git(repoRoot, 'init', '-q', '-b', 'work');
+      writeFileSync(join(repoRoot, 'a.txt'), 'a\n');
+      git(repoRoot, 'add', 'a.txt');
+      git(repoRoot, 'commit', '-q', '-m', 'base');
+      const head = git(repoRoot, 'rev-parse', 'HEAD');
+      await S.createWorkflow({ repoRoot, verb: 'investigate', host: 'claude', persona, workflowType, gitBaseline: { branch: 'work', head, status_digest: '' }, originalRequest: 'check', env: noEnv() });
+      const [workflowPath] = await S.listWorkflowFiles(repoRoot);
+      return { repoRoot, workflowPath };
+    }
+    const finished = async (c, nextStep = { kind: 'verb', verb: 'frame', confidence: 'HIGH' }, d = detail()) => {
+      await S.finishVerb({ workflowPath: c.workflowPath, host: 'claude', nextAction: 'Go on', nextStep, nextStepDetail: d ?? undefined, env: noEnv() });
+      return c;
+    };
+    const check = (c, boundary, over = {}) => S.continueCheck({ workflowPath: c.workflowPath, repoRoot: c.repoRoot, boundary, env: noEnv(), now: NOW, resolveLevel: ON, readContext: NO_READING, ...over, seams: { ...seams, ...(over.seams ?? {}) } });
+
+    it('continues past a verb whose last write recorded a fresh HIGH next step, reading and writing nothing else', async (t) => {
+      const c = await finished(await checkout(t));
+      const bytes = readFileSync(c.workflowPath, 'utf8');
+      const index = statSync(join(c.repoRoot, '.git', 'index')).mtimeMs;
+      const a = await check(c, 'verb');
+      deepStrictEqual([a.decision, a.reason, a.transition, a.next_command], ['continue', 'admitted', 'verb:frame', `/${persona}:frame`]);
+      const { frontmatter, body } = S.parseWorkflowFile(bytes);
+      deepStrictEqual([a.revision, a.digest], [frontmatter.revision, S.publicationDigest(frontmatter, body)], 'the basis a claim takes');
+      strictEqual(a.session_advice.command, `/${persona}:frame`);
+      strictEqual(readFileSync(c.workflowPath, 'utf8'), bytes);
+      strictEqual(statSync(join(c.repoRoot, '.git', 'index')).mtimeMs, index, 'no index refresh');
+    });
+
+    it('reads the level through the runtime\'s own level command from the caller\'s environment, not the read-only one the check sets (C3-F1)', async (t) => {
+      const c = await finished(await checkout(t));
+      const home = tmpDir(t, `${persona}-cc-home-`);
+      mkdirSync(join(home, '.agentic-plugins'));
+      writeFileSync(join(home, '.agentic-plugins', 'config.toml'), 'interactive_continue = "local"\n');
+      const L = await import(pathToFileURL(join(P.root, 'scripts/lib/continuation-level.mjs')).href);
+      const RUNTIME = join(dirname(dirname(P.root)), 'plugins', 'runtime');
+      const real = (o) => L.resolveContinuationLevel({ ...o, discover: async () => RUNTIME });
+      const index = statSync(join(c.repoRoot, '.git', 'index')).mtimeMs;
+      const a = await check(c, 'verb', { env: { ...noEnv(), HOME: home }, resolveLevel: real });
+      deepStrictEqual([a.decision, a.reason], ['continue', 'admitted'], JSON.stringify(a.evidence?.level ?? a));
+      strictEqual(statSync(join(c.repoRoot, '.git', 'index')).mtimeMs, index, 'no index refresh');
+      // A caller that hands in the live process.env, which the check changes
+      // while it runs, still has its own environment read.
+      const savedHome = process.env.HOME;
+      process.env.HOME = home;
+      try {
+        const live = await check(c, 'verb', { env: process.env, resolveLevel: real });
+        strictEqual(live.reason, 'admitted', JSON.stringify(live.evidence?.level ?? live));
+      } finally {
+        process.env.HOME = savedHome;
+      }
+      // A git configuration the caller set is the caller's override: off.
+      const set = await check(c, 'verb', { env: { ...noEnv(), HOME: home, GIT_CONFIG_PARAMETERS: "'core.fsmonitor'='false'" }, resolveLevel: real });
+      deepStrictEqual([set.decision, set.reason], ['stop', 'level-off']);
+    });
+
+    it('under an autopilot run stops before anything is read: the checkout, the level, the sensor', async (t) => {
+      const fail = async () => { throw new Error('read under autopilot'); };
+      const a = await S.continueCheck({ workflowPath: '/nonexistent/w.md', repoRoot: '/nonexistent', boundary: 'verb', env: { ...noEnv(), AGENTIC_AUTOPILOT: 'run-1' }, resolveLevel: fail, readContext: fail });
+      deepStrictEqual([a.decision, a.reason, a.revision], ['stop', 'autopilot', null]);
+    });
+
+    it('stops at a verb that has not made its last write, at a MEDIUM next step, and with no arguments recorded', async (t) => {
+      const c = await checkout(t);
+      await S.appendPhase({ workflowPath: c.workflowPath, host: 'claude', event: 'updated', nextStep: { kind: 'verb', verb: 'critique', confidence: 'HIGH' }, env: noEnv() });
+      strictEqual((await check(c, 'verb')).reason, 'step-incomplete');
+      // A fresh HIGH next step with its arguments recorded and no last write:
+      // the marker alone holds it (C3-F4).
+      const unmarked = await checkout(t);
+      await S.appendPhase({ workflowPath: unmarked.workflowPath, host: 'claude', event: 'updated', nextStep: { kind: 'verb', verb: 'critique', confidence: 'HIGH' }, recordDetail: true, nextStepDetail: detail(), env: noEnv() });
+      strictEqual((await check(unmarked, 'verb')).reason, 'step-incomplete');
+      const m = await finished(await checkout(t), { kind: 'verb', verb: 'critique', confidence: 'MEDIUM' });
+      strictEqual((await check(m, 'verb')).reason, 'confidence-below-high');
+      const none = await finished(await checkout(t), { kind: 'verb', verb: 'critique', confidence: 'HIGH' }, null);
+      strictEqual((await check(none, 'verb')).reason, 'argument-missing');
+    });
+
+    it('stops on Codex (no claim), at a measured context threshold, and on an owner gate', async (t) => {
+      const c = await finished(await checkout(t));
+      const codex = await check(c, 'verb', { host: 'codex', readContext: undefined });
+      deepStrictEqual([codex.reason, codex.detail.sensor.state, codex.next_command], ['host-no-claim', 'host-unsupported', `$${persona}:frame`]);
+      const measured = { atOrOverThreshold: true, measuredAt: '2026-12-10T04:59:00Z', source: 'transcript' };
+      const full = await check(c, 'verb', { readContext: async () => ({ measured, sensor: { state: 'measured' } }) });
+      deepStrictEqual([full.reason, full.session_advice.session], ['context-threshold', 'new']);
+      const g = await checkout(t);
+      await S.finishVerb({ workflowPath: g.workflowPath, host: 'claude', nextAction: 'Owner: route', nextStep: { kind: 'owner-decision', confidence: 'HIGH' }, ownerGate: { gate: 'scope-routing', anchor: 'routing-recommendation' }, env: noEnv() });
+      const gate = await check(g, 'verb');
+      deepStrictEqual([gate.reason, gate.detail.gate, gate.session_advice.session], ['owner-gate', 'scope-routing', 'same']);
+    });
+
+    it('reads a workflow it cannot parse as unreadable, and one outside the checkout too', async (t) => {
+      const c = await finished(await checkout(t));
+      const other = await checkout(t);
+      strictEqual((await check({ ...c, repoRoot: other.repoRoot }, 'verb')).reason, 'unreadable');
+      writeFileSync(c.workflowPath, '---\nnot: [valid\n---\n');
+      strictEqual((await check(c, 'verb')).reason, 'unreadable');
+    });
+
+    it('at the commit boundary: the Phase 7 facts for the commit surface, the owner\'s publish otherwise', async (t) => {
+      const c = await finished(await checkout(t), { kind: 'commit', confidence: 'HIGH' }, null);
+      const a = await check(c, 'commit');
+      if (engineer) {
+        // Nothing to stage: every Phase 7 fact passes, and the review binding
+        // (V1) stops the commit.
+        strictEqual(a.reason, 'review-binding-inactive');
+        // A recorded change in a checkout with no package map: the subject is the owner's.
+        const r = await checkout(t);
+        writeFileSync(join(r.repoRoot, 'a.txt'), 'changed\n');
+        await S.recordComposedFile({ workflowPath: r.workflowPath, path: 'a.txt', op: 'edit', env: noEnv() });
+        await finished(r, { kind: 'commit', confidence: 'HIGH' }, null);
+        strictEqual((await check(r, 'commit')).reason, 'subject-rule-absent');
+        // With a package map: a change the workflow never recorded asks the owner.
+        writeFileSync(join(r.repoRoot, 'release-please-config.json'), JSON.stringify({ packages: { pkg: {} } }));
+        git(r.repoRoot, 'add', 'release-please-config.json');
+        git(r.repoRoot, 'commit', '-q', '-m', 'map');
+        writeFileSync(join(r.repoRoot, 'b.txt'), 'new\n');
+        strictEqual((await check(r, 'commit')).reason, 'staging-ask-user');
+        const v1 = await check(c, 'commit', { seams: { commitFacts: async () => ({}) } });
+        deepStrictEqual([v1.reason, v1.transition], ['review-binding-inactive', 'commit']);
+      } else {
+        strictEqual(a.reason, 'owner-publish');
+      }
+      strictEqual((await check(c, 'close')).reason, 'boundary-mismatch');
+    });
+
+    it('a close-done boundary with no close result stops, naming it lost', async (t) => {
+      const c = await finished(await checkout(t));
+      const a = await check({ ...c, workflowPath: null }, 'close-done');
+      deepStrictEqual([a.reason, a.transition], ['close-result-missing', 'done']);
+    });
+
+    it('between lifecycle phases reads the declared phase and its edges, and reads no phase complete (W1a records it)', async (t) => {
+      const lifecycle = P.declaration.lifecycle;
+      const first = lifecycle.phases[0];
+      const c = await checkout(t, { workflowType: 'start' });
+      await S.appendPhase({ workflowPath: c.workflowPath, host: 'claude', event: 'updated', verb: first.verb, currentPhase: first.id, env: noEnv() });
+      strictEqual((await check(c, 'start-phase')).reason, 'step-incomplete');
+      // A settled result of the phase's verb is no proof its last write succeeded.
+      await S.recordPendingEnsemble({ workflowPath: c.workflowPath, phase: first.verb, ensemble_type: 'brainstorm', run_id: 'brainstorm-20261210T050000Z-0001', env: noEnv() });
+      await S.commitEnsemble({ workflowPath: c.workflowPath, run_id: 'brainstorm-20261210T050000Z-0001', phase: first.verb, ensemble_type: 'brainstorm', verdict: 'agreed', summary: 'done', completed_at: '2026-12-10T05:00:00Z', env: noEnv() });
+      const a = await check(c, 'start-phase');
+      deepStrictEqual([a.decision, a.reason, a.evidence.phase], ['stop', 'step-incomplete', first.id]);
+      // An edge the phase does not lead to is read before completion.
+      strictEqual((await check(c, 'start-phase', { to: 'phase-9-elsewhere' })).reason, 'boundary-mismatch');
+      await S.appendPhase({ workflowPath: c.workflowPath, host: 'claude', event: 'updated', currentPhase: 'phase-9-unknown', env: noEnv() });
+      strictEqual((await check(c, 'start-phase')).reason, 'phase-unrecognized');
+      strictEqual((await check(c, 'verb')).reason, 'boundary-mismatch');
+    });
+
+    it('stops a standalone refine, a critique a persona records no outcome of, and a checkout on another branch (Codex review of C2)', async (t) => {
+      const r = await finished(await checkout(t), { kind: 'verb', verb: 'refine', confidence: 'HIGH' });
+      strictEqual((await check(r, 'verb')).reason, 'owner-approval');
+      const c = await checkout(t);
+      await S.appendPhase({ workflowPath: c.workflowPath, host: 'claude', event: 'updated', verb: 'critique', env: noEnv() });
+      await finished(c, { kind: 'verb', verb: 'compose', confidence: 'HIGH' });
+      const a = await check(c, 'verb');
+      strictEqual(a.reason, 'unreadable', 'whether a CRITICAL is open cannot be told');
+      const b = await finished(await checkout(t));
+      git(b.repoRoot, 'checkout', '-q', '-b', 'other');
+      strictEqual((await check(b, 'verb')).reason, 'unreadable');
+    });
+
+    it('close-done: a path outside an archive home is no close result; an archived child stops for the orchestrator', async (t) => {
+      const c = await finished(await checkout(t));
+      const result = join(c.repoRoot, 'close.json');
+      writeFileSync(result, JSON.stringify({ archived_to: c.workflowPath, close_reason: 'nothing to commit' }));
+      strictEqual((await check({ ...c, workflowPath: null }, 'close-done', { inputFile: result })).reason, 'close-result-missing');
+      const archived = join(c.repoRoot, P.archiveDirRel, 'w.md');
+      mkdirSync(dirname(archived), { recursive: true });
+      writeFileSync(archived, readFileSync(c.workflowPath, 'utf8'));
+      writeFileSync(result, JSON.stringify({ archived_to: archived, close_reason: 'nothing to commit' }));
+      const a = await check({ ...c, workflowPath: null }, 'close-done', { inputFile: result });
+      // Outside a macro the archive ends the chain; inside one the done is the orchestrator's.
+      deepStrictEqual([a.decision, a.reason], ['stop', 'end-of-deliverable']);
+      // A close result that is no regular file is never opened: a FIFO with no
+      // writer would hang the read (C1-F9). A directory first, which a read
+      // would refuse with another reason, so a check removed fails here
+      // rather than hanging below.
+      const dir = join(c.repoRoot, 'close.d');
+      mkdirSync(dir);
+      match((await check({ ...c, workflowPath: null }, 'close-done', { inputFile: dir })).detail.message, /not a regular file/);
+      const fifo = join(c.repoRoot, 'close.fifo');
+      execFileSync('mkfifo', [fifo]);
+      const f = await check({ ...c, workflowPath: null }, 'close-done', { inputFile: fifo });
+      strictEqual(f.reason, 'close-result-missing');
+      match(f.detail.message, /not a regular file/);
+    });
+
+    if (engineer) {
+      it('archive: a ready gate with no Phase 7 result is refused; the close leaves the index as it was when called directly', async (t) => {
+        const c = await finished(await checkout(t), { kind: 'done', confidence: 'HIGH' }, detail({}, 'nothing to change'));
+        const ready = { archiveGate: async () => ({ probed: true, archiveGate: 'ready_to_archive', gateFailures: [] }) };
+        strictEqual((await check(c, 'archive', { seams: { ...ready, phase7Result: async () => false } })).reason, 'archive-refused');
+        notStrictEqual((await check(c, 'archive', { seams: { ...ready, phase7Result: async () => true } })).reason, 'archive-refused');
+        // A file whose stat changed: a status with optional locks refreshes the index.
+        const index = join(c.repoRoot, '.git', 'index');
+        utimesSync(join(c.repoRoot, 'a.txt'), new Date('2026-01-01T00:00:00Z'), new Date('2026-01-01T00:00:00Z'));
+        const before = statSync(index).mtimeMs;
+        const prior = process.env.GIT_OPTIONAL_LOCKS;
+        t.after(() => {
+          if (prior === undefined) delete process.env.GIT_OPTIONAL_LOCKS;
+          else process.env.GIT_OPTIONAL_LOCKS = prior;
+        });
+        delete process.env.GIT_OPTIONAL_LOCKS;
+        // A filesystem monitor hook the checkout configures is never run.
+        const marker = join(c.repoRoot, '.git', 'fsmonitor-ran');
+        const hook = join(c.repoRoot, '.git', 'fsmonitor-hook');
+        writeFileSync(hook, `#!/bin/sh\n: > '${marker}'\n`, { mode: 0o755 });
+        git(c.repoRoot, 'config', 'core.fsmonitor', hook);
+        await check(c, 'close');
+        strictEqual(statSync(index).mtimeMs, before, 'no index refresh');
+        strictEqual(spawnSync('test', ['-e', marker]).status, 1, 'no filesystem monitor hook ran');
+        git(c.repoRoot, 'config', '--unset', 'core.fsmonitor');
+        strictEqual(process.env.GIT_OPTIONAL_LOCKS, undefined, 'the process environment is restored');
+        // Overlapping checks share the setting: the one that ends first does
+        // not restore it while the other still reads (C1-F6).
+        const seen = [];
+        const slow = { closeClass: async () => { seen.push(process.env.GIT_OPTIONAL_LOCKS); await new Promise((r) => setTimeout(r, 50)); seen.push(process.env.GIT_OPTIONAL_LOCKS); return 'close'; } };
+        const quick = { closeClass: async () => { seen.push(process.env.GIT_OPTIONAL_LOCKS); return 'close'; } };
+        await Promise.all([check(c, 'close', { seams: slow }), check(c, 'close', { seams: quick })]);
+        deepStrictEqual(seen, ['0', '0', '0']);
+        strictEqual(process.env.GIT_OPTIONAL_LOCKS, undefined, 'the last check restores the environment');
+      });
+
+      it('reads a compose given no profile, or one it does not know, as its declared default, a plan, whose approval is the owner\'s (C1-F1)', async (t) => {
+        for (const profile of ['', undefined, 'old-plan']) {
+          const repoRoot = tmpDir(t, `${persona}-noprof-`);
+          git(repoRoot, 'init', '-q', '-b', 'work');
+          writeFileSync(join(repoRoot, 'a.txt'), 'a\n');
+          git(repoRoot, 'add', 'a.txt');
+          git(repoRoot, 'commit', '-q', '-m', 'base');
+          await S.createWorkflow({ repoRoot, verb: 'compose', profile, host: 'claude', persona, gitBaseline: { branch: 'work', head: git(repoRoot, 'rev-parse', 'HEAD'), status_digest: '' }, originalRequest: 'plan', env: noEnv() });
+          const [workflowPath] = await S.listWorkflowFiles(repoRoot);
+          const c = await finished({ repoRoot, workflowPath }, { kind: 'verb', verb: 'critique', confidence: 'HIGH' });
+          const a = await check(c, 'verb');
+          deepStrictEqual([a.decision, a.reason], ['stop', 'plan-approval'], `profile ${JSON.stringify(profile)}`);
+          strictEqual((await check(c, 'plan-approval')).reason, 'plan-approval', 'the plan-approval boundary takes it as a plan compose');
+        }
+      });
+
+      it('archive: a done proposal\'s rationale is no Phase 7 result (C1-F5)', async (t) => {
+        const c = await finished(await checkout(t), { kind: 'done', confidence: 'MEDIUM' }, detail({}, 'nothing to change'));
+        const ready = { archiveGate: async () => ({ probed: true, archiveGate: 'ready_to_archive', gateFailures: [] }) };
+        const a = await check(c, 'archive', { seams: ready });
+        deepStrictEqual([a.decision, a.reason], ['stop', 'archive-refused']);
+        match(a.detail.message, /commit-complete/);
+        // A commit marked with the workflow is no Phase 7 result either while
+        // Phase 7 has not written commit-complete.
+        const { frontmatter } = S.parseWorkflowFile(readFileSync(c.workflowPath, 'utf8'));
+        writeFileSync(join(c.repoRoot, 'b.txt'), 'b\n');
+        git(c.repoRoot, 'add', 'b.txt');
+        git(c.repoRoot, 'commit', '-q', '-m', 'feat: b', '-m', `Workflow-ID: ${frontmatter.workflow_id}`);
+        strictEqual((await check(c, 'archive', { seams: ready })).reason, 'archive-refused');
+        // Phase 7's commit-complete write with that commit is one.
+        await S.setTerminal({ workflowPath: c.workflowPath, host: 'claude', terminalPhase: 'commit-complete', terminalMarker: true, nextAction: 'archive', env: noEnv() });
+        const landed = await check(c, 'archive', { seams: ready });
+        deepStrictEqual([landed.decision, landed.reason], ['continue', 'admitted']);
+        // A conflict of any phase nobody resolved stops the archive.
+        const split = await conflicted(await checkout(t));
+        await finished(split, { kind: 'done', confidence: 'HIGH' }, detail({}, 'done'));
+        strictEqual((await check(split, 'archive', { seams: { ...ready, phase7Result: async () => true } })).reason, 'synthesis-conflict');
+        // The workflow-wide holds stop the archive too (C1-F3, C1-F4).
+        const held = await checkout(t);
+        setKey(held, 'review_attempts', { v: 1, attempts: [{ id: 'review-20261210T040000Z-0001', phase: 'critique', type: 'review', state: 'closed', tree_reason: 'no-tree', registered_at: '2026-12-10T04:00:00Z', outcome: 'failed', recorded_at: '2026-12-10T04:00:00Z' }], coverage: { history_incomplete: false, reasons: [] } });
+        await finished(held, { kind: 'done', confidence: 'HIGH' }, detail({}, 'done'));
+        strictEqual((await check(held, 'archive', { seams: { ...ready, phase7Result: async () => true } })).reason, 'review-hold');
+      });
+
+      it('the plan approval passes only on a current direction approval, a later settled plan-verify and its HIGH mark (ADR-0074 Decision 3, item 2)', async (t) => {
+        const repoRoot = tmpDir(t, `${persona}-plan-`);
+        await S.createWorkflow({ repoRoot, verb: 'decide', host: 'claude', persona, gitBaseline: { branch: 'test', head: '0'.repeat(40), status_digest: '' }, originalRequest: 'plan', env: noEnv() });
+        const [workflowPath] = await S.listWorkflowFiles(repoRoot);
+        const note = (phaseLabel, phaseNote, extra = {}) => S.appendPhase({ workflowPath, host: 'claude', phaseLabel, phaseNote, currentPhase: 'phase-2-presented', nextAction: 'next', event: 'updated', env: noEnv(), ...extra });
+        const read = () => S.parseWorkflowFile(readFileSync(workflowPath, 'utf8'));
+        const stop = () => { const { frontmatter, body } = read(); return S.planApprovalStop(frontmatter, body); };
+        const ctxOf = () => S.directionContext({ workflowPath });
+        const attempt = (id, at, outcome = 'concerns') => ({ id, phase: 'compose', type: 'plan-verify', state: 'closed', tree_reason: 'no-tree', registered_at: at, outcome, recorded_at: at });
+        const setLedger = (...attempts) => {
+          const text = readFileSync(workflowPath, 'utf8').replace(/^review_attempts: .*\n/m, '');
+          const end = text.indexOf('\n---\n', 4);
+          writeFileSync(workflowPath, `${text.slice(0, end)}\nreview_attempts: ${JSON.stringify(JSON.stringify({ v: 1, attempts, coverage: { history_incomplete: false, reasons: [] } }))}${text.slice(end)}`);
+        };
+        await note('Phase 1: Decide (synthesized)', '### Ensemble skipped: decide (local-only)\n\n### Recommendation\n\nA');
+        match(stop().why, /no current direction approval/);
+        await S.directionApprove({ workflowPath, host: 'claude', direction: 'Direction A', shown: 'Direction\n\n- A', env: noEnv(), now: new Date('2026-12-08T01:02:03Z'), context: await ctxOf() });
+        await note('Phase 1: Compose (synthesized)', 'T1', { verb: 'compose', profile: 'plan', nextStep: { kind: 'verb', verb: 'critique', confidence: 'HIGH' } });
+        match(stop().why, /no plan-verify attempt/);
+        // A plan-verify registered before the approval never stands in for one after it.
+        setLedger(attempt('plan-verify-a', '2026-12-08T01:00:00Z'));
+        match(stop().why, /was not made after the direction approval/);
+        setLedger(attempt('plan-verify-a', '2026-12-08T01:00:00Z'), attempt('plan-verify-b', '2026-12-08T02:00:00Z', 'failed'));
+        match(stop().why, /reads failed/);
+        setLedger(attempt('plan-verify-a', '2026-12-08T01:00:00Z'), attempt('plan-verify-b', '2026-12-08T02:00:00Z'));
+        // A plan-verify result with no attempt, newer than every attempt, holds the approval.
+        await S.recordPendingEnsemble({ workflowPath, phase: 'compose', ensemble_type: 'plan-verify', run_id: 'plan-verify-legacy-1', env: noEnv() });
+        await S.commitEnsemble({ workflowPath, run_id: 'plan-verify-legacy-1', phase: 'compose', ensemble_type: 'plan-verify', verdict: 'agreed', summary: 'old writer', completed_at: '2026-12-08T03:00:00Z', env: noEnv() });
+        // The row stays; the ledger, as an older writer leaves it, names no attempt of it.
+        setLedger(attempt('plan-verify-a', '2026-12-08T01:00:00Z'), attempt('plan-verify-b', '2026-12-08T02:00:00Z'));
+        match(stop().why, /recorded with no attempt/);
+        setLedger(attempt('plan-verify-a', '2026-12-08T01:00:00Z'), attempt('plan-verify-b', '2026-12-08T02:00:00Z'), attempt('plan-verify-legacy-1', '2026-12-08T03:00:00Z'));
+        match(stop().why, /within-direction mark is absent/);
+        await S.directionMark({ workflowPath, host: 'claude', confidence: 'MEDIUM', context: await ctxOf(), env: noEnv(), now: new Date('2026-12-08T02:05:00Z') });
+        match(stop().why, /within-direction mark is MEDIUM/);
+        await S.directionMark({ workflowPath, host: 'claude', confidence: 'HIGH', context: await ctxOf(), env: noEnv(), now: new Date('2026-12-08T02:06:00Z') });
+        strictEqual(stop(), null);
+        // A refine after the approved plan, or after the approved direction,
+        // is asked for by hand: its confirmations stay the owner's (critique 2
+        // C2-F2); the step the approval admits still continues.
+        const { frontmatter, body } = read();
+        strictEqual(S.approvalFact(frontmatter, body, { completedVerb: 'compose', profile: 'plan', proposedVerb: 'critique' }), null);
+        strictEqual(S.approvalFact(frontmatter, body, { completedVerb: 'decide', proposedVerb: 'compose' }), null);
+        for (const completedVerb of ['compose', 'decide']) {
+          strictEqual(S.approvalFact(frontmatter, body, { completedVerb, profile: 'plan', proposedVerb: 'refine' })?.reason, 'owner-approval', `refine after ${completedVerb}`);
+        }
+      });
+    }
+
+    // A frontmatter scalar (a JSON document) set by hand, before the verb's
+    // last write, as an older or another writer leaves it.
+    const setKey = (c, key, doc) => {
+      const text = readFileSync(c.workflowPath, 'utf8').replace(new RegExp(`^${key}: .*\\n`, 'm'), '');
+      const end = text.indexOf('\n---\n', 4);
+      writeFileSync(c.workflowPath, `${text.slice(0, end)}\n${key}: ${JSON.stringify(JSON.stringify(doc))}${text.slice(end)}`);
+    };
+    const conflicted = async (c) => {
+      const run = 'brainstorm-20261210T040000Z-0001';
+      await S.recordPendingEnsemble({ workflowPath: c.workflowPath, phase: 'investigate', ensemble_type: 'brainstorm', run_id: run, env: noEnv() });
+      await S.commitEnsemble({ workflowPath: c.workflowPath, run_id: run, phase: 'investigate', ensemble_type: 'brainstorm', verdict: 'conflict', summary: 'split', completed_at: '2026-12-10T04:00:00Z', env: noEnv() });
+      return c;
+    };
+
+    it('shares the optional-locks setting with another persona\'s check overlapping it in the process (C1-F6)', async (t) => {
+      const other = personasFor('scripts/lib/continue-check.mjs').find((p) => p !== persona);
+      const O = await import(pathToFileURL(join(personaInfo(other).root, 'scripts/state.mjs')).href);
+      const oRoot = tmpDir(t, `${other}-cc-`);
+      git(oRoot, 'init', '-q', '-b', 'work');
+      writeFileSync(join(oRoot, 'a.txt'), 'a\n');
+      git(oRoot, 'add', 'a.txt');
+      git(oRoot, 'commit', '-q', '-m', 'base');
+      await O.createWorkflow({ repoRoot: oRoot, verb: 'investigate', host: 'claude', persona: other, gitBaseline: { branch: 'work', head: git(oRoot, 'rev-parse', 'HEAD'), status_digest: '' }, originalRequest: 'check', env: noEnv() });
+      const [oPath] = await O.listWorkflowFiles(oRoot);
+      await O.finishVerb({ workflowPath: oPath, host: 'claude', nextAction: 'Go on', nextStep: { kind: 'verb', verb: 'frame', confidence: 'HIGH' }, nextStepDetail: detail(), env: noEnv() });
+      const c = await finished(await checkout(t));
+      const prior = process.env.GIT_OPTIONAL_LOCKS;
+      t.after(() => {
+        if (prior === undefined) delete process.env.GIT_OPTIONAL_LOCKS;
+        else process.env.GIT_OPTIONAL_LOCKS = prior;
+      });
+      process.env.GIT_OPTIONAL_LOCKS = '1';
+      const seen = [];
+      const slow = { executorOf: async () => { seen.push(process.env.GIT_OPTIONAL_LOCKS); await new Promise((r) => setTimeout(r, 50)); seen.push(process.env.GIT_OPTIONAL_LOCKS); return { ok: true, executor: ME }; } };
+      const quick = async () => { seen.push(process.env.GIT_OPTIONAL_LOCKS); return { ok: true, executor: ME }; };
+      // The other persona's check starts first and ends first, while this
+      // one still reads: a count per module would restore '1' under it.
+      await Promise.all([
+        O.continueCheck({ workflowPath: oPath, repoRoot: oRoot, boundary: 'verb', env: noEnv(), now: NOW, resolveLevel: ON, readContext: NO_READING, seams: { ...seams, executorOf: quick } }),
+        check(c, 'verb', { seams: slow }),
+      ]);
+      deepStrictEqual(seen, ['0', '0', '0']);
+      strictEqual(process.env.GIT_OPTIONAL_LOCKS, '1', 'the last check restores the value the first found');
+    });
+
+    it('stops at a conflict of any phase until its consensus task is retired, whatever the workflow\'s text says (C1-F2, C1-F11)', async (t) => {
+      const RUN = 'brainstorm-20261210T040000Z-0001';
+      const open = await finished(await conflicted(await checkout(t)));
+      strictEqual((await check(open, 'verb')).reason, 'synthesis-conflict');
+      // A stale next step does not hide it.
+      const stale = await finished(await conflicted(await checkout(t)));
+      await S.appendPhase({ workflowPath: stale.workflowPath, host: 'claude', phaseLabel: 'Later note', phaseNote: 'x', currentPhase: 'phase-2-presented', nextAction: 'next', event: 'updated', env: noEnv() });
+      strictEqual((await check(stale, 'verb')).reason, 'synthesis-conflict');
+      // Text in the clear writer's own shape, with no task retired, resolves
+      // nothing: the workflow's prose is never read for it.
+      const prose = await conflicted(await checkout(t));
+      await S.appendPhase({ workflowPath: prose.workflowPath, host: 'claude', phaseLabel: 'Owner gate resolved: peer-conflict at 2026-12-10T04:30:00Z', phaseNote: `Owner decision: A\n\nCleared awaiting_owner (since 2026-12-10T04:00:01Z, pointer #ensemble-synthesis, run ${RUN}).`, currentPhase: 'phase-2-presented', nextAction: 'next', event: 'updated', env: noEnv() });
+      strictEqual((await check(await finished(prose), 'verb')).reason, 'synthesis-conflict');
+      // The run's consensus task renamed resolved, as every clear of its gate
+      // leaves it, resolves it; another run's, or a directory there, does not.
+      const retired = async (run, asDir = false) => {
+        const c = await conflicted(await checkout(t));
+        const id = c.workflowPath.split('/').pop().replace(/\.md$/, '');
+        const dir = join(dirname(dirname(c.workflowPath)), 'consensus');
+        mkdirSync(dir, { recursive: true });
+        const file = join(dir, `${id}.${run}.resolved.md`);
+        if (asDir) mkdirSync(file);
+        else writeFileSync(file, 'contested\n');
+        return check(await finished(c), 'verb');
+      };
+      strictEqual((await retired(RUN)).decision, 'continue');
+      strictEqual((await retired('brainstorm-20261210T030000Z-0009')).reason, 'synthesis-conflict');
+      strictEqual((await retired(RUN, true)).reason, 'synthesis-conflict');
+      // A conflict another phase left, its verb interrupted before its gate,
+      // stops this verb's step too.
+      const earlier = await checkout(t);
+      await S.recordPendingEnsemble({ workflowPath: earlier.workflowPath, phase: 'frame', ensemble_type: 'brainstorm', run_id: RUN, env: noEnv() });
+      await S.commitEnsemble({ workflowPath: earlier.workflowPath, run_id: RUN, phase: 'frame', ensemble_type: 'brainstorm', verdict: 'conflict', summary: 'split', completed_at: '2026-12-10T04:00:00Z', env: noEnv() });
+      strictEqual((await check(await finished(earlier), 'verb')).reason, 'synthesis-conflict');
+      // A list at its retention cap may have lost a conflict to the prune.
+      const full = await checkout(t);
+      for (let i = 0; i < 20; i++) {
+        const run = `brainstorm-20261210T04${String(i).padStart(2, '0')}00Z-0001`;
+        await S.recordPendingEnsemble({ workflowPath: full.workflowPath, phase: 'investigate', ensemble_type: 'brainstorm', run_id: run, env: noEnv() });
+        await S.commitEnsemble({ workflowPath: full.workflowPath, run_id: run, phase: 'investigate', ensemble_type: 'brainstorm', verdict: 'converged', summary: 'ok', completed_at: `2026-12-10T04:${String(i).padStart(2, '0')}:00Z`, env: noEnv() });
+      }
+      const capped = await check(await finished(full), 'verb');
+      strictEqual(capped.reason, 'unreadable');
+      match(capped.detail.message, /the ensemble results cannot be read/);
+    });
+
+    it('runs its git reads with no optional lock, no lazy fetch and no filesystem monitor, after any configuration the environment carries (refine-verify of C1-F4)', () => {
+      deepStrictEqual(S.readOnlyGitEnv({}), { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_PARAMETERS: "'core.fsmonitor'='false'" });
+      strictEqual(S.readOnlyGitEnv({ GIT_CONFIG_PARAMETERS: "'core.fsmonitor'='/x/hook'" }).GIT_CONFIG_PARAMETERS, "'core.fsmonitor'='/x/hook' 'core.fsmonitor'='false'");
+    });
+
+    it('stops on a review hold at a verb boundary, a later-version review record included (C1-F4)', async (t) => {
+      const attempt = (outcome) => ({ id: 'review-20261210T040000Z-0001', phase: 'investigate', type: 'review', state: 'closed', tree_reason: 'no-tree', registered_at: '2026-12-10T04:00:00Z', outcome, recorded_at: '2026-12-10T04:00:00Z' });
+      const failed = await checkout(t);
+      setKey(failed, 'review_attempts', { v: 1, attempts: [attempt('failed')], coverage: { history_incomplete: false, reasons: [] } });
+      await finished(failed);
+      strictEqual((await check(failed, 'verb')).reason, 'review-hold');
+      const later = await checkout(t);
+      setKey(later, 'review_attempts', { v: 2, attempts: [] });
+      await finished(later);
+      strictEqual((await check(later, 'verb')).reason, 'review-hold');
+      const passed = await checkout(t);
+      setKey(passed, 'review_attempts', { v: 1, attempts: [attempt('concerns')], coverage: { history_incomplete: false, reasons: [] } });
+      await finished(passed);
+      strictEqual((await check(passed, 'verb')).decision, 'continue');
+    });
+
+    it('wires each workflow stop the gatherer reads into the answer: an owner decision, a pending peer run, the critique cap, an open CRITICAL, a missing direction approval (C3-F5)', async (t) => {
+      const od = await checkout(t);
+      await S.finishVerb({ workflowPath: od.workflowPath, host: 'claude', nextAction: 'Owner: weigh', nextStep: { kind: 'owner-decision', confidence: 'HIGH' }, env: noEnv() });
+      strictEqual((await check(od, 'verb')).reason, 'owner-decision');
+      const pending = await checkout(t);
+      await S.recordPendingEnsemble({ workflowPath: pending.workflowPath, phase: 'investigate', ensemble_type: 'brainstorm', run_id: 'brainstorm-20261210T040000Z-0002', env: noEnv() });
+      await finished(pending);
+      strictEqual((await check(pending, 'verb')).reason, 'peer-run-pending');
+      // A claim read that throws admits nothing: it reads unreadable, as one JSON answer.
+      const thrown = await check(await finished(await checkout(t)), 'verb', { seams: { executorOf: async () => { throw new Error('probe failed'); } } });
+      deepStrictEqual([thrown.decision, thrown.reason], ['stop', 'unreadable']);
+      const capped = await checkout(t);
+      setKey(capped, 'critique_rounds_interactive', { v: 1, since: '2026-12-10T03:00:00Z', limit: 1, counted: [{ attempt: 'review-20261210T030000Z-0001', at: '2026-12-10T03:00:00Z' }] });
+      await finished(capped, { kind: 'verb', verb: 'critique', confidence: 'HIGH' });
+      strictEqual((await check(capped, 'verb')).reason, 'critique-cap');
+      if (!engineer) return;
+      // A current critique outcome with a CRITICAL open holds anything but refine.
+      const repoRoot = tmpDir(t, `${persona}-crit-`);
+      git(repoRoot, 'init', '-q', '-b', 'work');
+      writeFileSync(join(repoRoot, 'a.txt'), 'a\n');
+      git(repoRoot, 'add', 'a.txt');
+      git(repoRoot, 'commit', '-q', '-m', 'base');
+      await S.createWorkflow({ repoRoot, verb: 'critique', host: 'claude', persona, gitBaseline: { branch: 'work', head: git(repoRoot, 'rev-parse', 'HEAD'), status_digest: '' }, originalRequest: 'review', env: noEnv() });
+      const crit = { repoRoot, workflowPath: (await S.listWorkflowFiles(repoRoot))[0] };
+      const at = '2026-12-10T04:00:00Z';
+      setKey(crit, 'review_attempts', { v: 1, attempts: [{ id: 'review-1', phase: 'critique', type: 'review', state: 'closed', outcome: 'concerns', run_id: 'review-1', tree: null, tree_reason: 'not-isolated', recorded_at: at }], coverage: { history_incomplete: false, reasons: [] } });
+      const outcome = (open_critical) => ({ v: 1, run: 1, attempt: null, round: 1, limit: 3, status: 'recorded', source: 'findings', review_attempt: 'review-1', settled_run_id: 'review-1', findings_digest: 'f'.repeat(64), open_critical, open_major: 0, deferred: [], tree: { head: 'a'.repeat(40), worktree_tree: 'a'.repeat(40) }, since: { after: null, truncated: 0, orphans: [], gaps: [] }, recorded_at: at });
+      setKey(crit, 'critique_outcome', outcome(1));
+      await finished(crit);
+      strictEqual((await check(crit, 'verb')).reason, 'critical-open');
+      // After decide, compose waits for the owner's direction approval.
+      const dec = await checkout(t);
+      await S.appendPhase({ workflowPath: dec.workflowPath, host: 'claude', phaseLabel: 'Phase 1: Decide (synthesized)', phaseNote: '### Ensemble skipped: decide (local-only)\n\n### Recommendation\n\nA', currentPhase: 'phase-2-presented', nextAction: 'next', event: 'updated', verb: 'decide', env: noEnv() });
+      await finished(dec, { kind: 'verb', verb: 'compose', confidence: 'HIGH' }, detail({ profile: 'plan' }));
+      strictEqual((await check(dec, 'verb')).reason, 'direction-approval');
+    });
+
+    it('holds a refine run that ended incomplete whatever step is proposed, until a completed critique began after it (C1-F3)', async (t) => {
+      const R = await import(pathToFileURL(join(P.root, 'scripts/lib/refine-runs.mjs')).href);
+      const started = R.startRun(undefined, { now: '2026-12-10T03:00:00Z' });
+      const ended = R.endRun(started.raw, { runId: started.run.id, state: 'incomplete', now: '2026-12-10T03:30:00Z' });
+      const critique = (outcome, at) => ({ id: `review-${at.replace(/[-:]/g, '')}-0001`, phase: 'critique', type: 'review', state: 'closed', tree_reason: 'no-tree', registered_at: at, outcome, recorded_at: at });
+      const ledger = (...attempts) => ({ v: 1, attempts, coverage: { history_incomplete: false, reasons: [] } });
+      const at = async (attempts, verb) => {
+        const c = await checkout(t);
+        writeFileSync(c.workflowPath, readFileSync(c.workflowPath, 'utf8').replace('\n---\n', `\nrefine_runs: ${JSON.stringify(ended.raw)}\n---\n`));
+        if (attempts) setKey(c, 'review_attempts', ledger(...attempts));
+        await finished(c, { kind: 'verb', verb, confidence: 'HIGH' });
+        return check(c, 'verb');
+      };
+      // A critique proposed to recover is held too.
+      strictEqual((await at(null, 'critique')).reason, 'refine-incomplete');
+      // A critique that failed brings nothing back; neither does one begun before the end.
+      strictEqual((await at([critique('failed', '2026-12-10T04:00:00Z')], 'frame')).reason, 'refine-incomplete');
+      strictEqual((await at([critique('concerns', '2026-12-10T03:10:00Z')], 'frame')).reason, 'refine-incomplete');
+      notStrictEqual((await at([critique('concerns', '2026-12-10T04:00:00Z')], 'frame')).reason, 'refine-incomplete');
+    });
+
+    it('the CLI prints one JSON answer and exits 2 at a stop, 1 on a usage error', async (t) => {
+      const c = await finished(await checkout(t));
+      const run = (...args) => spawnSync(process.execPath, [P.path('scripts/state.mjs'), 'continue-check', ...args], { cwd: c.repoRoot, encoding: 'utf8', env: { ...noEnv(), AGENTIC_RUNTIME_ROOT: '/nonexistent' } });
+      const r = run('--host', 'claude', '--repo-root', c.repoRoot, '--workflow-path', c.workflowPath, '--boundary', 'verb');
+      strictEqual(r.status, 2, r.stderr);
+      const a = JSON.parse(r.stdout);
+      // No runtime is installed in the sandbox's settings: the level is off.
+      deepStrictEqual([a.v, a.decision, a.reason], [1, 'stop', 'level-off']);
+      const bad = run('--host', 'claude', '--repo-root', c.repoRoot, '--workflow-path', c.workflowPath, '--boundary', 'nope');
+      deepStrictEqual([bad.status, bad.stdout], [1, '']);
+      match(bad.stderr, /--boundary is one of/);
+    });
+  });
+}
