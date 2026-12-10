@@ -494,6 +494,9 @@ const READER_SUBCOMMANDS = [
   'session-advice',
   // ADR-0074 Decision 3, item 2 — the direction records against the body.
   'direction-context',
+  // ADR-0074 Decision 5, items 1 and 2 — the one continue check: reads the
+  // workflow, the claim, the level and the context, and writes nothing.
+  'continue-check',
 ];
 
 // What every other script and hook imports from state.mjs: each writer among
