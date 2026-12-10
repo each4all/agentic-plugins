@@ -411,9 +411,21 @@ principle 2).
    landing helper's report. A founder or designer lifecycle that ends at
    the owner's publish (no commit surface) stops there: the publish is the
    owner's. The
-   next step's first write refuses when the workflow's revision moved since
-   the check read it (a new compare-and-swap field), and the commit's
-   admission compares the staging set and tree the plan projected. On
+   next step's first write compares the revision and the publication digest
+   the check read, under the workflow's lock, before anything changes, and
+   refuses with nothing written when either moved (exit 11 and a JSON
+   refusal, the same in every `state.mjs`): a continued verb's Phase 0
+   `append`, `awaiting-owner-clear`, the archive (the checked archive of
+   item 3 among them), and Phase 7's execute (on its commit and its
+   recovery path alike) and close; in the
+   orchestrator `subtask-update` and `set-terminal`, and a read-only
+   `basis-check` that `next` runs once it has joined the admission,
+   before its dispatch mark and its switch. A claim taken in between moves
+   the revision only: the step passes the claim's revision with the check's
+   digest. The commit's admission also compares, in the same lock, the
+   projection of the staging set and the tree a commit of it would leave,
+   which Phase 7's plan reports. *Amended 2026-12-10 (the first write and the
+   detail built): [history](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-10--decision-5-item-2-the-first-write-and-the-detail-built-c1).* On
    `stop` the runbook shows the proposal and ends. On `continue` it runs the
    transition: in the same turn for a local step; on Claude, a landing
    stage run as a background task resumes on its notification in the same
@@ -431,6 +443,13 @@ principle 2).
    stale; a snapshot, the fields every write stamps and the continuation
    records themselves (the revision, the claim, the counters, the
    allowances, the approvals) do not count as a change. The check stops on a stale or unreadable one. *Amended 2026-12-07 (the typed arguments): [history](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-07--the-continuation-records-r1-readers).*
+   The arguments are the ones the agent writes for the proposal's
+   next_command, `next-step.json`, checked before the step's first write
+   and recorded by its last; a write with none records no arguments for a
+   verb or `done` (so the check stops), and the default, none, for any
+   other kind. A decide whose options fit none of the argument keys records
+   none, and stops the check. *Amended 2026-12-10 (the first write and the
+   detail built): [history](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-10--decision-5-item-2-the-first-write-and-the-detail-built-c1).*
 3. **The close is explicit, with its own transitions.** Under continuation
    a verb's terminal marker does not end the chain, and neither host's Stop
    hook dispatches anything. After Phase 7 the chain archives the workflow
@@ -714,3 +733,5 @@ The records behind this decision, in [the history file](history/0074-interactive
 - 2026-12-08, implementation note: [the interactive critique cap (B1-critique-cap)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-08--the-interactive-critique-cap-b1-critique-cap)
 - 2026-12-09, amendment: [Decision 4, item 3: the claim built (B2)](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-09--decision-4-item-3-the-claim-built-b2)
 - 2026-12-09, implementation note: [the continued-step claim (B2-step-claim)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-09--the-continued-step-claim-b2-step-claim)
+- 2026-12-10, amendment: [Decision 5, item 2: the first write and the detail built (C1)](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-10--decision-5-item-2-the-first-write-and-the-detail-built-c1)
+- 2026-12-10, implementation note: [the boundary records (C1-boundary-records)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-10--the-boundary-records-c1-boundary-records)

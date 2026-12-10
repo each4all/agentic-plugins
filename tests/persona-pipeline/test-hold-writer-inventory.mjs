@@ -483,7 +483,7 @@ const WRITER_SUBCOMMANDS = [
 ];
 const READER_SUBCOMMANDS = [
   'find-active', 'resolve-workflow', 'list-workflows', 'dispatch-selection', 'read', 'review-status', 'ensemble-verdict',
-  'consensus-proposal', 'autopilot-preflight', 'critique-cap-check', 'critique-outcome-check', 'critique-outcome', 'verify-request-check', 'verify-results', 'verify-capability', 'hold-capability', 'content-digest',
+  'consensus-proposal', 'autopilot-preflight', 'critique-cap-check', 'critique-outcome-check', 'critique-outcome', 'verify-request-check', 'next-step-detail-check', 'verify-results', 'verify-capability', 'hold-capability', 'content-digest',
   'diagnose-redundancy', 'check-clean-baseline', 'state-root', 'shared-creation', 'review-attempts', 'review-gate', 'review-compare-landed',
   'refine-run-status',
   // ADR-0059 Decisions 9 and 10 — the runbook directories: each makes,
@@ -501,9 +501,9 @@ const READER_SUBCOMMANDS = [
 const IMPORTS = {
   'scripts/dispatch-peer.mjs': ['LANE_WRITER_REFUSED', 'recordPendingEnsemble'],
   'scripts/peer-runner.mjs': ['ENSEMBLE_RESULTS_RETENTION_CAP', 'LANE_WRITER_REFUSED', 'assertWorkflowWritable', 'autopilotNamed', 'commitEnsemble', 'currentGitBranch', 'listWorkflowFiles', 'parseWorkflowFile', 'readTextArgumentFile', 'recordPendingEnsemble', 'recordReviewAttempt', 'resolveWorkflowStorage', 'workflowStorage'],
-  'scripts/phase7-commit.mjs': ['appendPhase', 'archiveWorkflow', 'autopilotMode', 'beginCommit', 'clearParentWritebackMarker', 'endChildOperation', 'manifestPathsOf', 'noActiveChildrenCheck', 'noPendingEnsembleCheck', 'parseWorkflowFile', 'readCritiqueOutcome', 'readTextArgumentFile', 'recordCommittedComparison', 'reviewBindingCheck', 'reviewBindingHoldText', 'reviewGateCheck', 'reviewHoldText', 'setParentWritebackMarker', 'setTerminal'],
+  'scripts/phase7-commit.mjs': ['BASIS_MOVED_EXIT', 'BasisMovedError', 'appendPhase', 'archiveWorkflow', 'assertFirstWriteBasis', 'autopilotMode', 'beginCommit', 'clearParentWritebackMarker', 'cliFirstWriteBasis', 'commitProjection', 'endChildOperation', 'manifestPathsOf', 'noActiveChildrenCheck', 'noPendingEnsembleCheck', 'parseWorkflowFile', 'readCritiqueOutcome', 'readTextArgumentFile', 'recordCommittedComparison', 'reviewBindingCheck', 'reviewBindingHoldText', 'reviewGateCheck', 'reviewHoldText', 'setParentWritebackMarker', 'setTerminal'],
   'scripts/session-handoff.mjs': ['branchTip', 'checkedOutBranch', 'continuationProjection', 'currentGitBranch', 'findActiveWorkflowByBranch', 'legacyStateDirRel', 'readWorkflow', 'terminalPhases', 'workflowDir', 'workflowStateRoot'],
-  'scripts/stop-archive.mjs': ['archiveWorkflow', 'branchRefState', 'branchTip', 'checkedOutBranch', 'closeArchivedCommit', 'descendsFrom', 'laneWriterRefusal', 'listWorkflowFilesAllHomes', 'noActiveChildrenCheck', 'parseWorkflowFile', 'snapshot', 'sweepLeavesChild', 'terminalMarkerCheck', 'terminalPhaseCheck'],
+  'scripts/stop-archive.mjs': ['BasisMovedError', 'archiveWorkflow', 'assertFirstWriteBasis', 'branchRefState', 'branchTip', 'checkedOutBranch', 'closeArchivedCommit', 'descendsFrom', 'laneWriterRefusal', 'listWorkflowFilesAllHomes', 'noActiveChildrenCheck', 'parseWorkflowFile', 'snapshot', 'sweepLeavesChild', 'terminalMarkerCheck', 'terminalPhaseCheck'],
   'adapters/claude/hooks/pre-compact.mjs': ['findActiveWorkflow', 'snapshot'],
   'adapters/claude/hooks/session-start.mjs': ['findActiveWorkflow', 'readWorkflow'],
   'adapters/claude/hooks/stop.mjs': ['findActiveWorkflow', 'readWorkflow'],

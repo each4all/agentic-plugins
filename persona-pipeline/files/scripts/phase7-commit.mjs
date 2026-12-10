@@ -77,6 +77,11 @@ import {
   autopilotMode as autopilotActivation,
   appendPhase,
   beginCommit,
+  BASIS_MOVED_EXIT,
+  BasisMovedError,
+  assertFirstWriteBasis,
+  cliFirstWriteBasis,
+  commitProjection,
   endChildOperation,
   manifestPathsOf,
   readTextArgumentFile,
@@ -160,6 +165,8 @@ const BOOLEAN_FLAGS = new Set([
   'help',
 ]);
 
+const BASIS_FLAGS = ['expect-revision', 'expect-digest', 'expect-projection'];
+
 export function parseFlags(argv) {
   const out = { 'subject-pkg': [], 'subject-pkg-file': [], 'body-pkg-file': [], 'include-extra': [] };
   for (let i = 0; i < argv.length; i++) {
@@ -187,6 +194,9 @@ export function parseFlags(argv) {
     } else {
       // Given twice, the first subject or body file would go unread: refused.
       if ((name === 'subject-file' || name === 'body-file') && name in out) throw new Error(`--${name} is given more than once`);
+      // ADR-0074 Decision 5, item 2 (C1): the basis a first write compares,
+      // each half given once (the last value would otherwise win unseen).
+      if (BASIS_FLAGS.includes(name) && name in out) throw new Error(`--${name} is given more than once`);
       out[name] = val;
     }
     i += 1;
@@ -1405,8 +1415,15 @@ async function planMode({ workflowPath, repoRoot, frontmatter, acceptCurrentTree
   const reviewHold = landsNothing
     ? null
     : reviewHoldText(await reviewGateCheck({ workflowPath, repoRoot, frontmatter, binding: reviewBinding }), { workflowPath });
+  // ADR-0074 Decision 5, item 2 (C1, owner decision O1) — the commit's basis:
+  // the staging set and the tree a commit of it would leave, as one digest,
+  // which execute compares inside its first write's lock when given it
+  // (--expect-projection). Null, with why, where no tree can be projected.
+  const projection = commitProjection(repoRoot, stagingSet);
   return {
     mode: 'plan',
+    projected: projection.projected,
+    projected_reason: projection.reason,
     workflow_path: workflowPath,
     branch: branchDecision.branch,
     ask_user: branchDecision.askUser,
@@ -2322,6 +2339,10 @@ async function executeMode({
   flags,
   stderr,
 }) {
+  // ADR-0074 Decision 5, item 2 (C1) — a basis that moved is refused here,
+  // read only, before the review admission (which may fetch) and any write;
+  // the first write (beginCommit) compares it again under the workflow's lock.
+  await precheckBasis(workflowPath, flags);
   // ADR-0063 Q2 — a commit never crosses an owner gate. For staging-set the
   // owner confirms the set and /engineer:commit clears the gate first.
   refuseOwnerGate(frontmatter);
@@ -2448,8 +2469,8 @@ async function executeMode({
       const recovering = await reviewAdmission({ workflowPath, repoRoot, stderr, flags, paths: [], enforce: enforceSubjects });
       if (recovering) return recovering;
       // ADR-0063 — non-terminal until the gates pass, as in the loop below.
-      const { operation: id } = await beginCommit({ workflowPath, host: flags.host });
-      return await underCommitOperation({ workflowPath, flags, stderr, id }, () => runPostCommitGatesOnly({
+      const begun = await beginCommit({ workflowPath, host: flags.host, ...commitBasis({ flags, repoRoot, paths: [] }) });
+      const recovered = await underCommitOperation({ workflowPath, flags, stderr, id: begun.operation }, () => runPostCommitGatesOnly({
         workflowPath,
         repoRoot,
         frontmatter,
@@ -2457,6 +2478,7 @@ async function executeMode({
         stderr,
         landedSummary: noChanges.marked_commits.map((s) => `${s} (prior run)`),
       }));
+      return { ...recovered, checks: checksOf(begun, { projection: true }) };
     }
     throw new Error(
       'no-changes: working tree is clean and there is nothing to commit. ' +
@@ -2617,10 +2639,60 @@ async function executeMode({
   // inherited terminal marker (an interactive verb's) with HEAD moved by a
   // first split commit would let the Stop hook archive a half-committed
   // workflow. Phase 7's terminal write after the gates turns it back on.
-  const { operation: id } = await beginCommit({ workflowPath, host: flags.host });
-  return underCommitOperation({ workflowPath, flags, stderr, id }, () => commitAll({
+  const begun = await beginCommit({ workflowPath, host: flags.host, ...commitBasis({ flags, repoRoot, paths: stagingSet }) });
+  const committed = await underCommitOperation({ workflowPath, flags, stderr, id: begun.operation }, () => commitAll({
     workflowPath, repoRoot, frontmatter, flags, stderr, shape, subjects, bodies: picked.bodies, ensembleSummary,
   }));
+  return { ...committed, checks: checksOf(begun, { projection: true }) };
+}
+
+// ADR-0074 Decision 5, item 2 (C1) — what beginCommit compares for a
+// continued commit: the workflow's basis (--expect-revision, --expect-digest)
+// and the projection the plan printed (--expect-projection) for the staging
+// set this execute commits (`paths`; none on the recovery path, which lands
+// nothing new and so compares HEAD's tree). Read before the first write: a
+// malformed or half-given basis is refused with nothing written.
+function commitBasis({ flags, repoRoot, paths }) {
+  const out = {};
+  const basis = cliFirstWriteBasis(flags);
+  if (basis !== undefined) out.basis = basis;
+  const expected = cliProjection(flags);
+  if (expected !== undefined) out.projection = { repoRoot, paths, expected };
+  return out;
+}
+
+// The --expect-projection a mode was given, or undefined: a sha256, and never
+// beside --include-extra. Plan projects the staging set it previews, which
+// takes no extra (an extra is the owner's choice, and a check that finds the
+// staging set needs the owner stops before any commit), so a projection with
+// extras could never match; it is refused before anything is written.
+function cliProjection(flags) {
+  const expected = flags['expect-projection'];
+  if (expected === undefined) return undefined;
+  if (!/^[0-9a-f]{64}$/.test(expected)) throw new Error('--expect-projection is not a sha256 digest; nothing was written');
+  if (Array.isArray(flags['include-extra']) && flags['include-extra'].length > 0) {
+    throw new Error('--expect-projection projects the staging set plan previews, which takes no --include-extra: a staging set the owner widened is not a continued commit; nothing was written');
+  }
+  return expected;
+}
+
+// What a mode's first write compared, for the result: the workflow's basis
+// and the commit's projection, each true only where that write compared it.
+function checksOf(written, { projection = false } = {}) {
+  return { basis: written?.basisChecked === true, projection: projection && written?.projectionChecked === true };
+}
+
+// Read only, before any scan or write: a moved basis is refused here, and the
+// first write compares it again under the workflow's lock (a write landing in
+// between is caught there).
+async function precheckBasis(workflowPath, flags) {
+  const basis = cliFirstWriteBasis(flags);
+  cliProjection(flags);
+  if (basis !== undefined) {
+    const read = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+    assertFirstWriteBasis(read.frontmatter, read.body, basis, workflowPath);
+  }
+  return basis;
 }
 
 // The keys (a package, or `docs`) this workflow's commits that already landed
@@ -2825,6 +2897,12 @@ async function commitAll({ workflowPath, repoRoot, frontmatter, flags, stderr, s
  * sent, because there is no commit to note.
  */
 async function closeMode({ workflowPath, repoRoot, frontmatter, flags, stderr }) {
+  // ADR-0074 Decision 5, item 2 (C1) — a moved basis is refused first, read
+  // only, so a gate or a change landing after the check reads as the stale
+  // request it is (exit 11); the terminal write compares it again under the
+  // lock. A projection is accepted and left unchecked (a close commits
+  // nothing): the result says so.
+  const basis = await precheckBasis(workflowPath, flags);
   refuseOwnerGate(frontmatter);
   noteUnusedBodies(flags, stderr, 'the workflow closes with no commit');
   const gitChanges = computeGitChanges(repoRoot);
@@ -2877,12 +2955,18 @@ async function closeMode({ workflowPath, repoRoot, frontmatter, flags, stderr })
     fresh.originating_subtask.length > 0;
   const doneCommand =
     `${flags.host === 'codex' ? '$' : '/'}orchestrator:done ${fresh.originating_subtask} --no-commit`;
+  // ADR-0074 Decision 5, item 2 (C1) — a continued close compares the basis
+  // its check read (above) in this, its first write.
   // ADR-0068 Decision 2, item 7 (N4) — the close is a commit's operation: this
   // terminal write opens it (or continues one a close stopped short left), and
   // the archive below ends it.
-  await setTerminal({
+  // ADR-0074 Decision 5, item 3 (C1) — the close reason, read under the same
+  // lock before the write (freshCloseReason): a fresh done detail's rationale.
+  const terminal = await setTerminal({
     workflowPath,
     host: flags.host,
+    basis,
+    readCloseReason: true,
     childOperation: { point: 'open', kind: 'commit' },
     terminalPhase: 'close-complete',
     terminalMarker: true,
@@ -2916,6 +3000,10 @@ async function closeMode({ workflowPath, repoRoot, frontmatter, flags, stderr })
     archived_to: archived.to,
     parent_linked: parentLinked,
     next: parentLinked ? doneCommand : null,
+    // ADR-0074 Decision 5, item 3 (C1) — the reason `done --no-commit` takes,
+    // or null when no fresh done detail gave one (the owner's then).
+    close_reason: terminal.closeReason ?? null,
+    checks: checksOf(terminal),
   };
 }
 
@@ -3003,6 +3091,10 @@ async function reviewAdmission({ workflowPath, repoRoot, stderr, flags, paths, e
 }
 
 async function autopilotMode({ workflowPath, repoRoot, frontmatter, flags, stderr }) {
+  // ADR-0074 Decision 5, item 2 (C1) — as executeMode: a basis that moved is
+  // refused before anything, and the staging-set gate's append, this mode's
+  // own first write, compares it again under the lock.
+  const basis = await precheckBasis(workflowPath, flags);
   // Only the owner resolves an owner gate (ADR-0063 Q2); the command's
   // preflight refuses first, and this holds when the mode is run directly.
   if (frontmatter.awaiting_owner_gate !== undefined) {
@@ -3083,7 +3175,7 @@ async function autopilotMode({ workflowPath, repoRoot, frontmatter, flags, stder
       `Resolve it in an interactive ${commandPrefix()}commit, which clears the staging-set gate once the owner confirms the set.`;
     // The note, the next step and the gate go in one write, so the gate's
     // pointer never names a section that is not there.
-    await appendPhase({
+    const gated = await appendPhase({
       workflowPath,
       host: flags.host,
       phaseLabel: 'Phase 7 plan',
@@ -3092,12 +3184,17 @@ async function autopilotMode({ workflowPath, repoRoot, frontmatter, flags, stder
       nextStep: { kind: 'owner-decision', confidence: 'HIGH' },
       ownerGate: { gate: 'staging-set', anchor: 'phase7-plan' },
       event: 'updated',
+      // ADR-0074 Decision 5, item 2 (C1) — the next step's detail, and the
+      // basis compared as at any first write.
+      recordDetail: true,
+      basis,
       // ADR-0068 Decision 2, item 7 — the commit's one write: an operation
       // admitted as any first write is, that leaves no entry.
       childOperation: { point: 'once', kind: 'commit' },
     });
     stderr.write('⏸ the staging set needs the owner: recorded the staging-set gate; nothing was committed.\n');
-    return { ok: true, action: 'staging-set', gate: 'staging-set', staging_set: plan.staging_set, extras: plan.extras };
+    // The gate commits nothing, so a projection given is left unchecked.
+    return { ok: true, action: 'staging-set', gate: 'staging-set', staging_set: plan.staging_set, extras: plan.extras, checks: checksOf(gated) };
   }
   if (typeof flags.subject !== 'string' && flags['subject-pkg'].length === 0) {
     stderr.write(
@@ -3204,6 +3301,25 @@ compared; autopilot mode refuses both (exit 10).
 Close mode (ADR-0063) closes a workflow whose last verb recorded next_step_kind done
 and that committed nothing: close-complete + terminal marker, then archive. For a
 macro subtask the next step is /orchestrator:done <subtask> --no-commit <reason>.
+It reports close_reason: the rationale of the done detail the last verb recorded, when
+that detail is still fresh, else null; it is the reason done's --no-commit takes.
+
+First-write basis (ADR-0074 Decision 5, item 2), for a continued step:
+  --expect-revision <n> --expect-digest <sha256>
+                                    The revision and publication digest the continue
+                                    check read, together. Execute (on the commit and the
+                                    recovery path), close and autopilot (its staging-set
+                                    gate too) read them before anything and compare them
+                                    again under the workflow's lock at their first write.
+  --expect-projection <sha256>      The projected value plan mode reported for this
+                                    staging set, compared in the commit's admission lock;
+                                    refused beside --include-extra (plan projects none).
+  A basis that moved is refused with nothing written (the workflow, the index and HEAD
+  as they were): exit 11, and {"refused": "basis-moved", ...} on standard output.
+  The result carries basis_checked: true when the first write compared the basis, and,
+  given a projection, projection_checked (false where nothing was committed: a close,
+  the staging-set gate). Plan mode reports projected (null with projected_reason when
+  the tree cannot be projected).
 
 Under an autopilot run (AGENTIC_AUTOPILOT) the staging-set confirmation cannot be
 bypassed: --confirm-non-interactive, --non-interactive, --accept-current-tree,
@@ -3230,6 +3346,7 @@ Per-path opt-in extras (ADR-0028 PR4 A4 — manifest-subset-of-git):
 Exit codes:
   0   — plan emitted (plan mode) OR commit landed + set-terminal fired (execute mode)
         OR closed + archived (close mode).
+  11  — the first-write basis or the projection moved; nothing was written.
   ≠ 0 — refine fallback emitted to stderr; workflow remains active.
 `;
 
@@ -3242,7 +3359,15 @@ export async function main(argv) {
   } catch {
     repoRoot = null;
   }
-  return repoRoot ? runInCommandDirectory(repoRoot, () => runMain(argv)) : runMain(argv);
+  // runMain may set GIT_OPTIONAL_LOCKS for a continued step; an in-process
+  // caller gets its own value back.
+  const optionalLocks = process.env.GIT_OPTIONAL_LOCKS;
+  try {
+    return await (repoRoot ? runInCommandDirectory(repoRoot, () => runMain(argv)) : runMain(argv));
+  } finally {
+    if (optionalLocks === undefined) delete process.env.GIT_OPTIONAL_LOCKS;
+    else process.env.GIT_OPTIONAL_LOCKS = optionalLocks;
+  }
 }
 
 async function runMain(argv) {
@@ -3275,6 +3400,11 @@ async function runMain(argv) {
     process.stderr.write(`✗ --mode must be 'plan', 'execute', 'close' or 'autopilot' (got '${flags.mode}')\n`);
     return 2;
   }
+  // ADR-0074 Decision 5, item 2 (C1) — a continued step's refusal leaves the
+  // index as it was, byte for byte: the scans before the locked compare
+  // (git status, git diff) take no optional lock, so they never write back a
+  // refreshed stat cache.
+  if (BASIS_FLAGS.some((k) => flags[k] !== undefined)) process.env.GIT_OPTIONAL_LOCKS = '0';
   // ADR-0066 Decision 3 — the activation rule state.mjs applies: a named run
   // is an autopilot run only with dispatch_target on and on Claude. Otherwise
   // the driver runs interactively, as the persona's other surfaces do.
@@ -3330,6 +3460,13 @@ async function runMain(argv) {
   try {
     workflowText = await readFile(flags['workflow-path'], 'utf8');
   } catch (err) {
+    // A continued step whose workflow is gone (archived since the check read
+    // it) is refused as moved, so its caller runs the check again.
+    let basis;
+    try { basis = err?.code === 'ENOENT' ? cliFirstWriteBasis(flags) : undefined; } catch { basis = undefined; }
+    if (basis !== undefined && basis !== null) {
+      return basisRefusal(new BasisMovedError({ revisionRead: basis.revision, revisionNow: null, digestMoved: true, workflowPath: flags['workflow-path'], reason: 'source-missing' }));
+    }
     process.stderr.write(`✗ cannot read --workflow-path '${flags['workflow-path']}': ${err.message}\n`);
     return 1;
   }
@@ -3384,11 +3521,12 @@ async function runMain(argv) {
         };
         return codeMap[result.reason] ?? 1;
       }
-      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      // ADR-0074 Decision 5, item 2 (C1) — as execute mode's.
+      process.stdout.write(`${JSON.stringify(withChecks(result, flags), null, 2)}\n`);
       return 0;
     } catch (err) {
       process.stderr.write(`✗ autopilot-mode failed: ${err.message}\n`);
-      return 1;
+      return basisRefusal(err) ?? 1;
     }
   }
   if (flags.mode === 'close') {
@@ -3404,11 +3542,11 @@ async function runMain(argv) {
         const codeMap = { 'pending_ensemble:non_empty': 5, 'active-children': 6 };
         return codeMap[result.reason] ?? 1;
       }
-      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      process.stdout.write(`${JSON.stringify(withChecks(result, flags), null, 2)}\n`);
       return 0;
     } catch (err) {
       process.stderr.write(`✗ close-mode failed: ${err.message}\n`);
-      return 1;
+      return basisRefusal(err) ?? 1;
     }
   }
   // execute mode
@@ -3436,12 +3574,36 @@ async function runMain(argv) {
       };
       return codeMap[result.reason] ?? 1;
     }
-    process.stdout.write(`${JSON.stringify({ ok: true, landed: result.landed }, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify(withChecks({ ok: true, landed: result.landed, checks: result.checks }, flags), null, 2)}\n`);
     return 0;
   } catch (err) {
     process.stderr.write(`✗ execute-mode failed: ${err.message}\n`);
-    return 1;
+    return basisRefusal(err) ?? 1;
   }
+}
+
+// ADR-0074 Decision 5, item 2 (C1) — a first write whose basis moved: the
+// machine-readable refusal on standard output and its own exit, as state.mjs
+// gives it; null for any other error.
+// ADR-0074 Decision 5, item 2 (C1) — the result as printed: `basis_checked:
+// true` when the mode's first write compared the revision and digest given
+// (an older release ignores the flags and never prints it), and, given a
+// projection, `projection_checked`, true only where a commit's admission
+// compared it (a close and the staging-set gate commit nothing). Taken from
+// the write itself, never from the flags.
+function withChecks(result, flags) {
+  const { checks, ...rest } = result;
+  return {
+    ...rest,
+    ...(checks?.basis === true ? { basis_checked: true } : {}),
+    ...(flags['expect-projection'] !== undefined ? { projection_checked: checks?.projection === true } : {}),
+  };
+}
+
+function basisRefusal(err) {
+  if (!(err instanceof BasisMovedError)) return null;
+  process.stdout.write(`${JSON.stringify(err.detail)}\n`);
+  return BASIS_MOVED_EXIT;
 }
 
 // Run as a CLI only when this file is the entry point. scripts/lib/cli-entry.mjs

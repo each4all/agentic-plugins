@@ -196,7 +196,8 @@ describe('verb runbooks — Phase 2 (ADR-0063 D3)', () => {
     const block = bashBlocks(sel).find((b) => b.includes('awaiting-owner-clear'));
     ok(/--gate decide-conflict \\\n\s+"\$\{OP_ARGS\[@\]\}" \\\n\s+--resolution-file "\$TEXT_DIR\/resolution\.txt" --next-action "\$NEXT_ACTION" \\\n\s+"\$\{NEXT_STEP\[@\]\}" \|\| exit \$\?\n/.test(block),
       'one write records the decision, clears the gate and names the next step, and stops the block on failure');
-    ok(/^ {2}NEXT_STEP=\(--next-step-kind verb --next-step-verb compose --next-step-confidence HIGH\)$/m.test(block), 'outside the lifecycle the next step is compose');
+    // "$@": the checked next-step.json and its digest, when there is one (ADR-0074 Decision 5, item 2).
+    ok(/^ {2}NEXT_STEP=\(--next-step-kind verb --next-step-verb compose --next-step-confidence HIGH "\$@"\)$/m.test(block), 'outside the lifecycle the next step is compose');
     ok(/^ {2}NEXT_STEP=\(--clear-next-step true\)$/m.test(block), 'inside the lifecycle no next step');
     ok(!block.includes('state.mjs" append'), 'no separate write can publish the next step without the decision');
     ok(/ACTIVE="\$\(node "\$CLAUDE_PLUGIN_ROOT\/scripts\/state\.mjs" find-active/.test(block), 'the block resolves the workflow itself');

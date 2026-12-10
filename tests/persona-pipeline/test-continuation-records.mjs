@@ -285,7 +285,7 @@ for (const persona of personasFor('scripts/lib/continuation-records.mjs')) {
       ['set-terminal', (w) => S.setTerminal({ workflowPath: w, host: 'claude', terminalPhase: 'summary-complete', terminalMarker: false, nextStep: { kind: 'done', confidence: 'HIGH' } })],
       ['finish-verb', (w) => S.finishVerb({ workflowPath: w, host: 'claude', nextAction: 'n', nextStep: { kind: 'verb', verb: 'frame', confidence: 'LOW' }, env: {} })],
       ['finish-verb with an owner gate', (w) => S.finishVerb({ workflowPath: w, host: 'claude', nextAction: 'Owner: pick A or B', nextStep: { kind: 'owner-decision', confidence: 'HIGH' },
-        ownerGate: { gate: 'decide-conflict', anchor: 'ensemble-synthesis' }, env: {} })],
+        ownerGate: { gate: 'decide-conflict', anchor: 'ensemble-synthesis' }, env: {} }), undefined, 'owner-decision'],
       ['awaiting-owner-clear', async (w) => {
         await S.clearAwaitingOwner({ workflowPath: w, host: 'claude', gate: 'scope-routing', nextStep: { kind: 'done', confidence: 'HIGH' }, env: {} });
       }, (w) => S.setAwaitingOwner({ workflowPath: w, host: 'claude', gate: 'scope-routing', anchor: 'r' })],
@@ -293,7 +293,10 @@ for (const persona of personasFor('scripts/lib/continuation-records.mjs')) {
         await S.clearAwaitingOwner({ workflowPath: w, host: 'claude', gate: 'scope-routing', clearNextStep: true, env: {} });
       }, (w) => S.setAwaitingOwner({ workflowPath: w, host: 'claude', gate: 'scope-routing', anchor: 'r' })],
     ];
-    for (const [name, write, setup] of writers) {
+    // A writer that records a detail of its own (C1: finish-verb's owner-gate
+    // form, its next step taking no arguments) replaces the companions with
+    // its own, fresh, rather than leaving none.
+    for (const [name, write, setup, recordsOwn] of writers) {
       for (const docVersion of [1, 2]) {
         it(`${name} drops the companions (detail v${docVersion}), keeps every workflow-scoped record and moves the revision on`, async (t) => {
           const workflowPath = await workflow(t);
@@ -302,8 +305,16 @@ for (const persona of personasFor('scripts/lib/continuation-records.mjs')) {
           await put(workflowPath, ['next_step_session: "new"', `next_step_detail: ${scalar(detail({ v: docVersion }))}`, ...scoped]);
           await write(workflowPath);
           const lines = await frontLines(workflowPath);
-          ok(!lines.some((l) => l.startsWith('next_step_session:') || l.startsWith('next_step_detail:')), lines.join('\n'));
-          deepStrictEqual(lines.slice(-scoped.length), ['revision: 8', ...scoped.slice(1)]);
+          if (recordsOwn) {
+            ok(!lines.includes('next_step_session: "new"'), lines.join('\n'));
+            const r = await read(workflowPath);
+            const p = S.continuationProjection(r.frontmatter, r.body);
+            deepStrictEqual([p.next_step_detail.state, p.next_step_detail.doc.for.kind, p.next_step_detail.doc.args], ['fresh', recordsOwn, {}]);
+            deepStrictEqual(lines.filter((l) => !l.startsWith('next_step_detail:')).slice(-scoped.length), ['revision: 8', ...scoped.slice(1)]);
+          } else {
+            ok(!lines.some((l) => l.startsWith('next_step_session:') || l.startsWith('next_step_detail:')), lines.join('\n'));
+            deepStrictEqual(lines.slice(-scoped.length), ['revision: 8', ...scoped.slice(1)]);
+          }
         });
       }
     }

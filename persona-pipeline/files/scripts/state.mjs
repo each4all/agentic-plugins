@@ -59,7 +59,7 @@ import {
   lstat,
   link,
 } from 'node:fs/promises';
-import { closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, utimesSync } from 'node:fs';
+import { closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, basename, isAbsolute, resolve as resolvePath } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
@@ -145,6 +145,7 @@ import {
   REVISION_KEY,
   WITHIN_CONFIDENCES,
   WITHIN_DIRECTION_KEY,
+  DOCUMENT_MAX_BYTES,
   ContinuationRecordError,
   abandonClaim,
   claimIdFor,
@@ -155,10 +156,12 @@ import {
   takeClaim,
   currentNextStep,
   decodeDocument,
+  documentProblem,
   encodeDocument,
   grantInteractiveRounds,
   interactiveCapState,
   projectContinuation,
+  projectNextStep,
   projectRevision,
   sha256Hex,
   validateNextStepSession,
@@ -4951,6 +4954,16 @@ export async function appendPhase({
   // prepareChildOperation): the staging-set gate an autopilot commit records
   // is its operation's one write.
   childOperation,
+  // ADR-0074 Decision 5, item 2 (C1) — a write that publishes a next step
+  // (finish-verb's owner-gate and autopilot forms, the CLI's --next-step-*)
+  // records its detail (nextStepDetailPlan), a verb's or done's arguments
+  // from `nextStepDetail` (`{ args, rationale }`).
+  recordDetail = false,
+  nextStepDetail,
+  // ADR-0074 Decision 5, item 2 (C1) — `{ revision, digest }` the check
+  // before this first write read (firstWriteBasis): compared under the lock,
+  // before anything changes; moved is a refusal (BasisMovedError).
+  basis,
   // The step's environment: under an autopilot run, every write of a
   // workflow is held to the attempt mark (withFileLock, ADR-0068 Decision 5).
   env = process.env,
@@ -4959,6 +4972,7 @@ export async function appendPhase({
   validateHost(host);
   validateHookEvent(event);
   if (verb !== undefined) validateVerb(verb);
+  if (nextStepDetail !== undefined && !recordDetail) throw new Error('append takes a next step detail only where it records one');
   if (openOperation !== undefined && closeOperation) {
     throw new Error('a write opens its operation or closes it, not both');
   }
@@ -4977,7 +4991,11 @@ export async function appendPhase({
     throw new Error('a write that requires an open workflow opens, closes or joins no operation');
   }
   const nextStepWrite = resolveNextStepWrite(nextStep, clearNextStep);
+  const detailPlan = recordDetail ? nextStepDetailPlan(nextStepWrite, nextStepDetail) : null;
+  const expected = basisOf(basis);
   const gateFields = ownerGate === undefined ? null : resolveOwnerGateFields({ workflowPath, ownerGate, now });
+  // ADR-0074 Decision 6, item 5 — resolved before the lock (setTerminal's).
+  const adviceCheckout = detailPlan !== null ? sessionCheckout(workflowPath) : null;
   const operation = childOperation !== undefined
     ? await prepareChildOperation({ ...childOperation, workflowPath, host, env, now })
     : openOperation !== undefined || closeOperation
@@ -4989,6 +5007,7 @@ export async function appendPhase({
   return withOperation(operation, () => withFileLock(workflowPath, async (ownership) => {
     const text = await readFile(workflowPath, 'utf8');
     const { frontmatter, body } = parseWorkflowFile(text);
+    assertFirstWriteBasis(frontmatter, body, expected, workflowPath);
     if (requireOpen && frontmatter.terminal_marker === true && lifecycleEnded(frontmatter)) {
       throw new Error(
         `append: this workflow's lifecycle has ended (terminal_marker is set, current_phase ` +
@@ -5032,13 +5051,14 @@ export async function appendPhase({
     // starts unrecorded, with where its review attempts begin.
     if (verb === 'critique') beginCritiqueOutcome(frontmatter, newBody, { env, host, now });
 
-    await writeWorkflow(workflowPath, frontmatter, newBody, ownership, { nextStep: nextStepWrite !== null });
+    const detail = await nextStepDetailFlags(frontmatter, detailPlan, { host, checkout: adviceCheckout, now });
+    await writeWorkflow(workflowPath, frontmatter, newBody, ownership, { nextStep: nextStepWrite !== null, detail });
     // ADR-0067 Decision 8 — a gate set again over itself that names another
     // run, or none, retires the task file of the run it replaced.
     const retired = replacedRunId === null
       ? { retired: null, warning: null }
       : await retireConsensusTask(workflowPath, frontmatter.workflow_id, replacedRunId, ownership);
-    return { frontmatter, workflowPath, retired };
+    return { frontmatter, workflowPath, retired, basisChecked: expected !== null };
   }, { env, host, writer: writerOf(operation) }));
 }
 
@@ -6268,46 +6288,195 @@ export async function directionMark({
   }, { env, host, writer: LANE_WRITERS.plain });
 }
 
-// ADR-0074 Decision 6, item 5 — the session a verb's last write records for
-// its next step, `next_step_session`, with the `next_step_detail` that makes
-// it count (lib/continuation-records.mjs): the advice that holds for any
-// session, computed by the one advice function (lib/session-advice.mjs) from
-// the workflow's own facts, never from this session's conversation, tasks or
-// context reading. Written only when the advice is `either` and the detail
-// can describe the next step:
-// - the next step is commit. The detail records the arguments the proposed
-//   invocation needs (ADR-0074 Decision 5, item 2), and this write has none
-//   of them: a profile (compose --profile=code), a decide step's size and
-//   request, a request or a target for any verb (a refine of the findings a
-//   critique selected), a done step's rationale. Commit takes none, so its
-//   empty arguments are its whole record; for a verb they would claim that
-//   it needs none. The writer of the typed arguments extends this;
-// - no owner judgment is pending (an owner gate, or the next step
-//   owner-decision: the advice is `same`, never persisted);
-// - no peer run is pending (`pending_ensemble`): the record carries no
-//   session and cannot tell a task this session launched, so it only
-//   withholds the value;
-// - the workflow is not ready to archive: the advice would be `new` (a clean
-//   seam), and the workflow is archived at the turn's end, so no route
-//   resumes it; the projection's version 1 already leans fresh there;
-// - the workflow's branch is the one checked out in the checkout this command
-//   runs in (the resume route resumes the active workflow of the current
-//   branch), its HEAD and subject were read, each git call bounded, since it
-//   runs under the workflow's lock; and the detail encoded. The checkout
-//   itself is resolved before the lock (sessionCheckout), whose git calls
-//   are not bounded so tightly, as the terminal sidecar resolves its slot's
-//   (a --repo-root given included).
-// Anything else leaves the write without either key, as before this
-// release; a failure here never fails the write. The route a new session
-// follows is the persona's resume route, which re-enters the workflow and
-// presents its recorded next action with its arguments (ADR-0031 Decision
-// item 2).
+// ADR-0074 Decision 5, item 2 and Decision 6, item 5 — the companions a write
+// that publishes a next step records beside it: `next_step_detail` (the typed
+// arguments of the proposed invocation, a done step's rationale, the
+// publication digest that tells it fresh) and `next_step_session` (the advice
+// that holds for any session). The writes that record them (C1):
+// - finish-verb, in each of its forms (the interactive terminal write, an
+//   owner gate or an autopilot step, a verify request);
+// - append and awaiting-owner-clear when they write a next step.
+// verify-pass, the autopilot driver's, records none: continuation stops under
+// an autopilot run.
+// A detail is recorded whenever the next step's arguments are complete: a
+// next step that is not a verb or done takes none, so its `{}` is its whole
+// record; a verb or done takes them from the agent's file
+// (`next-step.json`, readNextStepDetailInput) and records none without it
+// (C2 then stops for the missing argument rather than claim a verb needs
+// none). The input is checked before the operation's first write
+// (`next-step-detail-check`, then the same bytes, `--next-step-detail-sha256`),
+// and the record is built in the write's final serialization (workflowText),
+// over the record as it reads back from the text written, every other change
+// of the write made first.
+//
+// The session is the one advice function's (lib/session-advice.mjs), from the
+// workflow's own facts, never from this session's conversation, tasks or
+// context reading; `either` is persisted, anything else is none (`session:
+// null` in the detail, no `next_step_session`):
+// - an owner judgment pending (an owner gate, or the next step
+//   owner-decision) needs this conversation: `same`, never persisted;
+// - a peer run pending (`pending_ensemble`): the record carries no session
+//   and cannot tell a task this session launched, so it withholds the value;
+// - the workflow ready to archive: the advice would be `new` (a clean seam),
+//   and the workflow is archived at the turn's end, so no route resumes it;
+// - the workflow's branch not the one checked out in the checkout this
+//   command runs in (the resume route resumes the active workflow of the
+//   current branch), or its HEAD and subject unread, each git call bounded,
+//   since it runs under the workflow's lock. The checkout itself is resolved
+//   before the lock (sessionCheckout), whose git calls are not bounded so
+//   tightly, as the terminal sidecar resolves its slot's.
+// A probe that fails drops the session only; the detail stays. The route a
+// new session follows is the persona's resume route, which re-enters the
+// workflow and presents its recorded next action with its arguments
+// (ADR-0031 Decision item 2).
 // Each git call of the probe above: it runs under the workflow's lock, where
 // a concurrent writer waits a few seconds at most; a local call takes
 // milliseconds.
 const NEXT_STEP_SESSION_GIT_TIMEOUT_MS = 1000;
 
-// The checkout recordNextStepSession probes, resolved before the workflow's
+/** The most bytes `next-step.json` may hold (read with the cap, before parsing). */
+export const NEXT_STEP_INPUT_MAX_BYTES = 16384;
+const NEXT_STEP_INPUT_MEMBERS = ['args', 'rationale'];
+
+/**
+ * The agent's `next-step.json` from its bytes: exactly `{"args": {...},
+ * "rationale": string | null}`, strict UTF-8 with no byte-order mark or NUL,
+ * at most NEXT_STEP_INPUT_MAX_BYTES. Throws with what is wrong; the arguments
+ * are held to the next step they describe by nextStepDetailInputProblem.
+ */
+export function parseNextStepDetailInput(bytes, label = 'next-step.json') {
+  if (!Buffer.isBuffer(bytes)) throw new Error(`${label} must be read as bytes`);
+  if (bytes.length > NEXT_STEP_INPUT_MAX_BYTES) throw new Error(`${label} is larger than ${NEXT_STEP_INPUT_MAX_BYTES} bytes`);
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new Error(`${label} is not UTF-8 text`);
+  }
+  if (text.startsWith('﻿')) throw new Error(`${label} starts with a byte-order mark`);
+  if (text.includes('\0')) throw new Error(`${label} holds a NUL byte`);
+  let doc;
+  try {
+    doc = JSON.parse(text);
+  } catch (err) {
+    throw new Error(`${label} is not JSON (${err.message})`);
+  }
+  if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) throw new Error(`${label} is not a JSON object`);
+  for (const k of Object.keys(doc)) {
+    if (!NEXT_STEP_INPUT_MEMBERS.includes(k)) throw new Error(`${label}: unknown member ${JSON.stringify(k)} (it holds args and rationale only)`);
+  }
+  for (const k of NEXT_STEP_INPUT_MEMBERS) {
+    if (!Object.hasOwn(doc, k)) throw new Error(`${label}: missing member ${JSON.stringify(k)}`);
+  }
+  if (doc.args === null || typeof doc.args !== 'object' || Array.isArray(doc.args)) throw new Error(`${label}: args is not a JSON object`);
+  if (doc.rationale !== null && typeof doc.rationale !== 'string') throw new Error(`${label}: rationale is not text or null`);
+  return { args: doc.args, rationale: doc.rationale };
+}
+
+/**
+ * Read `next-step.json` with the byte cap (one byte past it is read, so a
+ * larger file is told without reading it whole). Returns the parsed input and
+ * the sha256 of the bytes read.
+ */
+export function readNextStepDetailInput(path, label = '--next-step-detail-file') {
+  if (typeof path !== 'string' || path === '' || path === '-') throw new Error(`${label} names a file (standard input is refused)`);
+  let fd;
+  try {
+    fd = openSync(path, 'r');
+  } catch (err) {
+    throw new Error(`${label} ${path} cannot be read (${err.code ?? err.message})`);
+  }
+  let bytes;
+  try {
+    const buf = Buffer.alloc(NEXT_STEP_INPUT_MAX_BYTES + 1);
+    let n = 0;
+    for (;;) {
+      const got = readSync(fd, buf, n, buf.length - n, null);
+      if (got === 0) break;
+      n += got;
+      if (n === buf.length) break;
+    }
+    bytes = buf.subarray(0, n);
+  } finally {
+    closeSync(fd);
+  }
+  const input = parseNextStepDetailInput(bytes, `${label} ${path}`);
+  return { input, sha256: createHash('sha256').update(bytes).digest('hex') };
+}
+
+// The next step a write records, as the detail's `for` spells it.
+function nextStepFor(nextStep) {
+  return {
+    kind: nextStep?.kind,
+    verb: nextStep?.kind === 'verb' ? (nextStep.verb ?? null) : null,
+    confidence: nextStep?.confidence,
+  };
+}
+
+/**
+ * Why the input cannot be the detail of the next step `nextStep` (`{ kind,
+ * verb?, confidence }`), or null: the rules a reader holds the detail to
+ * (lib/continuation-records.mjs: the arguments by verb, from the persona's
+ * declared profiles; the rationale for done only), checked on the document
+ * the write would record.
+ */
+export function nextStepDetailInputProblem(input, nextStep) {
+  const doc = {
+    v: CONTINUATION_VERSION,
+    published_digest: '0'.repeat(64),
+    for: nextStepFor(nextStep),
+    session: null,
+    recorded_at: '2000-01-01T00:00:00Z',
+    args: input?.args,
+    rationale: input?.rationale,
+  };
+  let problem;
+  try {
+    problem = documentProblem(NEXT_STEP_DETAIL_KEY, doc, { verbProfiles: personaVerbProfiles() });
+  } catch (err) {
+    problem = err.message;
+  }
+  return problem === null ? null : `the next step's arguments do not fit ${nextStep?.kind}${nextStep?.kind === 'verb' ? ` ${nextStep.verb}` : ''}: ${problem}`;
+}
+
+/**
+ * The input a write takes from the CLI: the file, held to the sha256 of the
+ * bytes the check before the operation's first write read
+ * (`next-step-detail-check`), so a file changed since is refused before the
+ * lock. Undefined when no file is named.
+ */
+export function cliNextStepDetail(flags) {
+  const file = flags['next-step-detail-file'];
+  const sha = flags['next-step-detail-sha256'];
+  if (file === undefined && sha === undefined) return undefined;
+  if (file === undefined || sha === undefined) {
+    throw new Error('--next-step-detail-file and --next-step-detail-sha256 go together: run next-step-detail-check first, and pass the digest it printed');
+  }
+  if (!/^[0-9a-f]{64}$/.test(sha)) throw new Error('--next-step-detail-sha256 is not a sha256 digest');
+  const { input, sha256 } = readNextStepDetailInput(file);
+  if (sha256 !== sha) {
+    throw new Error(`--next-step-detail-file ${file} changed since next-step-detail-check read it; nothing was written. Check it again`);
+  }
+  return input;
+}
+
+// What a write that records the next step `write` (resolveNextStepWrite's
+// keys) records as its detail: `{ args, rationale }`, or null for none.
+// Throws, before the lock, when the input does not fit the next step.
+function nextStepDetailPlan(write, input) {
+  if (write === null || !('next_step_kind' in write)) {
+    if (input !== undefined) throw new Error('a next step detail goes with a next step the write records (--next-step-kind)');
+    return null;
+  }
+  const next = { kind: write.next_step_kind, verb: write.next_step_verb, confidence: write.next_step_confidence };
+  const takesInput = next.kind === 'verb' || next.kind === 'done';
+  if (input === undefined) return takesInput ? null : { args: {}, rationale: null };
+  const problem = nextStepDetailInputProblem(input, next);
+  if (problem !== null) throw new Error(`${problem}; nothing was written`);
+  return { args: input.args, rationale: input.rationale };
+}
+
+// The checkout the session probe runs in, resolved before the workflow's
 // lock: the one the command runs in, as commandCheckout tells it from the
 // state root that holds the workflow, the checkout whose slot the sidecar
 // writes; null when it cannot be told.
@@ -6323,44 +6492,179 @@ function sessionCheckout(workflowPath) {
   }
 }
 
-async function recordNextStepSession(frontmatter, body, { host, checkout: repoRoot, now }) {
+// The session the detail records, under the lock, on the record as the write
+// leaves it: `either`, or null (the rules above). Never throws.
+async function nextStepSessionAdvice(frontmatter, { host, checkout: repoRoot }) {
   try {
-    if (frontmatter.next_step_kind !== 'commit') return;
-    if (Array.isArray(frontmatter.pending_ensemble) && frontmatter.pending_ensemble.length > 0) return;
-    if (typeof repoRoot !== 'string' || repoRoot === '') return;
+    if (Array.isArray(frontmatter.pending_ensemble) && frontmatter.pending_ensemble.length > 0) return null;
+    if (typeof repoRoot !== 'string' || repoRoot === '') return null;
     // Lazy, as setTerminal's sidecar import: session-handoff.mjs imports this
     // module.
     const { workflowArchiveGate } = await import('./session-handoff.mjs');
     const gate = workflowArchiveGate(repoRoot, frontmatter, { timeoutMs: NEXT_STEP_SESSION_GIT_TIMEOUT_MS });
-    if (!gate.probed) return;
+    if (!gate.probed) return null;
+    const needsConversation = frontmatter.awaiting_owner_gate ? `the owner gate ${frontmatter.awaiting_owner_gate}`
+      : frontmatter.next_step_kind === 'owner-decision' ? 'the owner decision the next step names' : null;
     const advice = sessionAdvice({
       host,
       checkout: repoRoot,
       command: `${commandPrefix()}resume`,
       resumes: frontmatter.workflow_id,
-      // Rule 1, should a later writer record past the commit-only check above.
-      needsConversation: frontmatter.awaiting_owner_gate ? `the owner gate ${frontmatter.awaiting_owner_gate}` : null,
+      needsConversation,
       cleanSeam: gate.archiveGate === 'ready_to_archive' ? 'ready-to-archive' : null,
     });
-    if (!advice.persistable || advice.session !== 'either') return;
-    // The digest of the record as it reads back from the text this write
-    // gives (publicationDigest), so a reader of the written file computes it.
-    const read = parseWorkflowFile(assembleWorkflowFile(frontmatter, body));
-    const detail = encodeDocument(NEXT_STEP_DETAIL_KEY, {
-      v: CONTINUATION_VERSION,
-      published_digest: publicationDigest(read.frontmatter, read.body),
-      for: currentNextStep(read.frontmatter),
-      session: advice.session,
-      recorded_at: isoUtc(now),
-      args: {},
-      rationale: null,
-    }, { verbProfiles: personaVerbProfiles() });
-    frontmatter[NEXT_STEP_SESSION_KEY] = advice.session;
-    frontmatter[NEXT_STEP_DETAIL_KEY] = detail;
+    return advice.persistable && advice.session === 'either' ? 'either' : null;
   } catch {
-    delete frontmatter[NEXT_STEP_SESSION_KEY];
-    delete frontmatter[NEXT_STEP_DETAIL_KEY];
+    return null;
   }
+}
+
+// The flags a write passes workflowText to record the detail `plan`
+// (nextStepDetailPlan), with the session probed now; null when none.
+async function nextStepDetailFlags(frontmatter, plan, { host, checkout, now }) {
+  if (plan === null) return null;
+  const session = await nextStepSessionAdvice(frontmatter, { host, checkout });
+  return { ...plan, session, now };
+}
+
+// workflowText's last change before the text is assembled: the companions of
+// the next step the record holds, over the record as it reads back from the
+// text this write gives (publicationDigest), so a reader of the written file
+// computes the same digest. An encoding failure fails the write.
+function recordNextStepDetail(frontmatter, body, { args, rationale, session, now }) {
+  delete frontmatter[NEXT_STEP_SESSION_KEY];
+  delete frontmatter[NEXT_STEP_DETAIL_KEY];
+  const read = parseWorkflowFile(assembleWorkflowFile(frontmatter, body));
+  const next = currentNextStep(read.frontmatter);
+  if (next === null) throw new Error('a next step detail is recorded with the next step it describes; nothing was written');
+  frontmatter[NEXT_STEP_DETAIL_KEY] = encodeDocument(NEXT_STEP_DETAIL_KEY, {
+    v: CONTINUATION_VERSION,
+    published_digest: publicationDigest(read.frontmatter, read.body),
+    for: next,
+    session,
+    recorded_at: isoUtc(now),
+    args,
+    rationale,
+  }, { verbProfiles: personaVerbProfiles() });
+  if (session !== null) frontmatter[NEXT_STEP_SESSION_KEY] = session;
+}
+
+// A write that records a detail keeps the frontmatter within what an entry
+// brief reads, less a claim's room (a claim document at its largest), so the
+// claim the next step takes still lands (B2, C2-F6).
+function assertDetailFrontmatterBound(text) {
+  const end = text.indexOf('\n---\n', 4);
+  const fmBytes = end < 0 ? Infinity : Buffer.byteLength(text.slice(0, end + 5), 'utf8');
+  const bound = FRONTMATTER_READ_MAX_BYTES - DOCUMENT_MAX_BYTES;
+  if (fmBytes > bound) {
+    throw new Error(`the next step's detail would carry the frontmatter past ${bound} bytes (an entry brief reads ${FRONTMATTER_READ_MAX_BYTES}, less a claim's room); nothing was written`);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// ADR-0074 Decision 5, item 2 (C1) — the first write's compare-and-swap. A
+// continued step's first write is given the revision and the publication
+// digest the check before it read (C2's continue-check; the claim's take
+// returns the revision its own write gave, and leaves the digest, which no
+// continuation record moves, as the check read it), and compares both with
+// the record under the workflow's lock, before anything changes: either moved
+// is a refusal, `basis-moved`, with nothing written (the workflow's bytes as
+// they were; an operation the write prepared is withdrawn by its failure
+// handler). Both or neither: one alone is refused before the lock. The
+// writers that take it: append (a continued verb's Phase 0),
+// awaiting-owner-clear, archive, Phase 7's execute (inside beginCommit, the
+// commit's first write) and close. A caller tells this release's writer from
+// an older one, which ignores flags it does not know, by `basis_checked` in
+// the result; on a refusal (exit 11) it releases its claim stopped and runs
+// the check again (W1, W2).
+export const BASIS_MOVED_EXIT = 11;
+
+export class BasisMovedError extends Error {
+  constructor({ revisionRead, revisionNow, digestMoved, workflowPath, reason = null }) {
+    const what = reason === 'projection-moved' ? 'the commit the plan projected is not the one the tree gives now (its staging set or the content of a path in it changed)'
+      : reason === 'projection-unavailable' ? 'the tree gives no projection to compare with the one the plan printed (a git failure, or a path flagged assume-unchanged or skip-worktree)'
+      : reason !== null ? `the workflow is gone from ${workflowPath} (${reason})`
+      : `the workflow changed since the check read it (${revisionNow !== revisionRead ? `revision ${revisionNow}, not ${revisionRead}` : 'its publication digest moved'})`;
+    super(`${what}; nothing was written. Release the claim stopped, and run the check again (ADR-0074 Decision 5, item 2)`);
+    this.name = 'BasisMovedError';
+    this.detail = { refused: 'basis-moved', revision_read: revisionRead, revision_now: revisionNow, digest_moved: digestMoved, workflow_path: workflowPath ?? null, ...(reason !== null ? { reason } : {}) };
+  }
+}
+
+/**
+ * The basis a first write compares, from its two halves: null when neither is
+ * given; throws when one is missing or malformed. `revision` is a whole number
+ * (a record that never had one reads 0), `digest` a sha256.
+ */
+export function firstWriteBasis(revision, digest) {
+  if (revision === undefined && digest === undefined) return null;
+  if (revision === undefined || digest === undefined) {
+    throw new Error('the expected revision and publication digest go together (--expect-revision and --expect-digest); nothing was written');
+  }
+  if (!Number.isSafeInteger(revision) || revision < 0) throw new Error(`the expected revision is a whole number of zero or more (got ${JSON.stringify(revision)}); nothing was written`);
+  if (typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest)) throw new Error('the expected publication digest is not a sha256 digest; nothing was written');
+  return { revision, digest };
+}
+
+// The JS API's `basis` (`{ revision, digest }`, or undefined), held to
+// firstWriteBasis.
+function basisOf(basis) {
+  if (basis === undefined || basis === null) return null;
+  return firstWriteBasis(basis.revision, basis.digest);
+}
+
+/** Under the lock, before anything changes: throws BasisMovedError when the record moved. */
+export function assertFirstWriteBasis(frontmatter, body, expected, workflowPath) {
+  if (expected === null || expected === undefined) return;
+  const revisionNow = projectRevision(frontmatter);
+  let digestNow = null;
+  try { digestNow = publicationDigest(frontmatter, body); } catch { digestNow = null; }
+  const digestMoved = digestNow !== expected.digest;
+  if (revisionNow !== expected.revision || digestMoved) {
+    throw new BasisMovedError({ revisionRead: expected.revision, revisionNow, digestMoved, workflowPath });
+  }
+}
+
+// The CLI's --expect-revision and --expect-digest, or undefined for neither.
+export function cliFirstWriteBasis(flags) {
+  const rev = flags['expect-revision'];
+  const digest = flags['expect-digest'];
+  if (rev === undefined && digest === undefined) return undefined;
+  if (rev !== undefined && !/^(0|[1-9]\d{0,15})$/.test(rev)) throw new Error(`--expect-revision is a whole number of zero or more (got '${rev}'); nothing was written`);
+  return firstWriteBasis(rev === undefined ? undefined : Number(rev), digest);
+}
+
+/**
+ * ADR-0074 Decision 5, item 2 (C1, owner decision O1) — the commit's own
+ * basis: the staging set and the tree a commit of it would leave
+ * (lib/change-identity.mjs projectedTree, which stages as Phase 7 stages),
+ * as one digest. Phase 7's plan prints it (`projected`), and its execute,
+ * given it (`--expect-projection`), compares it inside beginCommit's lock,
+ * the commit's first write: an edit to a path already in the plan, or a
+ * staging set that changed, is refused before anything is written. `{
+ * projected, reason }`: projected null, with why, where no tree can be
+ * projected (another repository selected, a path flagged assume-unchanged or
+ * skip-worktree, a git failure).
+ */
+export function commitProjection(repoRoot, paths) {
+  const set = [...new Set(paths)].sort();
+  const { tree, reason } = projectedTree(repoRoot, set);
+  if (tree === null) return { projected: null, reason };
+  return { projected: sha256Hex(canonicalJson({ v: 1, staging_set: set, tree })), reason: null };
+}
+
+/**
+ * ADR-0074 Decision 5, item 3 (C1) — the reason a no-change close carries to
+ * `done --no-commit`: the rationale of a fresh detail of the current `done`
+ * next step, read under the close's lock before its write, or null. A detail
+ * a later write left stale is no reason: the close is then the owner's to
+ * explain.
+ */
+export function freshCloseReason(frontmatter, body) {
+  let digest = null;
+  try { digest = publicationDigest(frontmatter, body); } catch { return null; }
+  const { detail } = projectNextStep(frontmatter, { digest, verbProfiles: personaVerbProfiles() });
+  return detail.state === 'fresh' && detail.doc.for.kind === 'done' ? detail.doc.rationale : null;
 }
 
 /**
@@ -6412,16 +6716,28 @@ export async function setTerminal({
   // N4 — or a point of the commit's operation (`{ point, kind }`,
   // prepareChildOperation): Phase 7's close opens it here, its first write.
   childOperation,
-  // ADR-0074 Decision 6, item 5 — finish-verb's interactive verb form: the
-  // write records, beside the next step it writes, the session advice that
-  // holds for any session (recordNextStepSession).
-  recordSession = false,
+  // ADR-0074 Decision 5, item 2 and Decision 6, item 5 (C1) — finish-verb's
+  // interactive verb form: the write records, beside the next step it
+  // writes, its detail and the session advice that holds for any session
+  // (nextStepDetailPlan), the arguments of a verb or done from
+  // `nextStepDetail` (`{ args, rationale }`, next-step.json).
+  recordDetail = false,
+  nextStepDetail,
+  // ADR-0074 Decision 5, item 2 (C1) — `{ revision, digest }` the check
+  // before this first write read (firstWriteBasis): compared under the lock,
+  // before anything changes; moved is a refusal (BasisMovedError).
+  basis,
+  // ADR-0074 Decision 5, item 3 (C1) — Phase 7's close: the close reason read
+  // under this write's lock, before it changes the record (freshCloseReason),
+  // returned as `closeReason`.
+  readCloseReason = false,
 }) {
   validateHost(host);
   validateHookEvent(event);
   if (operationDir !== undefined && childOperation !== undefined) {
     throw new Error('setTerminal takes an operation directory or a child operation, not both');
   }
+  if (nextStepDetail !== undefined && !recordDetail) throw new Error('setTerminal takes a next step detail only where it records one');
   if (!terminalPhases().has(terminalPhase)) {
     const allowed = [...terminalPhases()].join(', ');
     throw new Error(
@@ -6436,16 +6752,20 @@ export async function setTerminal({
     );
   }
   const nextStepWrite = resolveNextStepWrite(nextStep, false);
+  const detailPlan = recordDetail ? nextStepDetailPlan(nextStepWrite, nextStepDetail) : null;
+  const expected = basisOf(basis);
   const operation = childOperation !== undefined
     ? await prepareChildOperation({ ...childOperation, workflowPath, host, env, now })
     : await prepareOperation({ point: 'close', operationDir, workflowPath, host, env, now });
   // ADR-0074 Decision 6, item 5 — the checkout the advice probes, resolved
   // here, before the lock: its git calls may take longer than a writer
   // waiting for the lock allows.
-  const adviceCheckout = recordSession ? (checkout ?? sessionCheckout(workflowPath)) : null;
+  const adviceCheckout = detailPlan !== null ? (checkout ?? sessionCheckout(workflowPath)) : null;
   const result = await withOperation(operation, () => withFileLock(workflowPath, async (ownership) => {
     const text = await readFile(workflowPath, 'utf8');
     const { frontmatter, body } = parseWorkflowFile(text);
+    assertFirstWriteBasis(frontmatter, body, expected, workflowPath);
+    const closeReasonRead = readCloseReason ? freshCloseReason(frontmatter, body) : undefined;
     const nowIso = isoUtc(now);
     operation.inLock(frontmatter);
     const held = holdAware ? holdKeepsOpenOf(workflowPath, frontmatter) : null;
@@ -6468,13 +6788,11 @@ export async function setTerminal({
       ...(frontmatter.host_history ?? []),
       { host, at: nowIso, event },
     ];
-    // Last, over the record as this write leaves it: the detail's digest is
-    // of the whole write.
-    if (recordSession && nextStepWrite !== null && 'next_step_kind' in nextStepWrite) {
-      await recordNextStepSession(frontmatter, body, { host, checkout: adviceCheckout, now });
-    }
-    await writeWorkflow(workflowPath, frontmatter, body, ownership, { nextStep: nextStepWrite !== null });
-    return { frontmatter, workflowPath, held };
+    // The session probed on the record as this write leaves it; the detail
+    // itself is built in the final serialization (workflowText).
+    const detail = await nextStepDetailFlags(frontmatter, detailPlan, { host, checkout: adviceCheckout, now });
+    await writeWorkflow(workflowPath, frontmatter, body, ownership, { nextStep: nextStepWrite !== null, detail });
+    return { frontmatter, workflowPath, held, basisChecked: expected !== null, closeReason: closeReasonRead };
   }, { env, host, writer: writerOf(operation) }));
   // ADR-0031 amendment (decisions 1, 2, 3, 6) / ADR-0043 §2 — fire the
   // activation sidecar AFTER the terminal mutation succeeded AND the file lock
@@ -7345,10 +7663,19 @@ export async function clearAwaitingOwner({
   operationDir,
   openOperation,
   closeOperation = false,
+  // ADR-0074 Decision 5, item 2 (C1) — the next step the clear writes
+  // carries its detail (nextStepDetailPlan), a verb's or done's arguments
+  // from `nextStepDetail` (`{ args, rationale }`); and `{ revision, digest
+  // }`, the basis the check before this first write read, compared under the
+  // lock before anything changes (BasisMovedError).
+  recordDetail = false,
+  nextStepDetail,
+  basis,
   env = process.env,
   now = new Date(),
 }) {
   validateHost(host);
+  if (nextStepDetail !== undefined && !recordDetail) throw new Error('awaiting-owner-clear takes a next step detail only where it records one');
   if ((openOperation !== undefined || closeOperation) && (operationDir === undefined || operationDir === '')) {
     throw new Error('a clear opens or closes its operation in an operation directory: --open-operation and --close-operation take --operation-dir');
   }
@@ -7356,6 +7683,8 @@ export async function clearAwaitingOwner({
     throw new Error('a clear opens its operation or closes it, not both');
   }
   const nextStepWrite = resolveNextStepWrite(nextStep, clearNextStep);
+  const detailPlan = recordDetail ? nextStepDetailPlan(nextStepWrite, nextStepDetail) : null;
+  const expected = basisOf(basis);
   if (resolution !== undefined && (typeof resolution !== 'string' || resolution.trim().length === 0)) {
     throw new Error('resolution must be non-empty text when given');
   }
@@ -7395,9 +7724,12 @@ export async function clearAwaitingOwner({
       point: openOperation !== undefined ? 'open' : closeOperation ? 'close' : 'carry', kind: openOperation, operationDir, workflowPath, host, env, now,
     })
     : await prepareChildOperation({ point: 'once', kind: 'gate', workflowPath, host, env, now });
+  // ADR-0074 Decision 6, item 5 — resolved before the lock (setTerminal's).
+  const adviceCheckout = detailPlan !== null ? sessionCheckout(workflowPath) : null;
   return withOperation(operation, () => withFileLock(workflowPath, async (ownership) => {
     const text = await readFile(workflowPath, 'utf8');
     const { frontmatter, body } = parseWorkflowFile(text);
+    assertFirstWriteBasis(frontmatter, body, expected, workflowPath);
     const current = frontmatter.awaiting_owner_gate;
     if (current === undefined) {
       throw new Error(`no owner gate is set on this workflow (asked to clear ${gate})`);
@@ -7469,11 +7801,12 @@ export async function clearAwaitingOwner({
       ...(frontmatter.host_history ?? []),
       { host, at: nowIso, event: 'updated' },
     ];
-    await writeWorkflow(workflowPath, frontmatter, appendToBody(body, note), ownership, { nextStep: nextStepWrite !== null });
+    const detail = await nextStepDetailFlags(frontmatter, detailPlan, { host, checkout: adviceCheckout, now });
+    await writeWorkflow(workflowPath, frontmatter, appendToBody(body, note), ownership, { nextStep: nextStepWrite !== null, detail });
     const retired = runId === undefined
       ? { retired: null, warning: null }
       : await retireConsensusTask(workflowPath, frontmatter.workflow_id, runId, ownership);
-    return { frontmatter, workflowPath, retired };
+    return { frontmatter, workflowPath, retired, basisChecked: expected !== null };
   }, { env, host, writer: writerOf(operation) }));
 }
 
@@ -8463,6 +8796,10 @@ export async function finishVerb({
   // takes: `{ runId, attemptKey?, attemptType? }` (the finalize's RUN_ID, or
   // '' with its TEXT_DIR and ATTEMPT_TYPE).
   stagedTarget,
+  // ADR-0074 Decision 5, item 2 (C1) — the next step's arguments
+  // (`{ args, rationale }`, next-step.json), recorded in its detail by
+  // whichever form this last write takes.
+  nextStepDetail,
 }) {
   if (nextStep === undefined || nextStep === null) {
     throw new Error('finish-verb records the next step: the kind and the confidence are required (ADR-0063 D6)');
@@ -8478,7 +8815,7 @@ export async function finishVerb({
     }
     const critiqueOutcome = await critiqueOutcomeInput(workflowPath, await outcomeArguments(workflowPath, operationDir, { critiqueFindingsBytes, settledRunId, settledAttemptId, stagedTarget }));
     await assertCritiqueCap({ workflowPath, host, nextStep, verifyRequest, env });
-    const result = await recordVerifyRequest({ workflowPath, host, nextAction, nextStep, input: verifyRequest, env, cwd, now, operationDir, countCritique: true, critiqueOutcome });
+    const result = await recordVerifyRequest({ workflowPath, host, nextAction, nextStep, input: verifyRequest, env, cwd, now, operationDir, countCritique: true, critiqueOutcome, recordDetail: true, nextStepDetail });
     return { ...result, mode: 'autopilot', terminal: false };
   }
   if (verifyRequest !== undefined) {
@@ -8506,7 +8843,7 @@ export async function finishVerb({
     const result = await appendPhase({
       workflowPath, host, nextAction, nextStep, ownerGate,
       clearTerminalMarker: true, dropVerifyRequest: true, countCritique: true, critiqueOutcome, event: 'updated', env, now,
-      operationDir, closeOperation: Boolean(operationDir),
+      operationDir, closeOperation: Boolean(operationDir), recordDetail: true, nextStepDetail,
     });
     return { ...result, mode: autopilot ? 'autopilot' : 'interactive', terminal: false };
   }
@@ -8531,7 +8868,8 @@ export async function finishVerb({
     emitHandoff,
     holdAware: true,
     operationDir,
-    recordSession: true,
+    recordDetail: true,
+    nextStepDetail,
   });
   if (result.held !== null) return { ...result, mode: 'interactive', terminal: false };
   const { held: _none, ...closed } = result;
@@ -8909,7 +9247,12 @@ async function admitWrite(workflowPath, { env, host }) {
 function workflowText(frontmatter, body, ownership, flags) {
   if (ownership?.held) markAttempt(frontmatter, ownership.held, flags);
   if (flags?.keepRevision !== true) bumpRevision(frontmatter);
-  return assembleWorkflowFile(frontmatter, body);
+  // ADR-0074 Decision 5, item 2 (C1) — the next step's detail, last: over the
+  // body and every field as this write leaves them (recordNextStepDetail).
+  if (flags?.detail) recordNextStepDetail(frontmatter, body, flags.detail);
+  const text = assembleWorkflowFile(frontmatter, body);
+  if (flags?.detail) assertDetailFrontmatterBound(text);
+  return text;
 }
 
 /**
@@ -9121,9 +9464,15 @@ export async function recordVerifyRequest({
   countCritique = false,
   // finish-verb's (ADR-0072 groundwork), as appendPhase's.
   critiqueOutcome,
+  // finish-verb's (ADR-0074 Decision 5, item 2, C1): the verify next step's
+  // detail, its arguments `{}` (nextStepDetailPlan).
+  recordDetail = false,
+  nextStepDetail,
 }) {
   validateHost(host);
   const { fields, parsed } = verifyRequestInput(nextStep, input);
+  const detailPlan = recordDetail ? nextStepDetailPlan(fields, nextStepDetail) : null;
+  const adviceCheckout = detailPlan !== null ? sessionCheckout(workflowPath) : null;
   const operation = await prepareOperation({ point: 'close', operationDir, workflowPath, host, env, now });
   return withOperation(operation, () => withFileLock(workflowPath, async (ownership) => {
     const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
@@ -9156,8 +9505,9 @@ export async function recordVerifyRequest({
       await assertCapFindings(workflowPath, frontmatter, body, { env, host, nextStep, verifyRequest: parsed, input: critiqueOutcome });
     }
     historyUpdated(frontmatter, host, isoUtc(now));
+    const detail = await nextStepDetailFlags(frontmatter, detailPlan, { host, checkout: adviceCheckout, now });
     // The record is checked whole, the mark it moves on included.
-    const text = workflowText(frontmatter, body, ownership, { request: true, since });
+    const text = workflowText(frontmatter, body, ownership, { request: true, since, detail });
     validateSchema14Fields(frontmatter);
     await atomicWrite(workflowPath, text, ownership);
     return { frontmatter, workflowPath, request: frontmatter.verify_request, retried: unchanged };
@@ -9595,9 +9945,32 @@ export async function clearParentWritebackMarker({
  * the half-committed workflow and notes its commit on the parent. Phase 7's
  * own terminal write, after every post-commit gate, turns it back on.
  */
-export async function beginCommit({ workflowPath, host, env = process.env, now = new Date() }) {
+export async function beginCommit({
+  workflowPath, host, env = process.env, now = new Date(),
+  // ADR-0074 Decision 5, item 2 (C1) — `{ revision, digest }` the check
+  // before the commit read, and `{ repoRoot, paths, expected }`, the
+  // projection Phase 7's plan printed for the staging set this execute
+  // commits (commitProjection, taken just before the lock): both compared
+  // under this write's lock, before anything changes, so a write landing
+  // while the commit waits for the lock, or an edit since the plan, is
+  // refused, with the workflow, the index and HEAD as they were
+  // (BasisMovedError). An edit to the tree after the projection is taken,
+  // while the commit waits for the lock or its loop stages, is not caught:
+  // no lock holds the tree (a known limit, ADR-0074 history of 2026-12-10).
+  basis,
+  projection,
+}) {
   requireCapability('commit_surface', 'beginCommit');
   validateHost(host);
+  const expected = basisOf(basis);
+  if (projection !== undefined && (typeof projection?.expected !== 'string' || !/^[0-9a-f]{64}$/.test(projection.expected))) {
+    throw new Error('the expected commit projection is not a sha256 digest (--expect-projection); nothing was written');
+  }
+  // The projection the tree gives now, taken before the lock (it stages the
+  // set into a temporary index, which can take long, and the lock guards the
+  // workflow, not the tree) and before the operation is prepared; compared
+  // under the lock, after the basis.
+  const projected = projection === undefined ? undefined : commitProjection(projection.repoRoot, projection.paths);
   // ADR-0068 Decision 2, item 7 (N4) — the commit's first write opens its
   // operation, which runs through the archive and the parent note after it
   // (closeArchivedCommit), or ends where the commit stops (endChildOperation).
@@ -9607,6 +9980,13 @@ export async function beginCommit({ workflowPath, host, env = process.env, now =
   return withOperation(operation, () => withFileLock(workflowPath, async (ownership) => {
     const text = await readFile(workflowPath, 'utf8');
     const { frontmatter, body } = parseWorkflowFile(text);
+    assertFirstWriteBasis(frontmatter, body, expected, workflowPath);
+    if (projected !== undefined && projected.projected !== projection.expected) {
+      throw new BasisMovedError({
+        revisionRead: expected?.revision ?? null, revisionNow: projectRevision(frontmatter), digestMoved: false, workflowPath,
+        reason: projected.projected === null ? 'projection-unavailable' : 'projection-moved',
+      });
+    }
     const nowIso = isoUtc(now);
     operation.inLock(frontmatter);
     frontmatter.current_phase = 'phase-7-commit';
@@ -9617,7 +9997,7 @@ export async function beginCommit({ workflowPath, host, env = process.env, now =
       { host, at: nowIso, event: 'updated' },
     ];
     await writeWorkflow(workflowPath, frontmatter, body, ownership);
-    return { frontmatter, workflowPath, operation: operation.id };
+    return { frontmatter, workflowPath, operation: operation.id, basisChecked: expected !== null, projectionChecked: projection !== undefined };
   }, { env, host, writer: writerOf(operation) }));
 }
 
@@ -9854,22 +10234,41 @@ export async function archiveWorkflow({
   // (LANE_WRITERS): `operation` when the call above steps one, else `plain`,
   // so an archive of a held lane's child outside any operation is refused.
   writer = LANE_WRITERS.plain,
+  // ADR-0074 Decision 5, item 2 (C1) — `{ revision, digest }` the check
+  // before this first write read (a continued no-change close): compared on
+  // the locked source before the gate recheck, the operation's step, the
+  // mark-only write or the destination; moved is a refusal (BasisMovedError).
+  // A source gone is a refusal too, never a quiet no-op: the step the check
+  // chose has nothing left to act on. An empty archive directory made before
+  // the lock may remain.
+  basis,
 }) {
   validateHost(host);
   if (!repoRoot && !archiveDirectory) {
     throw new Error('archiveWorkflow: repoRoot or archiveDirectory is required');
   }
+  const expected = basisOf(basis);
+  const goneWithBasis = (reason) => new BasisMovedError({ revisionRead: expected.revision, revisionNow: null, digestMoved: true, workflowPath, reason });
   if (closeOperationKind !== undefined && onceOperationKind !== undefined) {
     throw new Error('archiveWorkflow: an archive closes an operation or is one, not both');
   }
   if (closeOperationKind !== undefined || onceOperationKind !== undefined) {
     // A source already gone is no write: no operation is opened for it.
     if (onceOperationKind !== undefined && !(await pathStat(workflowPath))) {
+      if (expected !== null) throw goneWithBasis('source-missing');
       return { archived: false, reason: 'source-missing', workflowPath };
     }
-    const operation = await prepareChildOperation(closeOperationKind !== undefined
-      ? { point: 'close', kind: closeOperationKind, id: closeOperationId, workflowPath, host, env, now }
-      : { point: 'once', kind: onceOperationKind, workflowPath, host, env, now });
+    let operation;
+    try {
+      operation = await prepareChildOperation(closeOperationKind !== undefined
+        ? { point: 'close', kind: closeOperationKind, id: closeOperationId, workflowPath, host, env, now }
+        : { point: 'once', kind: onceOperationKind, workflowPath, host, env, now });
+    } catch (err) {
+      // ADR-0074 Decision 5, item 2 (C1) — a source gone before the
+      // operation's read is the basis's refusal too, never a bare ENOENT.
+      if (expected !== null && err?.code === 'ENOENT') throw goneWithBasis('source-missing');
+      throw err;
+    }
     // The operation the caller names ends here or the archive does not run:
     // gone (cleared, and a later first write took its entry away), it is no
     // longer the caller's to end, and an archive outside it could ride
@@ -9882,7 +10281,7 @@ export async function archiveWorkflow({
     let result;
     try {
       result = await archiveWorkflow({
-        workflowPath, host, repoRoot, archiveDirectory, recheck, now, env, inLock: operation.inLock, writer: writerOf(operation),
+        workflowPath, host, repoRoot, archiveDirectory, recheck, now, env, inLock: operation.inLock, writer: writerOf(operation), basis: expected ?? undefined,
       });
     } catch (err) {
       await operation.after(false);
@@ -9920,6 +10319,7 @@ export async function archiveWorkflow({
   return withCreationLocks(sourceStorage, async () => {
     const sourceStat = await pathStat(workflowPath);
     if (!sourceStat) {
+      if (expected !== null) throw goneWithBasis('source-missing');
       return { archived: false, reason: 'source-missing', workflowPath };
     }
     if (!sourceStat.isFile()) {
@@ -9935,6 +10335,7 @@ export async function archiveWorkflow({
       // archive).
       const sourceStatLocked = await pathStat(workflowPath);
       if (!sourceStatLocked) {
+        if (expected !== null) throw goneWithBasis('source-missing-after-lock');
         return { archived: false, reason: 'source-missing-after-lock', workflowPath };
       }
 
@@ -9942,6 +10343,7 @@ export async function archiveWorkflow({
       // exact bytes we are about to relocate.
       const text = await readFile(workflowPath, 'utf8');
       const { frontmatter, body } = parseWorkflowFile(text);
+      assertFirstWriteBasis(frontmatter, body, expected, workflowPath);
       if (recheck) {
         const gateFailures = recheck(frontmatter);
         if (gateFailures.length > 0) {
@@ -10738,7 +11140,10 @@ function readJsonArgumentFile(path, flag) {
 const TEXT_FILE_FLAGS = ['original-request', 'next-action', 'phase-note', 'summary', 'resolution', 'workflow-id'];
 // File flags read by their subcommand's own reader that are refused when
 // given twice too, so no file named is left unread (ADR-0059).
-const ONCE_FILE_FLAGS = ['direction-file', 'shown-file', 'context-file'];
+// ADR-0074 Decision 5, item 2 (C1): the next step's arguments file, its
+// digest and the first write's basis, each given once (the last value would
+// otherwise win unseen).
+const ONCE_FILE_FLAGS = ['direction-file', 'shown-file', 'context-file', 'next-step-detail-file', 'next-step-detail-sha256', 'expect-revision', 'expect-digest', 'expect-projection'];
 
 // Every --<name>-file is read into --<name> before a subcommand runs, so a bad
 // file refuses before anything is written, and a required flag is met by
@@ -10927,6 +11332,8 @@ function cliPrintHelp() {
       '    ADR-0063 D6 — the --next-step-* flags replace all three next_step_*',
       '    keys at once (--next-step-verb exactly when the kind is verb);',
       '    --clear-next-step true deletes them and cannot be combined with them.',
+      ...NEXT_STEP_DETAIL_HELP,
+      ...FIRST_WRITE_BASIS_HELP,
       '    --clear-next-step false is the default and changes nothing.',
       '    --clear-terminal-marker true turns off a terminal marker an earlier',
       '    verb left, in the same write: a refine or start that did not converge',
@@ -11063,6 +11470,7 @@ function cliPrintHelp() {
       '              [--owner-gate <gate> --owner-gate-anchor <label>',
       '               [--owner-gate-run-id <run id>]]',
       '              [--verify-request-file <path>]',
+      '              [--next-step-detail-file <path> --next-step-detail-sha256 <hex>]',
       "    ADR-0063 D3 — a verb's final write: set-terminal summary-complete with",
       '    the terminal marker, plus the next step (commit_surface off: kind commit',
       '    means the owner publishes). --owner-gate needs --next-step-kind',
@@ -11147,6 +11555,13 @@ function cliPrintHelp() {
       '    judged; status reads. Prints the answer as JSON. Exit 0 when the step',
       '    goes on, 2 at a stop (held, budget reached, chain stopped, basis moved,',
       '    reconcile first, a release that ended no step done, off ...).',
+      '  next-step-detail-check --next-step-kind <kind> --next-step-confidence <c>',
+      '              [--next-step-verb <verb>] --next-step-detail-file <path>',
+      "    ADR-0074 Decision 5, item 2 — read next-step.json (at most 16384 bytes,",
+      '    exactly {"args": {...}, "rationale": text|null}) and hold it to the next',
+      "    step the last write records, writing nothing; prints the sha256 of the",
+      '    bytes read, which the write takes as --next-step-detail-sha256. A',
+      '    finalize runs it before its first write.',
       '  verify-request-check --workflow-path <p> --host <h> --request-file <path>',
       '              --next-step-confidence HIGH|MEDIUM|LOW [--settling-run-id <id>]',
       '    Whether finish-verb --next-step-kind verify would take the request now,',
@@ -11207,6 +11622,8 @@ function cliPrintHelp() {
       '                       [--next-step-kind <kind> --next-step-confidence <c>',
       '                        [--next-step-verb <verb>] | --clear-next-step true]',
       '                       [--next-action <text>] [--resolution <text>]',
+      '                       [--next-step-detail-file <path> --next-step-detail-sha256 <hex>]',
+      '                       [--expect-revision <n> --expect-digest <sha256>]',
       '    ADR-0063 D6 — clear the owner gate once the owner has decided, and',
       '    append an "Owner gate resolved" phase note, with the next step the',
       '    owner chose (or none, --clear-next-step true), the next action that',
@@ -11289,8 +11706,11 @@ function cliPrintHelp() {
       '    JSON {current, gate, run_id, task_file?, pointer?, command? | reason}.',
       '',
       '  archive --workflow-path <path> --host <host> --repo-root <path>',
+      '          [--expect-revision <n> --expect-digest <sha256>]',
       '    ADR-0017 sub-5 — move workflow file from workflows/ to archive/.',
-      '    Collision-safe (timestamp-suffix). Idempotent if source is already absent.',
+      '    Collision-safe (timestamp-suffix). Idempotent if source is already absent,',
+      '    except with a basis given (ADR-0074 Decision 5, item 2), where a source',
+      '    gone is refused (exit 11) and the archive prints {"archived_to", "basis_checked"}.',
       '',
       ...(capabilityOn('dispatch_target')
         ? [
@@ -11397,6 +11817,24 @@ function cliPrintHelp() {
     ].join('\n'),
   );
 }
+
+// ADR-0074 Decision 5, item 2 (C1) — the help the writes that publish a next
+// step, and the writes that compare a first write's basis, share.
+const NEXT_STEP_DETAIL_HELP = Object.freeze([
+  '    [--next-step-detail-file <path> --next-step-detail-sha256 <hex>]',
+  "    (ADR-0074 Decision 5, item 2): the next step's arguments, next-step.json,",
+  '    checked first by next-step-detail-check, whose digest the write is given',
+  '    with the file. A next step written here records its detail: a verb or',
+  '    done from the file only, any other kind with no arguments.',
+]);
+const FIRST_WRITE_BASIS_HELP = Object.freeze([
+  '    [--expect-revision <n> --expect-digest <sha256>] (ADR-0074 Decision 5,',
+  "    item 2): a continued step's first write compares the revision and",
+  '    publication digest its check read, under the lock, before anything',
+  '    changes; moved is refused with nothing written (exit 11, JSON',
+  '    {"refused": "basis-moved", ...} on standard output). Given them, the',
+  '    write prints one JSON line with "basis_checked": true.',
+]);
 
 async function cliMain(argv) {
   const [subcommand, ...rest] = argv;
@@ -11552,7 +11990,7 @@ async function cliRun(subcommand, flags) {
 
       case 'append': {
         cliRequire(flags, ['workflow-path', 'host']);
-        await appendPhase({
+        const appended = await appendPhase({
           workflowPath: flags['workflow-path'],
           host: flags.host,
           verb: flags.verb,
@@ -11573,8 +12011,13 @@ async function cliRun(subcommand, flags) {
           closeOperation: cliBoolean(flags, 'close-operation', false),
           // N4 — a command whose one write this is (the resume marker).
           childOperation: flags['once-operation'] === undefined ? undefined : { point: 'once', kind: flags['once-operation'] },
+          // ADR-0074 Decision 5, item 2 (C1) — a next step written here
+          // carries its detail; a continued verb's Phase 0 compares the basis.
+          recordDetail: cliNextStep(flags) !== undefined,
+          nextStepDetail: cliNextStepDetail(flags),
+          basis: cliFirstWriteBasis(flags),
         });
-        process.stdout.write(`${flags['workflow-path']}\n`);
+        cliWrittenPath(flags, appended);
         return 0;
       }
 
@@ -11950,6 +12393,10 @@ async function cliRun(subcommand, flags) {
           terminalMarker,
           nextAction: flags['next-action'],
           nextStep: cliNextStep(flags),
+          // ADR-0074 Decision 5, item 2 (C1) — a next step written here gets
+          // its detail, as at every writer of one.
+          recordDetail: cliNextStep(flags) !== undefined,
+          nextStepDetail: cliNextStepDetail(flags),
           event: flags.event ?? 'updated',
           // ADR-0031 amendment / ADR-0043 — this CLI case is the persona's
           // production completion entry point (verb Phase 2 finalize + the
@@ -11998,9 +12445,12 @@ async function cliRun(subcommand, flags) {
           operationDir: flags['operation-dir'],
           openOperation: flags['open-operation'],
           closeOperation: cliBoolean(flags, 'close-operation', false),
+          recordDetail: cliNextStep(flags) !== undefined,
+          nextStepDetail: cliNextStepDetail(flags),
+          basis: cliFirstWriteBasis(flags),
         });
         if (cleared.retired.warning) process.stderr.write(`warning: ${cleared.retired.warning}\n`);
-        process.stdout.write(`${flags['workflow-path']}\n`);
+        cliWrittenPath(flags, cleared);
         return 0;
       }
 
@@ -12181,6 +12631,8 @@ async function cliRun(subcommand, flags) {
           stagedTarget: 'staged-run-id' in flags
             ? { runId: flags['staged-run-id'], attemptKey: flags['staged-attempt-key'], attemptType: flags['staged-attempt-type'] }
             : undefined,
+          // ADR-0074 Decision 5, item 2 (C1) — the next step's arguments.
+          nextStepDetail: cliNextStepDetail(flags),
         });
         if (result.mode === 'autopilot') {
           process.stderr.write(
@@ -12329,6 +12781,21 @@ async function cliRun(subcommand, flags) {
         return 0;
       }
 
+      // ADR-0074 Decision 5, item 2 (C1) — the check a finalize runs before
+      // its first write: the arguments file read with the cap and held to the
+      // next step the last write records. It writes nothing and prints the
+      // digest of the bytes it read, which the write is given with the file.
+      case 'next-step-detail-check': {
+        cliRequire(flags, ['next-step-kind', 'next-step-confidence', 'next-step-detail-file']);
+        const next = normalizeNextStep(cliNextStep(flags));
+        const nextStep = { kind: next.next_step_kind, verb: next.next_step_verb, confidence: next.next_step_confidence };
+        const { input, sha256 } = readNextStepDetailInput(flags['next-step-detail-file']);
+        const problem = nextStepDetailInputProblem(input, nextStep);
+        if (problem !== null) throw new Error(`${problem}; fix next-step.json, or remove it where the next step needs no arguments`);
+        process.stdout.write(`${sha256}\n`);
+        return 0;
+      }
+
       case 'verify-request-check': {
         cliRequire(flags, ['workflow-path', 'host', 'request-file', 'next-step-confidence']);
         const checked = await checkVerifyRequest({
@@ -12378,13 +12845,19 @@ async function cliRun(subcommand, flags) {
         // N4 — /resume archive's one write: a macro's child is archived as an
         // operation of one write (kind archive), so never beside another
         // operation open in its lane.
+        const basis = cliFirstWriteBasis(flags);
         const result = await archiveWorkflow({
           workflowPath: flags['workflow-path'],
           host: flags.host,
           repoRoot: flags['repo-root'],
           onceOperationKind: 'archive',
+          basis,
         });
-        if (result.archived) {
+        if (result.archived && basis !== undefined) {
+          // ADR-0074 Decision 5, item 2 (C1) — given a basis, one JSON line
+          // with `basis_checked`, which an older release never prints.
+          process.stdout.write(`${JSON.stringify({ archived_to: result.to, basis_checked: true })}\n`);
+        } else if (result.archived) {
           process.stdout.write(`${result.to}\n`);
         } else {
           process.stderr.write(
@@ -12453,6 +12926,11 @@ async function cliRun(subcommand, flags) {
           headSha: flags['head-sha'] ?? null,
           headSubject: flags['head-subject'] ?? null,
           stderr: process.stderr,
+          // ADR-0074 Decision 5, item 2 (C1) — the continued chain's archive:
+          // the basis its check read, compared before the gates and on the
+          // locked source (exit 11 when moved); the result then carries
+          // basis_checked. The Stop hook passes none.
+          basis: cliFirstWriteBasis(flags),
         });
         process.stdout.write(`${JSON.stringify(result)}\n`);
         return 0;
@@ -12559,7 +13037,25 @@ async function cliRun(subcommand, flags) {
     }
   } catch (err) {
     process.stderr.write(`state.mjs ${subcommand}: ${err.message}\n`);
+    // ADR-0074 Decision 5, item 2 (C1) — a first write whose basis moved:
+    // the machine-readable refusal, on standard output, and its own exit.
+    if (err instanceof BasisMovedError) {
+      process.stdout.write(`${JSON.stringify(err.detail)}\n`);
+      return BASIS_MOVED_EXIT;
+    }
     return 1;
+  }
+}
+
+// What append and awaiting-owner-clear print once written: the workflow's
+// path, or, given a basis (ADR-0074 Decision 5, item 2, C1), one JSON line
+// with `basis_checked`, which an older release, ignoring the flags, never
+// prints.
+function cliWrittenPath(flags, result) {
+  if (result?.basisChecked) {
+    process.stdout.write(`${JSON.stringify({ workflow_path: flags['workflow-path'], basis_checked: true })}\n`);
+  } else {
+    process.stdout.write(`${flags['workflow-path']}\n`);
   }
 }
 

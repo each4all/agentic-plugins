@@ -36,8 +36,8 @@ const COMMIT_MD = 'plugins/engineer/commands/commit.md';
 export const TESTS = [T_AV, T_EC, T_RB, T_SH, T_CR];
 
 // beginCommit precedes the whole-set index check and the commit loop (C84).
-const BEGIN_COMMIT_LOOP = '  const { operation: id } = await beginCommit({ workflowPath, host: flags.host });\n  return underCommitOperation({ workflowPath, flags, stderr, id }, () => commitAll({';
-const LOOP_ONLY = '  const id = null;\n  return underCommitOperation({ workflowPath, flags, stderr, id }, () => commitAll({';
+const BEGIN_COMMIT_LOOP = '  const begun = await beginCommit({ workflowPath, host: flags.host, ...commitBasis({ flags, repoRoot, paths: stagingSet }) });\n  const committed = await underCommitOperation({ workflowPath, flags, stderr, id: begun.operation }, () => commitAll({';
+const LOOP_ONLY = '  const begun = { operation: null };\n  const committed = await underCommitOperation({ workflowPath, flags, stderr, id: begun.operation }, () => commitAll({';
 // T_EC wraps its cases in a persona loop (ADR-0066 Stage 3), two spaces deeper.
 const PHASE_ASSERT = "        deepStrictEqual([fm.current_phase, fm.terminal_marker], ['phase-7-commit', false]);\n";
 const INHERITED_MARKER_SETUP =
@@ -191,8 +191,8 @@ export const MUTATIONS = [
   },
   {
     id: 'P13', file: P7, tests: [T_EC],
-    from: "async function closeMode({ workflowPath, repoRoot, frontmatter, flags, stderr }) {\n  refuseOwnerGate(frontmatter);",
-    to: 'async function closeMode({ workflowPath, repoRoot, frontmatter, flags, stderr }) {',
+    from: '  const basis = await precheckBasis(workflowPath, flags);\n  refuseOwnerGate(frontmatter);',
+    to: '  const basis = await precheckBasis(workflowPath, flags);',
     why: 'close alone crosses a pending owner gate',
   },
   {

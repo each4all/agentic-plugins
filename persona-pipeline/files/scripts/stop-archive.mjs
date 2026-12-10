@@ -32,6 +32,8 @@
 
 import {
   archiveWorkflow,
+  assertFirstWriteBasis,
+  BasisMovedError,
   branchRefState,
   branchTip,
   checkedOutBranch,
@@ -154,21 +156,34 @@ async function runStopArchiveInCheckout({
   archive = archiveWorkflow,
   // The parent note (tests watch what the commit's operation is at its time).
   noteParent = noteTerminalOnParent,
+  // ADR-0074 Decision 5, item 2 (C1) — `{ revision, digest }` a continued
+  // chain's check read before this, the persona's checked archive (Decision
+  // 5, item 3): with it there is no snapshot (a write before the compare),
+  // the record is compared as read, before the gates, and again on the locked
+  // source; moved, or gone, is a refusal (BasisMovedError, thrown) with
+  // nothing written. The Stop hook passes none.
+  basis,
 }) {
+  // No basis is undefined: the null firstWriteBasis() returns without one
+  // compares nothing, so it is never reported as compared.
+  if (basis === null) basis = undefined;
   // Step 1 — snapshot. Mirrors the legacy stop.mjs behaviour so the
   // last_snapshot + host_history record is written even if the gates
-  // do not pass.
-  try {
-    await snapshot({
-      workflowPath,
-      host,
-      trigger: 'stop',
-      statusDigest,
-    });
-  } catch (err) {
-    stderr.write(`${personaName()}/stop-archive: snapshot failed: ${err.message}\n`);
-    // Continue — snapshot failure should not block archive evaluation,
-    // since archive runs under its own lock and reads bytes fresh.
+  // do not pass. A continued archive (a basis) writes nothing before its
+  // compare, so it takes none.
+  if (basis === undefined) {
+    try {
+      await snapshot({
+        workflowPath,
+        host,
+        trigger: 'stop',
+        statusDigest,
+      });
+    } catch (err) {
+      stderr.write(`${personaName()}/stop-archive: snapshot failed: ${err.message}\n`);
+      // Continue — snapshot failure should not block archive evaluation,
+      // since archive runs under its own lock and reads bytes fresh.
+    }
   }
 
   // Step 2 — read frontmatter. Re-read the file post-snapshot so the
@@ -176,8 +191,14 @@ async function runStopArchiveInCheckout({
   let frontmatter;
   try {
     const text = await readFile(workflowPath, 'utf8');
-    ({ frontmatter } = parseWorkflowFile(text));
+    let body;
+    ({ frontmatter, body } = parseWorkflowFile(text));
+    if (basis !== undefined) assertFirstWriteBasis(frontmatter, body, basis, workflowPath);
   } catch (err) {
+    if (err instanceof BasisMovedError) throw err;
+    if (basis !== undefined && err?.code === 'ENOENT') {
+      throw new BasisMovedError({ revisionRead: basis.revision, revisionNow: null, digestMoved: true, workflowPath, reason: 'source-missing' });
+    }
     stderr.write(
       `${personaName()}/stop-archive: failed to read ${workflowPath}: ${err.message}\n`,
     );
@@ -219,6 +240,7 @@ async function runStopArchiveInCheckout({
       host,
       repoRoot,
       recheck: (locked) => evaluateStopArchive({ frontmatter: locked, headSha, headSubject }).gateFailures,
+      basis,
     });
     if (!archiveResult.archived) {
       return {
@@ -228,6 +250,7 @@ async function runStopArchiveInCheckout({
       };
     }
   } catch (err) {
+    if (err instanceof BasisMovedError) throw err;
     stderr.write(`${personaName()}/stop-archive: archive failed: ${err.message}\n`);
     return { archived: false, reason: 'archive-threw' };
   }
@@ -243,7 +266,7 @@ async function runStopArchiveInCheckout({
     await closeArchivedCommit({ archivedPath: archiveResult.to, host, stderr });
   }
 
-  return { archived: true, to: archiveResult.to };
+  return { archived: true, to: archiveResult.to, ...(basis !== undefined ? { basis_checked: true } : {}) };
 }
 
 /**

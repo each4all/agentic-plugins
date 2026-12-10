@@ -9972,6 +9972,300 @@
         ]
       },
       "why": "ADR-0074 Decision 3, item 2 (D1): Phase 3 records the final plan under its fixed label, 'Phase 3: Plan (synthesized)', the note the within-direction mark is bound to; its block finds the workflow itself (a fresh shell)"
+    },
+    {
+      "runbooks": [
+        "designer/compose",
+        "designer/frame",
+        "founder/compose",
+        "founder/frame"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#4",
+      "from": "peer-runner.mjs settle",
+      "to": {
+        "script": "state.mjs",
+        "sub": "next-step-detail-check",
+        "args": [
+          [
+            null,
+            "$@"
+          ],
+          [
+            "--next-step-confidence",
+            "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--next-step-detail-file",
+            "$DETAIL_FILE"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 5, item 2 (C1): before the first write, next-step-detail-check checks next-step.json, the next step's arguments the agent wrote, against the next step the last write records, and prints the digest that binds the file; it runs only when the file is there and the installed state.mjs names the flag, so an older one finalizes as before"
+    },
+    {
+      "runbooks": [
+        "designer/compose",
+        "designer/frame",
+        "founder/compose",
+        "founder/frame"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs finish-verb",
+      "from": "--next-step-confidence",
+      "to": "$@",
+      "why": "ADR-0074 Decision 5, item 2 (C1): the verb form's last write takes the checked next-step.json and its digest (--next-step-detail-file, --next-step-detail-sha256) as positional parameters (\"$@\", no array: the block runs in any POSIX shell), set only when the check ran"
+    },
+    {
+      "runbooks": [
+        "designer/critique",
+        "founder/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#6",
+      "from": "state.mjs read",
+      "to": {
+        "script": "state.mjs",
+        "sub": "next-step-detail-check",
+        "args": [
+          [
+            null,
+            "$@"
+          ],
+          [
+            "--next-step-confidence",
+            "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--next-step-detail-file",
+            "$DETAIL_FILE"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 5, item 2 (C1): before the first write, next-step-detail-check checks next-step.json, the next step's arguments the agent wrote, against the next step the last write records, and prints the digest that binds the file; it runs only when the file is there and the installed state.mjs names the flag, so an older one finalizes as before"
+    },
+    {
+      "runbooks": [
+        "designer/critique",
+        "designer/decide",
+        "designer/investigate",
+        "designer/refine",
+        "founder/critique",
+        "founder/decide",
+        "founder/investigate",
+        "founder/refine"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs finish-verb#1",
+      "from": "--next-step-confidence",
+      "to": "$@",
+      "why": "ADR-0074 Decision 5, item 2 (C1): the verb form's last write takes the checked next-step.json and its digest (--next-step-detail-file, --next-step-detail-sha256) as positional parameters (\"$@\", no array: the block runs in any POSIX shell), set only when the check ran"
+    },
+    {
+      "runbooks": [
+        "designer/decide",
+        "designer/investigate",
+        "founder/decide",
+        "founder/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#4",
+      "from": "state.mjs read",
+      "to": {
+        "script": "state.mjs",
+        "sub": "next-step-detail-check",
+        "args": [
+          [
+            null,
+            "$@"
+          ],
+          [
+            "--next-step-confidence",
+            "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--next-step-detail-file",
+            "$DETAIL_FILE"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 5, item 2 (C1): before the first write, next-step-detail-check checks next-step.json, the next step's arguments the agent wrote, against the next step the last write records, and prints the digest that binds the file; it runs only when the file is there and the installed state.mjs names the flag, so an older one finalizes as before"
+    },
+    {
+      "runbooks": [
+        "designer/decide",
+        "engineer/decide",
+        "founder/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs read#2",
+      "from": "state.mjs awaiting-owner-clear",
+      "to": {
+        "script": "state.mjs",
+        "sub": "next-step-detail-check",
+        "args": [
+          [
+            null,
+            "$@"
+          ],
+          [
+            "--next-step-confidence",
+            "HIGH"
+          ],
+          [
+            "--next-step-detail-file",
+            "$DETAIL_FILE"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 5, item 2 (C1): before the first write, next-step-detail-check checks next-step.json, the next step's arguments the agent wrote, against the next step the last write records, and prints the digest that binds the file; it runs only when the file is there and the installed state.mjs names the flag, so an older one finalizes as before"
+    },
+    {
+      "runbooks": [
+        "designer/decide",
+        "engineer/compose",
+        "engineer/critique",
+        "engineer/decide",
+        "engineer/frame",
+        "engineer/investigate",
+        "engineer/refine",
+        "founder/decide"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs finish-verb#3",
+      "from": "--next-step-confidence",
+      "to": "$@",
+      "why": "ADR-0074 Decision 5, item 2 (C1): the verb form's last write takes the checked next-step.json and its digest (--next-step-detail-file, --next-step-detail-sha256) as positional parameters (\"$@\", no array: the block runs in any POSIX shell), set only when the check ran"
+    },
+    {
+      "runbooks": [
+        "designer/refine",
+        "founder/refine"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#6",
+      "from": "peer-runner.mjs settle",
+      "to": {
+        "script": "state.mjs",
+        "sub": "next-step-detail-check",
+        "args": [
+          [
+            null,
+            "$@"
+          ],
+          [
+            "--next-step-confidence",
+            "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--next-step-detail-file",
+            "$DETAIL_FILE"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 5, item 2 (C1): before the first write, next-step-detail-check checks next-step.json, the next step's arguments the agent wrote, against the next step the last write records, and prints the digest that binds the file; it runs only when the file is there and the installed state.mjs names the flag, so an older one finalizes as before"
+    },
+    {
+      "runbooks": [
+        "designer/refine"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs append#3",
+      "from": "--next-step-confidence",
+      "to": "$@",
+      "why": "ADR-0074 Decision 5, item 2 (C1): the verb form's last write takes the checked next-step.json and its digest (--next-step-detail-file, --next-step-detail-sha256) as positional parameters (\"$@\", no array: the block runs in any POSIX shell), set only when the check ran"
+    },
+    {
+      "runbooks": [
+        "designer/refine"
+      ],
+      "where": "guards.converged",
+      "from": "|| exit $?\nelse\n  node \"$CLAUDE_PLUGIN_ROOT/scripts/state.mjs\" append \\\n    --workflow-path \"$ACTIVE\" --host \"${AGENTIC_HOST:-claude}\" \\\n    --current-phase phase-2-presented \\\n    --next-action-file \"$TEXT_DIR/next-action.txt\" \\\n    --next-step-kind verb --next-step-verb \"$RESOLVE_VERB\" \\\n    --next-step-confidence \"$CONFIDENCE",
+      "to": "\"$@\" || exit $?\nelse\n  node \"$CLAUDE_PLUGIN_ROOT/scripts/state.mjs\" append \\\n    --workflow-path \"$ACTIVE\" --host \"${AGENTIC_HOST:-claude}\" \\\n    --current-phase phase-2-presented \\\n    --next-action-file \"$TEXT_DIR/next-action.txt\" \\\n    --next-step-kind verb --next-step-verb \"$RESOLVE_VERB\" \\\n    --next-step-confidence \"$CONFIDENCE\" \"$@",
+      "why": "ADR-0074 Decision 5, item 2 (C1): the verb form's last write takes the checked next-step.json and its digest (--next-step-detail-file, --next-step-detail-sha256) as positional parameters (\"$@\", no array: the block runs in any POSIX shell), set only when the check ran"
+    },
+    {
+      "runbooks": [
+        "engineer/compose",
+        "engineer/frame",
+        "engineer/refine"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs verify-request-check",
+      "from": "peer-runner.mjs settle",
+      "to": {
+        "script": "state.mjs",
+        "sub": "next-step-detail-check",
+        "args": [
+          [
+            null,
+            "$@"
+          ],
+          [
+            "--next-step-confidence",
+            "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--next-step-detail-file",
+            "$DETAIL_FILE"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 5, item 2 (C1): before the first write, next-step-detail-check checks next-step.json, the next step's arguments the agent wrote, against the next step the last write records, and prints the digest that binds the file; it runs only when the file is there and the installed state.mjs names the flag, so an older one finalizes as before"
+    },
+    {
+      "runbooks": [
+        "engineer/compose",
+        "engineer/critique",
+        "engineer/decide",
+        "engineer/frame",
+        "engineer/investigate",
+        "engineer/refine"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs finish-verb#2",
+      "from": "--next-step-confidence",
+      "to": "$@",
+      "why": "ADR-0074 Decision 5, item 2 (C1): the verb form's last write takes the checked next-step.json and its digest (--next-step-detail-file, --next-step-detail-sha256) as positional parameters (\"$@\", no array: the block runs in any POSIX shell), set only when the check ran"
+    },
+    {
+      "runbooks": [
+        "engineer/critique",
+        "engineer/decide",
+        "engineer/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs verify-request-check",
+      "from": "state.mjs read",
+      "to": {
+        "script": "state.mjs",
+        "sub": "next-step-detail-check",
+        "args": [
+          [
+            null,
+            "$@"
+          ],
+          [
+            "--next-step-confidence",
+            "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--next-step-detail-file",
+            "$DETAIL_FILE"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 5, item 2 (C1): before the first write, next-step-detail-check checks next-step.json, the next step's arguments the agent wrote, against the next step the last write records, and prints the digest that binds the file; it runs only when the file is there and the installed state.mjs names the flag, so an older one finalizes as before"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs finish-verb#6",
+      "from": "--next-step-confidence",
+      "to": "$@",
+      "why": "ADR-0074 Decision 5, item 2 (C1): the verb form's last write takes the checked next-step.json and its digest (--next-step-detail-file, --next-step-detail-sha256) as positional parameters (\"$@\", no array: the block runs in any POSIX shell), set only when the check ran"
     }
   ],
   "runbooks": {
