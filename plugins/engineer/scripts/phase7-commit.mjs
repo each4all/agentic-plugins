@@ -1227,6 +1227,30 @@ export function commitStagingSet({ repoRoot, frontmatter, includeExtras = [], ac
   }).stagingSet;
 }
 
+/**
+ * ADR-0074 Decision 2, item 3 (C2-continue-check, owner decision O2 of
+ * 2026-12-10) — what the continue check reads at the commit boundary, read
+ * only: the staging branch as plan decides it (and whether it asks the owner,
+ * `ask_user`), and each commit's subject rule (null with no package map,
+ * where the subject is the owner's). Its git reads are the plan's own (diff
+ * names, untracked files); the caller runs them with GIT_OPTIONAL_LOCKS=0 so
+ * no index refresh is written. The subject a commit would take is Phase 7's
+ * to write, so whether it fits its rule is read where it is written (V1).
+ */
+export async function commitAdmissionFacts({ repoRoot, frontmatter }) {
+  const manifest = Array.isArray(frontmatter?.commit_manifest) ? frontmatter.commit_manifest : [];
+  for (const entry of manifest) {
+    if (!entry || typeof entry !== 'object') throw new Error(`commit_manifest entry is not an object: ${JSON.stringify(entry)}`);
+    assertSafePath(entry.path);
+  }
+  const branchDecision = decideStagingBranch({ gitChanges: computeGitChanges(repoRoot), manifestPaths: manifest.map((e) => e.path) });
+  const packageMap = await readPackageMap(join(repoRoot, 'release-please-config.json'), { strict: await isAgenticPluginsRepo(repoRoot) });
+  const routes = detectCrossPackageRoutes(branchDecision.stagingSet, packageMap);
+  const shape = commitShapeFor({ classification: routes.classification, perPackageCommits: routes.perPackageCommits, docsCommit: routes.docsCommit });
+  const rules = shape.commits.map((c) => ({ package: c.package, rule: subjectRule({ packageKey: c.package, files: c.files, packageMap }) }));
+  return { branch: branchDecision.branch, askUser: branchDecision.askUser, stagingSet: branchDecision.stagingSet, rules };
+}
+
 // =============================================================================
 // Mixed-hunk detection (ADR-0028 §Layer-3; exact since the C84 review)
 // =============================================================================

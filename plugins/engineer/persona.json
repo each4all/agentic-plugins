@@ -1,5 +1,5 @@
 {
-  "schema": "persona-declaration-1.4",
+  "schema": "persona-declaration-1.5",
   "name": "engineer",
   "deliverable_noun": "deliverable",
   "runtime_footer_floor": "0.63.0",
@@ -185,5 +185,19 @@
     "start": {
       "request_placeholder": "feature description"
     }
+  },
+  "lifecycle": {
+    "phases": [
+      { "id": "phase-1-brainstorm-investigate", "verb": "investigate", "next": ["phase-1-brainstorm-frame"], "gate": "none" },
+      { "id": "phase-1-brainstorm-frame", "verb": "frame", "next": ["phase-1-brainstorm-decide"], "gate": "none" },
+      { "id": "phase-1-brainstorm-decide", "verb": "decide", "next": ["phase-2-explore"], "gate": "direction-approval" },
+      { "id": "phase-2-explore", "verb": "investigate", "next": ["phase-3-plan"], "gate": "none" },
+      { "id": "phase-3-plan", "verb": "compose", "next": ["phase-3-verify"], "gate": "none" },
+      { "id": "phase-3-verify", "verb": "critique", "next": ["phase-4-implement"], "gate": "plan-approval" },
+      { "id": "phase-4-implement", "verb": "compose", "next": ["phase-5-review"], "gate": "none" },
+      { "id": "phase-5-review", "verb": "critique", "next": ["phase-6-resolve", "end"], "gate": "none" },
+      { "id": "phase-6-resolve", "verb": "refine", "next": ["end"], "gate": "none" }
+    ],
+    "end": "commit"
   }
 }
