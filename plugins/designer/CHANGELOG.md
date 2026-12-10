@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.23.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.22.0...plugin-designer-v0.23.0) (2026-12-09)
+
+
+### Features
+
+* **designer:** add the session field to every next-action proposal ([fbf7ce2](https://github.com/each4all/agentic-plugins/commit/fbf7ce20a949d12c52ad760b50c4ddbe96a9938f))
+* **designer:** carry the direction records library, refused outside engineer ([87ab2aa](https://github.com/each4all/agentic-plugins/commit/87ab2aae2737786fa2c696b0826d33eff0dac2ce))
+* **designer:** carry the interactive critique cap writer and grant ([aae7d71](https://github.com/each4all/agentic-plugins/commit/aae7d71cd322d38138a32812f62e556c35a3a8f3))
+* **designer:** claim a continued step with a bounded budget ([8cffdc5](https://github.com/each4all/agentic-plugins/commit/8cffdc5e27f2c98920b8a0eb031ee74c838e9eff))
+* **designer:** record the next-step session advice beside a commit next step ([4ad74c3](https://github.com/each4all/agentic-plugins/commit/4ad74c3c605776506597e12a777b94542afa9610))
+
+
+### Bug Fixes
+
+* **designer:** let state.mjs alone read the autopilot variable for the continuation level ([18c150f](https://github.com/each4all/agentic-plugins/commit/18c150f67e7885ee01214f25de17977e70c28143))
+
 ## [0.22.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.21.0...plugin-designer-v0.22.0) (2026-12-07)
 
 

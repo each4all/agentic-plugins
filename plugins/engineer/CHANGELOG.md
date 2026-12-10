@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.44.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.43.0...plugin-engineer-v0.44.0) (2026-12-09)
+
+
+### Features
+
+* **engineer:** add the session field to every next-action proposal ([919ecd3](https://github.com/each4all/agentic-plugins/commit/919ecd33ff8d0d56e258338ae78ea5ea15d1ef33))
+* **engineer:** claim a continued step with a bounded budget ([25cb7c5](https://github.com/each4all/agentic-plugins/commit/25cb7c5cee805de131076c6b9e822fd6b12a8ef9))
+* **engineer:** count interactive critique rounds and dispose of findings at the cap ([ef1f2c3](https://github.com/each4all/agentic-plugins/commit/ef1f2c3c42c51db1f3f3ab9f6c0dbe4b1371f974))
+* **engineer:** record the direction approval and the within-direction plan mark ([e809351](https://github.com/each4all/agentic-plugins/commit/e809351415698e4052ef887ce8af61aef4d0d07b))
+* **engineer:** record the next-step session advice beside a commit next step ([a6e0e9d](https://github.com/each4all/agentic-plugins/commit/a6e0e9dfdf42757169cf35e1d69e7627a83a2974))
+
+
+### Bug Fixes
+
+* **engineer:** let state.mjs alone read the autopilot variable for the continuation level ([ed5aafd](https://github.com/each4all/agentic-plugins/commit/ed5aafd9724dc7fb7fc3f5b79dce66d665896f23))
+
 ## [0.43.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.42.0...plugin-engineer-v0.43.0) (2026-12-07)
 
 
