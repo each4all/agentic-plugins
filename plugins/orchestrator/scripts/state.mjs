@@ -122,6 +122,8 @@ import {
 import { moveCutover, moveRollback, planCutover, planRollback, verifyCutover } from './lib/cutover.mjs';
 import { laneAdvice, laneAdviceLine } from './lib/lane-advice.mjs';
 import { sessionAdviceFromInput } from './lib/session-advice.mjs';
+import { MACRO_BOUNDARIES, callerEnvironment, continueCheckAnswer, continueCheckExit } from './lib/continue-check.mjs';
+import { readContextReading } from './lib/context-reading.mjs';
 import { readCommandArguments } from './lib/command-args.mjs';
 import { macroInDefaultRoot, nextWorktreeProposal, worktreeProposalText } from './lib/worktree-proposal.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
@@ -7403,6 +7405,50 @@ export const continueClaimGoes = (state, outcome = null) => CLAIM_GO.has(state) 
 /** The CLI's exit for an answer: 0 when the step goes on, 2 at a stop. */
 export const continueClaimExit = (answer) => (continueClaimGoes(answer?.state, answer?.outcome) ? 0 : 2);
 
+// ADR-0074 Decision 5, items 1 and 2, and Decision 2 (C2-continue-check,
+// owner decision O3 of 2026-12-10) — the macro's continue check. The
+// orchestrator's chain never continues in this slice: every answer is a stop,
+// whose reason says why (an autopilot run, the level off, an unreadable
+// macro, an owner gate, the end of the macro), and otherwise
+// orchestrator-no-continue. It writes nothing.
+export async function continueCheck({
+  workflowPath, repoRoot, host = 'claude', boundary,
+  env = process.env, resolveLevel = resolveContinuationLevel, readContext = readContextReading,
+}) {
+  validateHost(host);
+  if (!MACRO_BOUNDARIES.includes(boundary)) throw new Error(`continue-check: --boundary is one of ${MACRO_BOUNDARIES.join(', ')} (got ${JSON.stringify(boundary)})`);
+  if (typeof repoRoot !== 'string' || repoRoot === '') throw new Error('continue-check: --repo-root, the macro\'s checkout, is required');
+  if (typeof workflowPath !== 'string' || workflowPath === '') throw new Error('continue-check: --workflow-path is required');
+  const checkout = resolvePath(repoRoot);
+  const ctx = { persona: 'orchestrator', host, boundary, transition: 'none', args: {}, checkout, workflowId: null, macro: true, revision: null, digest: null, evidence: {} };
+  if (typeof env?.AGENTIC_AUTOPILOT === 'string' && env.AGENTIC_AUTOPILOT !== '') return continueCheckAnswer({ autopilot: true }, ctx);
+  // The caller's environment, never the read-only one a persona's check
+  // running in this process may have set meanwhile (callerEnvironment).
+  const facts = { level: await resolveLevel({ repoRoot: checkout, autopilot: false, env: callerEnvironment(env) }) };
+  try {
+    const st = lstatSync(workflowPath);
+    if (!st.isFile()) throw new Error(`${workflowPath} is not a regular file`);
+    const { frontmatter: fm, body } = parseWorkflowFile(readFileSync(workflowPath, 'utf8'));
+    ctx.digest = publicationDigest(fm, body);
+    ctx.workflowId = typeof fm.workflow_id === 'string' ? fm.workflow_id : null;
+    ctx.revision = Number.isInteger(fm.revision) ? fm.revision : 0;
+    const gate = fm.awaiting_owner_gate;
+    if (typeof gate === 'string' && gate !== '') facts.ownerGate = { gate, known: VALID_MACRO_OWNER_GATES.has(gate) };
+    const subtasks = Array.isArray(fm.plan?.subtasks) ? fm.plan.subtasks : [];
+    const ended = subtasks.length > 0 && subtasks.every((s) => TERMINAL_SUBTASK_STATUSES.has(s?.status));
+    ctx.evidence = { workflow_id: ctx.workflowId, subtasks: subtasks.length, terminal: subtasks.filter((s) => TERMINAL_SUBTASK_STATUSES.has(s?.status)).length };
+    facts.edge = boundary === 'macro-done' && ended
+      ? { kind: 'end-of-deliverable', why: 'every subtask of the macro is completed, deferred or abandoned' }
+      : { kind: 'orchestrator-no-continue', why: 'the orchestrator\'s chain does not continue in this release: the owner runs the next macro command' };
+  } catch (err) {
+    facts.unreadable = { what: 'the macro', why: String(err?.message ?? err) };
+  }
+  const reading = await readContext({ host, checkout, env });
+  facts.context = reading.measured;
+  facts.sensor = reading.sensor;
+  return continueCheckAnswer(facts, ctx);
+}
+
 export async function continueClaim({
   op, workflowPath, repoRoot, host = 'claude', transition, claimId, outcome, expectRevision, expectDigest,
   env = process.env, now = new Date(),
@@ -7977,6 +8023,14 @@ function cliPrintHelp() {
       '    the answer as JSON. Exit 0 when the step goes on, 2 at a stop (held,',
       '    budget reached, chain stopped, basis moved, reconcile first, a release',
       '    that ended no step done, off ...).',
+      '',
+      '  continue-check --workflow-path <path> --host claude|codex --repo-root <checkout>',
+      '              --boundary macro-plan|macro-approve|macro-next|macro-done',
+      "    ADR-0074 Decision 5 — the macro's continue check, writing nothing. The",
+      "    orchestrator's chain does not continue in this release: the answer is a",
+      '    stop with its reason (autopilot, level-off, unreadable, owner-gate,',
+      '    end-of-deliverable, orchestrator-no-continue). Prints one JSON object;',
+      '    exit 2 at a stop, 1 on an error (no JSON).',
       '',
       '  resolve-workflow --repo-root <checkout> (--workflow-id <macro id> | --workflow-id-file <path>)',
       '    Print the macro file <id>.md found in the orchestrator workflows homes',
@@ -9398,14 +9452,31 @@ async function cliRun(subcommand, flags) {
       case 'session-advice': {
         cliTmpdirOnly(flags, ['host', 'input-file', 'format']);
         cliRequire(flags, ['host', 'input-file']);
-        const out = sessionAdviceFromInput({
-          host: flags.host,
-          inputText: readTextArgumentFile(flags['input-file'], '--input-file'),
-          defaultCheckout: cliCommandToplevel,
-          format: flags.format ?? 'text',
-        });
+        validateHost(flags.host);
+        const inputText = readTextArgumentFile(flags['input-file'], '--input-file');
+        // ADR-0074 Decision 6, item 4 (C2) — on Claude, the context reading of
+        // this session, measured here by the runtime's sensor and passed in
+        // memory; never from the file. On Codex nothing is spawned. The input
+        // is checked first (the advice without a reading), so an input the
+        // advice refuses spawns no sensor.
+        const adviceArgs = { host: flags.host, inputText, defaultCheckout: cliCommandToplevel, format: flags.format ?? 'text' };
+        let out = sessionAdviceFromInput({ ...adviceArgs, measuredContext: null });
+        if (flags.host === 'claude') {
+          const reading = await readContextReading({ host: flags.host, checkout: cliCommandToplevel() ?? process.cwd() });
+          if (reading.measured !== null) out = sessionAdviceFromInput({ ...adviceArgs, measuredContext: reading.measured });
+        }
         process.stdout.write(`${out}\n`);
         return 0;
+      }
+
+      // ADR-0074 Decision 5 (C2) — the macro's continue check: one JSON
+      // object; exit 0 continue (never, in this release), 2 stop, 1 an error.
+      case 'continue-check': {
+        cliTmpdirOnly(flags, ['workflow-path', 'host', 'repo-root', 'boundary']);
+        cliRequire(flags, ['workflow-path', 'host', 'repo-root', 'boundary']);
+        const answer = await continueCheck({ workflowPath: flags['workflow-path'], repoRoot: flags['repo-root'], host: flags.host, boundary: flags.boundary });
+        process.stdout.write(`${JSON.stringify(answer)}\n`);
+        return continueCheckExit(answer);
       }
 
       // ADR-0059 Decision 10, item 6 — the listing, and the owner's --execute.
