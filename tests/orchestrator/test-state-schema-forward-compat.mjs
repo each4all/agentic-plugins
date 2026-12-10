@@ -550,7 +550,7 @@ async function importSchema11Reader(dir, { alsoUnknown = [] } = {}) {
   // directories' make and release (C175), and the session advice (ADR-0074
   // Decision 6), the script imports beside it.
   await mkdir(join(dir, 'lib'), { recursive: true });
-  for (const lib of ['state-root.mjs', 'run-locks.mjs', 'process-identity.mjs', 'cutover.mjs', 'lane-advice.mjs', 'worktree-proposal.mjs', 'command-args.mjs', 'args-file.mjs', 'rebind.mjs', 'holds-records.mjs', 'holds.mjs', 'hold-ops.mjs', 'hold-activation.mjs', 'instructions.mjs', 'instruct-apply.mjs', 'review-attempts.mjs', 'continuation-records.mjs', 'continuation-level.mjs', 'continue-claim.mjs', 'peer-snapshot.mjs', 'cli-entry.mjs', 'scope.mjs', 'scope-reader.mjs', 'agentic-dir.mjs', 'session-advice.mjs']) {
+  for (const lib of ['state-root.mjs', 'run-locks.mjs', 'process-identity.mjs', 'cutover.mjs', 'lane-advice.mjs', 'worktree-proposal.mjs', 'command-args.mjs', 'args-file.mjs', 'rebind.mjs', 'holds-records.mjs', 'holds.mjs', 'hold-ops.mjs', 'hold-activation.mjs', 'instructions.mjs', 'instruct-apply.mjs', 'review-attempts.mjs', 'continuation-records.mjs', 'continuation-level.mjs', 'continue-claim.mjs', 'peer-snapshot.mjs', 'cli-entry.mjs', 'scope.mjs', 'scope-reader.mjs', 'agentic-dir.mjs', 'session-advice.mjs', 'continue-check.mjs', 'context-reading.mjs']) {
     await copyFile(resolve(REPO_ROOT, 'plugins/orchestrator/scripts/lib', lib), join(dir, 'lib', lib));
   }
   return import(pathToFileURL(join(dir, 'state.mjs')).href);

@@ -41,11 +41,11 @@ const SEMVER_RE = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 // The format minor this loader reads. A newer minor's unknown scalar is
 // forgiven; an unknown object or list is refused at any minor (ADR-0034 §4.1,
 // as the schema validator reads it).
-const READER_MINOR = 4;
+const READER_MINOR = 5;
 // The document cap the schema validator applies (SCHEMA_MAX_BYTES), measured
 // the same way: the declaration pretty-printed, in UTF-8 bytes.
 const MAX_BYTES = 64 * 1024;
-const TOP_KEYS = ['schema', 'name', 'deliverable_noun', 'runtime_footer_floor', 'capabilities', 'decide', 'verbs', 'peer'];
+const TOP_KEYS = ['schema', 'name', 'deliverable_noun', 'runtime_footer_floor', 'capabilities', 'decide', 'verbs', 'peer', 'lifecycle'];
 const DECIDE_KEYS = ['fallback', 'size_presets', 'profile_presets', 'tie_break'];
 const VERBS = Object.freeze(['investigate', 'frame', 'decide', 'compose', 'critique', 'refine', 'start']);
 const VERB_KEYS = [
@@ -58,6 +58,12 @@ const ENV_RE = /^[A-Z][A-Z0-9_]*$/;
 const LINE_RE = /^[^\n\r\0]*$/;
 const PEER_KEYS = ['privacy_scope', 'privacy_spec', 'images'];
 const SPEC_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]*(\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/;
+// Format 1.5: the start lifecycle (ADR-0074 Decision 5, item 2).
+const PHASE_ID_RE = /^phase-[1-9][0-9]*-[a-z][a-z0-9-]*$/;
+const PHASE_KEYS = ['id', 'verb', 'next', 'gate'];
+const PHASE_VERBS = Object.freeze(['investigate', 'frame', 'decide', 'compose', 'critique', 'refine']);
+export const LIFECYCLE_GATES = Object.freeze(['none', 'direction-approval', 'plan-approval', 'owner-approval']);
+export const LIFECYCLE_ENDS = Object.freeze(['commit', 'owner-publish']);
 
 export class PersonaDeclarationError extends Error {
   constructor(message) {
@@ -168,6 +174,7 @@ function structureProblems(d, minor) {
   }
   if (d.verbs !== undefined) verbProblems(d.verbs, unknown, no);
   if (d.peer !== undefined) peerProblems(d.peer, unknown, no);
+  if (d.lifecycle !== undefined) lifecycleProblems(d.lifecycle, unknown, no);
   const decide = d.decide;
   if (!isObject(decide)) {
     no('decide is missing');
@@ -265,6 +272,35 @@ function peerProblems(peer, unknown, no) {
     no('peer.privacy_spec must be a plugin-relative path');
   }
   if (typeof peer.images !== 'boolean') no('peer.images must be true or false');
+}
+
+/** Format 1.5: `lifecycle`, the start lifecycle's phases (structure only; the generator checks the edges). */
+function lifecycleProblems(lifecycle, unknown, no) {
+  if (!isObject(lifecycle)) {
+    no('lifecycle must be an object');
+    return;
+  }
+  for (const key of unknown(lifecycle, ['phases', 'end'])) no(`unknown key lifecycle.${key}`);
+  if (!LIFECYCLE_ENDS.includes(lifecycle.end)) no(`lifecycle.end must be one of ${LIFECYCLE_ENDS.join(', ')}`);
+  const phases = lifecycle.phases;
+  if (!(Array.isArray(phases) && phases.length >= 1 && phases.length <= 32)) {
+    no('lifecycle.phases must be a list of 1..32 phases');
+    return;
+  }
+  phases.forEach((p, i) => {
+    const at = `lifecycle.phases[${i}]`;
+    if (!isObject(p)) {
+      no(`${at} must be an object`);
+      return;
+    }
+    for (const key of unknown(p, PHASE_KEYS)) no(`unknown key ${at}.${key}`);
+    if (!(typeof p.id === 'string' && p.id.length <= 64 && PHASE_ID_RE.test(p.id))) no(`${at}.id must be phase-<n>-<name>`);
+    if (!PHASE_VERBS.includes(p.verb)) no(`${at}.verb must be one of ${PHASE_VERBS.join(', ')}`);
+    if (!(Array.isArray(p.next) && p.next.length <= 4 && p.next.every((n) => n === 'end' || (typeof n === 'string' && n.length <= 64 && PHASE_ID_RE.test(n))))) {
+      no(`${at}.next must be a list of at most 4 phase ids or end`);
+    }
+    if (!LIFECYCLE_GATES.includes(p.gate)) no(`${at}.gate must be one of ${LIFECYCLE_GATES.join(', ')}`);
+  });
 }
 
 function field(d, path) {

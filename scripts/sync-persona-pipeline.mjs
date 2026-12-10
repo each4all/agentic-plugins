@@ -78,7 +78,7 @@ import { isCliEntry } from './lib/cli-entry.mjs';
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // The format the generated loader reads (lib/persona.mjs READER_MINOR): the
 // check forgives an unknown scalar only where the loader does too.
-const DECLARATION_FAMILY = 'persona-declaration-1.4';
+const DECLARATION_FAMILY = 'persona-declaration-1.5';
 const REGISTRY_REL = 'core/skills/decide/references/decision-axes.yml';
 
 async function loadValidator() {
@@ -120,6 +120,40 @@ function normalizePreset(axes) {
 
 function sameJson(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
+ * The start lifecycle's cross-field rules (persona.json format 1.5): each
+ * phase id once, each edge to a declared phase or end, each phase's verb one
+ * the declaration lists, an end reached from some phase, the commit end and
+ * the plan approval only with the commit surface (engineer's).
+ */
+export function lifecycleFailures(d, where) {
+  const failures = [];
+  const lc = d.lifecycle;
+  if (!isPlainObject(lc) || !Array.isArray(lc.phases)) return failures;
+  const ids = new Set();
+  for (const p of lc.phases) {
+    if (!isPlainObject(p)) continue;
+    if (ids.has(p.id)) failures.push(`${where}: lifecycle phase ${p.id} is declared twice`);
+    ids.add(p.id);
+    if (isPlainObject(d.verbs) && !Object.hasOwn(d.verbs, p.verb)) failures.push(`${where}: lifecycle phase ${p.id} runs ${p.verb}, which verbs does not declare`);
+  }
+  let reachesEnd = false;
+  for (const p of lc.phases) {
+    if (!isPlainObject(p) || !Array.isArray(p.next)) continue;
+    for (const n of p.next) {
+      if (n === 'end') reachesEnd = true;
+      else if (!ids.has(n)) failures.push(`${where}: lifecycle phase ${p.id} leads to ${n}, which is not a declared phase`);
+      else if (n === p.id) failures.push(`${where}: lifecycle phase ${p.id} leads to itself`);
+    }
+  }
+  const commit = d.capabilities?.commit_surface === true;
+  if (lc.end === 'commit' && !commit) failures.push(`${where}: lifecycle.end is commit, but capabilities.commit_surface is off`);
+  if (lc.end === 'owner-publish' && commit) failures.push(`${where}: lifecycle.end is owner-publish, but capabilities.commit_surface is on (the commit surface ends the lifecycle)`);
+  if (!commit && lc.phases.some((p) => p?.gate === 'plan-approval')) failures.push(`${where}: a lifecycle phase passes the plan approval, which only the commit surface's persona may (ADR-0074 Decision 3: founder's and designer's approvals stay)`);
+  if (commit && !reachesEnd) failures.push(`${where}: no lifecycle phase leads to end, so the commit is never reached`);
+  return failures;
 }
 
 /**
@@ -171,6 +205,8 @@ function crossFieldFailures({ persona, pluginDir, declaration, registry, units, 
       if (!presets[id]) failures.push(`${where}: decide.profile_presets.${profile} names ${JSON.stringify(id)}, which is not a registry preset`);
     }
   }
+  // Format 1.5 (ADR-0074 Decision 5, item 2): the start lifecycle's edges.
+  failures.push(...lifecycleFailures(d, where));
   const fallbackAxes = new Set((decide.fallback?.axes ?? []).map((a) => a.id));
   for (const axis of decide.tie_break ?? []) {
     if (!fallbackAxes.has(axis)) failures.push(`${where}: decide.tie_break names ${JSON.stringify(axis)}, which is not a fallback axis`);

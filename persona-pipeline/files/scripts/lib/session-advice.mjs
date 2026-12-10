@@ -164,10 +164,12 @@ export function sessionAdviceLines(advice) {
 // passes both here. The host comes from the CLI's flag, never from the file.
 //
 // This slice takes the inputs a proposal has in any session today. It
-// refuses two: a context reading, which is never read back from a file
-// (Decision 6, item 4; a sensor hands it to the function in process, A3), and
-// `chainContinues`, since no continuation runs yet (the continuation's own
-// wiring passes it, W1a). The checkout defaults to the one the command runs
+// refuses two from the file: a context reading, which is never read back from
+// a file (Decision 6, item 4), and `chainContinues`, since no continuation
+// runs yet (the continuation's own wiring passes it, W1a). The reading comes
+// from the caller instead (`measuredContext`): on Claude the CLI runs the
+// runtime's sensor in process, in the session that advises
+// (lib/context-reading.mjs, C2), and on Codex there is none. The checkout defaults to the one the command runs
 // in, asked for only when the file names none (`defaultCheckout` may be a
 // function, called then); a proposal naming another checkout (a macro's child
 // in a worktree) says so in the file.
@@ -177,7 +179,7 @@ export const CLI_INPUT_KEYS = Object.freeze(['command', 'resumes', 'needsConvers
  * The seventh field's text (or the advice as JSON) from the input file's
  * text. Throws SessionAdviceError on any input it does not take.
  */
-export function sessionAdviceFromInput({ host, inputText, defaultCheckout, format = 'text' }) {
+export function sessionAdviceFromInput({ host, inputText, defaultCheckout, format = 'text', measuredContext = null }) {
   if (format !== 'text' && format !== 'json') fail(`format must be text or json (got ${JSON.stringify(format)})`);
   let input;
   try {
@@ -194,6 +196,6 @@ export function sessionAdviceFromInput({ host, inputText, defaultCheckout, forma
   if (input.checkout === null) fail('checkout must name a directory when given: leave it out for the checkout the command runs in');
   const checkout = input.checkout ?? (typeof defaultCheckout === 'function' ? defaultCheckout() : defaultCheckout);
   if (checkout === null || checkout === undefined) fail('the checkout could not be established: name it in the input file');
-  const advice = sessionAdvice({ ...input, host, checkout });
+  const advice = sessionAdvice({ ...input, host, checkout, measuredContext: host === 'codex' ? null : measuredContext });
   return format === 'json' ? JSON.stringify(advice) : sessionAdviceLines(advice).join('\n');
 }

@@ -72,10 +72,9 @@ const ENGINEER_JOINED_VERBS = [
 ];
 
 describe('declaration 1.1: which personas declare verbs', () => {
-  it('founder and designer declare verbs (format 1.2, which adds peer); engineer declares 1.4 (1.3 adds the investigate brief names, 1.4 its brief profile and ensemble type), exactly the verbs whose runbooks joined the regions, and no peer (DD4, PC3 U7)', () => {
+  it('every persona declares verbs in format 1.5 (1.2 adds peer, 1.3 the investigate brief names, 1.4 its brief profile and ensemble type, 1.5 the start lifecycle); engineer, exactly the verbs whose runbooks joined the regions, and no peer (DD4, PC3 U7)', () => {
     deepStrictEqual(withVerbs, ['designer', 'engineer', 'founder']);
-    for (const p of ['designer', 'founder']) strictEqual(declaration(p).schema, 'persona-declaration-1.2');
-    strictEqual(declaration('engineer').schema, 'persona-declaration-1.4');
+    for (const p of ['designer', 'engineer', 'founder']) strictEqual(declaration(p).schema, 'persona-declaration-1.5');
     strictEqual(declaration('engineer').peer, undefined);
     ok(ENGINEER_JOINED_VERBS.length > 0, 'a joined engineer verb (guards a vacuous pass)');
     // Contract: the generator's region markers — a declared verb whose runbook holds no

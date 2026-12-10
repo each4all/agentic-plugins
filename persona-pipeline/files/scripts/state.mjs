@@ -68,7 +68,7 @@ import { hrtime, pid } from 'node:process';
 // --show-current` for branch-keyed active workflow lookup. This is
 // the only `child_process` use in state.mjs; all other modules
 // continue to inject the branch via `gitBaseline.branch`.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 // ADR-0028 N1 — shared pathspec injection defense for Layer 2 write-side
 // (recordManifestEntry) and Layer 3 read-side (phase7-commit.mjs
 // pre-stage re-validation). Single source of truth in validate-commit.mjs
@@ -179,6 +179,8 @@ import {
 import { continuationOn, resolveContinuationLevel } from './lib/continuation-level.mjs';
 import { evidenceDigest, executorLiveness, headCommit, markedCommits, reconcileFacts, resolveExecutor } from './lib/continue-claim.mjs';
 import { sessionAdvice, sessionAdviceFromInput } from './lib/session-advice.mjs';
+import { ENSEMBLE_RESULTS_CAPPED, PERSONA_BOUNDARIES, READ_ONLY_HOLDS, callerEnvironment, continueCheckAnswer, continueCheckExit } from './lib/continue-check.mjs';
+import { readContextReading } from './lib/context-reading.mjs';
 import {
   HOLD_PERSONA_CAPABILITY,
   HOLDS_PROTOCOL,
@@ -3640,9 +3642,11 @@ function serializeFrontmatter(fm) {
  *
  * The parser accepts only the shape produced by serializeFrontmatter
  * above — unknown keys throw, mis-indented blocks throw. This is a
- * round-trip parser, not a general YAML parser.
+ * round-trip parser, not a general YAML parser. `validate: false` skips the
+ * schema's checks (the continue check's classifying parse alone passes it,
+ * ADR-0074 Decision 5, item 1): its record is never written back.
  */
-export function parseWorkflowFile(text) {
+export function parseWorkflowFile(text, { validate = true } = {}) {
   if (!text.startsWith('---\n')) {
     throw new Error('Missing frontmatter open delimiter (expected "---\\n" at file start).');
   }
@@ -3841,7 +3845,7 @@ export function parseWorkflowFile(text) {
   // Without this, future-schema or hand-edited workflow files could be
   // mutated and rewritten as if they were valid schema=1 (Codex Round 1
   // MAJOR #9 + #10).
-  validateFrontmatter(fm);
+  if (validate) validateFrontmatter(fm);
 
   return { frontmatter: fm, body };
 }
@@ -10747,6 +10751,696 @@ export async function continueClaim({
 }
 
 // -----------------------------------------------------------------------------
+// Public API: continueCheck (ADR-0074 Decision 5, items 1 and 2, and Decision
+// 2; C2-continue-check)
+//
+// The gatherer of the check lib/continue-check.mjs decides: it reads the
+// workflow once (one parsed snapshot, D-1) and the evidence beside it, the
+// level, the claim's dry take, the Phase 7 facts at the commit boundary and,
+// on Claude, the session's context reading, and passes them as facts. It
+// writes nothing: no lock, no workflow write, no temporary index; its git
+// reads run read-only (readOnlyGitEnv: no optional lock, no lazy fetch, no
+// filesystem monitor), so no index refresh or object is written either.
+// Under an autopilot run it reads nothing at all.
+
+// The parse the check reads with (D-6): strict, as every reader, and where
+// that refuses, a parse without the schema's checks that classifies what it
+// found: a gate this version does not know, a next step kind it does not
+// know; anything else is unreadable.
+function classifyingParse(text) {
+  try {
+    return { ...parseWorkflowFile(text), classified: null };
+  } catch (strictErr) {
+    let loose;
+    try {
+      loose = parseWorkflowFile(text, { validate: false });
+    } catch {
+      return { unreadable: String(strictErr?.message ?? strictErr) };
+    }
+    const fm = loose.frontmatter;
+    if (typeof fm.awaiting_owner_gate === 'string' && fm.awaiting_owner_gate !== '' && !VALID_WORKFLOW_OWNER_GATES.has(fm.awaiting_owner_gate)) {
+      return { ...loose, classified: 'owner-gate' };
+    }
+    if (Object.hasOwn(fm, 'next_step_kind') && !VALID_NEXT_STEP_KINDS.has(fm.next_step_kind)) {
+      return { ...loose, classified: 'next-step-unrecognized' };
+    }
+    return { unreadable: String(strictErr?.message ?? strictErr) };
+  }
+}
+
+// The owner gate set on a workflow (any value, one this version does not
+// know included), or null.
+function ownerGateFact(fm) {
+  const gate = fm.awaiting_owner_gate;
+  if (typeof gate !== 'string' || gate === '') return null;
+  return { gate, known: VALID_WORKFLOW_OWNER_GATES.has(gate), run_id: fm.awaiting_owner_run_id ?? null };
+}
+
+// ADR-0067 Decision 8 — the bounded consensus proposal a conflict carries, as
+// consensusProposal judges it, from the snapshot: current only for a conflict
+// gate with its run recorded as a conflict and its task file present.
+async function consensusFact(workflowPath, fm, runId, host) {
+  if (typeof runId !== 'string' || runId === '') return null;
+  const result = (fm.ensemble_results ?? []).find((e) => e?.run_id === runId);
+  if (!result || result.verdict !== 'conflict') return null;
+  const paths = consensusTaskPaths(workflowPath, fm.workflow_id, runId);
+  if (!paths || !(await pathStat(paths.file))) return null;
+  return { run_id: runId, task_file: paths.file, command: consensusCommand(paths.file, host) };
+}
+
+// The synthesis conflicts of the workflow: every result recorded `conflict`,
+// of any phase (a verb interrupted before its gate leaves one behind for the
+// next), stands until its run's consensus task is renamed resolved, the rule
+// the runbooks' own hold reads (the decide and investigate conflict holds):
+// every way a conflict gate leaves retires the task (retireConsensusTask).
+// The workflow's prose is never read for it: text an owner or a peer wrote
+// can quote any clear. A next step recorded since resolves nothing. Sets
+// `facts.conflict` to the first conflict standing. A list at its retention
+// cap may have lost a conflict to the prune, which keeps no record of what
+// it cut: that history is unreadable.
+function conflictFacts(fm, workflowPath, facts) {
+  const rows = Array.isArray(fm.ensemble_results) ? fm.ensemble_results : [];
+  if (rows.length >= ENSEMBLE_RESULTS_RETENTION_CAP) {
+    facts.unreadable ??= { what: ENSEMBLE_RESULTS_CAPPED, why: `the list holds ${rows.length}, its retention cap, so a conflict may have been pruned from it` };
+    return;
+  }
+  facts.conflict = conflictFact(rows, fm.workflow_id, workflowPath);
+}
+function conflictFact(rows, workflowId, workflowPath) {
+  for (const row of rows) {
+    if (row?.verdict !== 'conflict') continue;
+    const id = typeof row.run_id === 'string' && row.run_id !== '' ? row.run_id : null;
+    if (id === null) return { run_id: null };
+    const paths = consensusTaskPaths(workflowPath, workflowId, id);
+    if (paths !== null && regularFileProblem(paths.resolved) === null) continue;
+    return { run_id: id };
+  }
+  return null;
+}
+
+// The next step a verb's last write recorded, as the check reads it.
+function nextStepFact(fm, body) {
+  if (!Object.hasOwn(fm, 'next_step_kind')) return { state: 'missing', why: 'the verb recorded no next step' };
+  const kind = fm.next_step_kind;
+  if (kind === 'verify') return { state: 'unrecognized', why: 'a verify next step is the autopilot driver\'s, never an interactive chain\'s' };
+  const { detail } = projectNextStep(fm, { digest: publicationDigest(fm, body), verbProfiles: personaVerbProfiles() });
+  if (detail.state === 'absent') {
+    return kind === 'verb' || kind === 'done'
+      ? { state: 'argument-missing', why: `the ${kind} next step records no arguments (next_step_detail): the proposal's invocation cannot be told` }
+      : { state: 'stale', why: 'the next step records no detail, so its freshness cannot be shown' };
+  }
+  if (detail.state === 'unreadable') return { state: 'unrecognized', why: `the next step's detail cannot be read: ${detail.diagnostic}` };
+  if (detail.state === 'stale') return { state: 'stale', why: `the next step's detail is stale: ${detail.diagnostic}` };
+  return { state: 'fresh', detail };
+}
+
+// ADR-0074 Decision 3, item 2 — the engineer plan approval passes on the
+// three records, or stops with why: a current direction approval; the latest
+// plan-verify attempt in ledger order, closed and reading passed or concerns,
+// registered strictly after the approval (a newer attempt of any outcome is
+// the one read: an older pass never stands in for it); and a current HIGH
+// within-direction mark that names that approval and that attempt.
+export function planApprovalStop(fm, body) {
+  const stopWith = (why) => ({ reason: 'plan-approval', why: `${why}: the owner approves the plan` });
+  const db = directionBinding(fm, body);
+  if (db.approval.state !== 'current') return stopWith(`no current direction approval (${db.approval.state}${db.approval.why ? `, ${db.approval.why}` : ''})`);
+  const decoded = decodeReviewAttempts(fm[REVIEW_ATTEMPTS_KEY]);
+  if (decoded.state !== 'ok' && decoded.state !== 'absent') return stopWith(`the review attempts read ${decoded.state}`);
+  const latest = (decoded.state === 'absent' ? [] : decoded.doc.attempts ?? []).filter((a) => a && typeof a === 'object' && a.type === 'plan-verify').at(-1);
+  if (!latest) return stopWith('no plan-verify attempt is recorded');
+  // A plan-verify result an older writer recorded with no attempt (a legacy
+  // row) may be newer than every attempt, and the review reader reads it as
+  // unknown: it never lets an older attempt stand.
+  const known = new Set((decoded.doc.attempts ?? []).map((a) => a?.run_id ?? a?.id));
+  const legacy = (Array.isArray(fm.ensemble_results) ? fm.ensemble_results : []).find((r) => r?.ensemble_type === 'plan-verify' && typeof r.run_id === 'string' && r.run_id !== '' && !known.has(r.run_id));
+  if (legacy) return stopWith(`plan-verify run ${legacy.run_id} is recorded with no attempt, so the latest review cannot be told`);
+  if (latest.state !== 'closed' || !['passed', 'concerns'].includes(latest.outcome)) {
+    return stopWith(`the latest plan-verify attempt ${latest.id} reads ${latest.state === 'closed' ? latest.outcome : latest.state}`);
+  }
+  const registered = Date.parse(latest.registered_at ?? '');
+  const approved = Date.parse(db.approval.doc.approved_at);
+  if (!(Number.isFinite(registered) && registered > approved)) {
+    return stopWith(`the latest plan-verify attempt ${latest.id} was not made after the direction approval ${db.approval.doc.id} (run plan-verify again)`);
+  }
+  if (db.mark.state !== 'current') return stopWith(`the within-direction mark is ${db.mark.state}${db.mark.why ? ` (${db.mark.why})` : ''}`);
+  if (db.mark.doc.confidence !== 'HIGH') return stopWith(`the within-direction mark is ${db.mark.doc.confidence}`);
+  if (db.mark.doc.plan_verify_attempt !== latest.id) return stopWith('the within-direction mark names another plan-verify attempt');
+  return null;
+}
+
+// What the refine record says of the step proposed (ADR-0073): an open pass
+// (interrupted), a run still open where the step leaves refine for good, or
+// an incomplete end with no critique since, whatever step is proposed (a
+// critique proposed to recover is the owner's to start); null where nothing
+// holds. A critique since is the one the refine writer's start takes
+// (refineRun's critiqueSince): an attempt of the critique phase, of a
+// critique review type, begun after the end, closed with a completed
+// synthesis; a failed one, or another review type, brings nothing back.
+function refineFact(fm, leaving) {
+  const r = projectRefineRuns(fm[REFINE_RUNS_KEY]);
+  if (r.state === 'unreadable') return { unreadable: r.diagnostic };
+  if (r.state !== 'ok') return null;
+  if (r.open_run?.open_pass) return { incomplete: true, why: `refine run ${r.open_run.id} has an open pass (${r.open_run.open_pass.id}): it was interrupted` };
+  if (r.open_run && leaving) return { incomplete: true, why: `refine run ${r.open_run.id} is still open` };
+  if (r.open_run === null && r.last_ended?.state === 'incomplete') {
+    const review = decodeReviewAttempts(fm[REVIEW_ATTEMPTS_KEY]);
+    if (review.state === 'later-version' || review.state === 'unreadable') return { unreadable: `the review attempts read ${review.state}, so no critique since refine run ${r.last_ended.id} ended can be told` };
+    const endedAt = Date.parse(r.last_ended.ended_at ?? '');
+    const since = Number.isFinite(endedAt) && (review.doc?.attempts ?? []).some((a) => a?.phase === 'critique' && CRITIQUE_REVIEW_TYPES.has(a?.type)
+      && completedSynthesis(a) && attemptBegan(a) !== null && Date.parse(attemptBegan(a)) > endedAt);
+    if (!since) return { incomplete: true, why: `refine run ${r.last_ended.id} ended incomplete and no completed critique has run since` };
+  }
+  return null;
+}
+
+// The workflow-wide holds every step and the archive read (ADR-0074
+// Decision 2, item 3): the refine record, and the review hold as Phase 7
+// reads it (reviewGate: the latest review outcome failed, degraded,
+// unavailable, malformed or unknown, a later-version record included, or a
+// skip that holds). An owner acceptance of that attempt lifts the hold only
+// for the working tree it was given for, which Phase 7 compares by capturing
+// the tree, a write; the check writes nothing, so it stops unreadable there.
+async function holdFacts({ fm, leaving, facts }) {
+  const refine = refineFact(fm, leaving);
+  if (refine?.unreadable) facts.unreadable ??= { what: 'the refine runs', why: refine.unreadable };
+  else if (refine) facts.refine = refine;
+  const gate = reviewGate(fm, { cap: ENSEMBLE_RESULTS_RETENTION_CAP });
+  if (!gate.blocking) return;
+  if (gate.acceptance?.state === 'matches') {
+    facts.unreadable ??= { what: 'the owner\'s review acceptance', why: `it names attempt ${gate.latest?.id ?? 'unknown'} for a working tree the check cannot compare without writing: Phase 7 compares it` };
+    return;
+  }
+  facts.review = { held: true, why: `the latest review outcome holds the step back (${gate.latest?.outcome ?? 'unknown'}${gate.latest?.id ? `, attempt ${gate.latest.id}` : ''}${gate.latest?.reason ? `, ${gate.latest.reason}` : ''})` };
+}
+
+// The step proposed past a boundary, read for the rules that govern it: the
+// transition, the critique cap (it governs a critique), an open CRITICAL (it
+// holds anything but refine leaving a critique), the refine record, and at
+// the commit the Phase 7 facts. `completedVerb` is the verb of the step the
+// boundary follows; `target` is {kind: verb|phase|commit|close, verb, phase}.
+async function targetFacts({ workflowPath, fm, checkout, completedVerb, target, facts, ctx, seams }) {
+  const proposedVerb = target.kind === 'verb' ? target.verb : target.kind === 'phase' ? target.phase.verb : null;
+  ctx.transition = target.kind === 'verb' ? `verb:${target.verb}` : target.kind === 'phase' ? `phase:${target.phase.id}` : target.kind;
+  if (proposedVerb === 'critique') {
+    const cap = interactiveCapState(fm);
+    facts.cap = { governs: true, atCap: cap.at_cap, why: cap.state === 'unreadable' ? `the interactive critique count cannot be read (${cap.diagnostic})` : `the interactive critique cap is reached (${cap.rounds} of ${cap.limit} rounds)` };
+  }
+  await holdFacts({ fm, leaving: target.kind === 'commit' || target.kind === 'close', facts });
+  if (completedVerb === 'critique' && proposedVerb !== 'refine' && !capabilityOn('dispatch_target')) {
+    facts.unreadable ??= { what: 'the critique outcome', why: `${personaName()} records no critique outcome, so whether a CRITICAL is open cannot be told` };
+  } else if (completedVerb === 'critique' && proposedVerb !== 'refine') {
+    const identity = critiqueRunIdentity(fm, ctx.body);
+    const ledger = await critiqueOutcomeLedger(workflowPath, fm);
+    const read = currentCritiqueOutcome(fm, identity, { ledger });
+    if (!read.current) facts.unreadable ??= { what: 'the critique outcome', why: `it is not the current critique's (${read.reason}), so whether a CRITICAL is open cannot be told` };
+    else facts.critique = { criticalOpen: (read.doc.open_critical ?? 0) > 0, why: `${read.doc.open_critical} CRITICAL finding(s) are open in the current critique outcome` };
+  }
+  if (target.kind === 'commit') {
+    if (!capabilityOn('commit_surface')) {
+      facts.edge = { kind: 'owner-publish', why: `${personaName()} runs no commit: the owner saves and publishes the deliverable` };
+      return;
+    }
+    try {
+      facts.commit = await seams.commitFacts({ fm, checkout });
+    } catch (err) {
+      facts.unreadable ??= { what: 'the Phase 7 staging facts', why: String(err?.message ?? err) };
+    }
+    facts.edge = { kind: 'review-binding-inactive', why: 'the commit reads the review binding, which takes effect only once ADR-0069 Decision 3 is accepted (V1); until then Phase 7 keeps the owner\'s confirmation (ADR-0074 Decision 7, item 3)' };
+  } else if (target.kind === 'close') {
+    if (!capabilityOn('commit_surface')) {
+      facts.edge = { kind: 'end-of-deliverable', why: 'the verb recorded done: the deliverable is complete' };
+      return;
+    }
+    try {
+      if (!noActiveChildrenCheck(fm)) {
+        facts.edge = { kind: 'close-refused', why: 'the workflow has active children: Phase 7 refuses its close' };
+        return;
+      }
+      const cls = await seams.closeClass({ fm, checkout });
+      if (cls !== 'close') facts.edge = { kind: 'close-refused', why: `Phase 7's classifier reads ${cls}, not close: /engineer:commit is the owner's` };
+    } catch (err) {
+      facts.unreadable ??= { what: 'the no-change classifier', why: String(err?.message ?? err) };
+    }
+  }
+}
+
+// The profile the workflow's verb runs: the one recorded when the verb
+// declares it, and otherwise (an empty, absent or unknown profile) the verb's
+// declared default, as its command resolves it (a compose given no profile,
+// or one it does not know, is a plan compose).
+function effectiveProfile(fm) {
+  const declared = loadPersona().verbs?.[fm.verb];
+  const p = fm.profile;
+  if (typeof p === 'string' && p !== '' && (declared?.profiles ?? []).includes(p)) return p;
+  return declared?.default_profile ?? null;
+}
+
+// The approvals that stand on leaving the step a boundary follows. `gate` is
+// a lifecycle phase's declared gate (`none` included); null for a verb
+// chain, whose approvals follow from the verb and its profile.
+export function approvalFact(fm, body, { completedVerb, profile = null, gate = null, proposedVerb = null }) {
+  const engineer = capabilityOn('commit_surface');
+  if (gate === 'owner-approval') return { reason: 'owner-approval', why: 'the lifecycle\'s approval here is the owner\'s' };
+  // A refine's confirmations are the owner's whatever came before it: read
+  // ahead of the direction and plan approvals, whose current approval says
+  // nothing about the refine that follows.
+  if (!engineer && proposedVerb === 'refine') return { reason: 'owner-approval', why: `${personaName()}'s refine changes claims the owner owns: its choice of findings stays the owner's (ADR-0074 Decision 3)` };
+  if (gate === null && proposedVerb === 'refine') return { reason: 'owner-approval', why: 'a standalone refine is asked for by hand: its confirmation of each change stays the owner\'s (ADR-0074 Decision 3)' };
+  const direction = gate === 'direction-approval' || (gate === null && completedVerb === 'decide');
+  if (direction) {
+    if (engineer && directionBinding(fm, body).approval.state === 'current') return null;
+    return { reason: 'direction-approval', why: 'the direction approval stays the owner\'s (ADR-0074 Decision 3, item 2)' };
+  }
+  if (engineer && (gate === 'plan-approval' || (gate === null && completedVerb === 'compose' && profile === 'plan'))) return planApprovalStop(fm, body);
+  if (!engineer && gate === null && completedVerb === 'compose') return { reason: 'owner-approval', why: `${personaName()}'s plan or spec is the deliverable: its approval stays the owner's (ADR-0074 Decision 3)` };
+  return null;
+}
+
+// The claim's dry take on the snapshot (continuation-records takeClaim, which
+// writes nothing): what the step's locked take would answer now.
+async function claimFact({ fm, checkout, host, env, transition, level, now, seams }) {
+  if (host !== 'claude') return null;
+  // On Claude every continued step takes a claim: a boundary that named no
+  // transition has none to take, and admits nothing.
+  if (transition === 'none') return { state: 'unreadable', why: 'the check named no transition for the step\'s claim' };
+  // The locked take refuses a checkout on another branch than the workflow's.
+  const expected = fm.git_baseline?.branch;
+  if (typeof expected === 'string' && expected !== '') {
+    const branch = currentGitBranch(checkout);
+    if (branch !== expected) return { state: 'unreadable', why: `the checkout is on ${branch || 'no branch'}, not the workflow's branch ${expected}` };
+  }
+  const resolved = await seams.executorOf({ host, env });
+  if (!resolved.ok) return { state: 'executor-unknown', why: resolved.detail };
+  const raw = fm[CONTINUE_CLAIM_KEY];
+  const held = claimState(raw).claim;
+  const liveness = held ? await seams.livenessOf(held.executor) : null;
+  // The locked take refuses an unmerged index (its working-tree capture).
+  // The repository's own index, as the take's capture reads it, never one
+  // another selected (GIT_INDEX_FILE).
+  const { GIT_INDEX_FILE: _otherIndex, ...indexEnv } = env;
+  const unmerged = spawnSync('git', ['-C', checkout, 'ls-files', '-u', '-z'], { encoding: 'utf8', env: indexEnv });
+  if (unmerged.status !== 0) return { state: 'unreadable', why: 'the index cannot be read for unmerged paths' };
+  if (unmerged.stdout !== '') return { state: 'unreadable', why: 'the index holds unmerged paths: the step\'s take would refuse it' };
+  const reconcile = reconcileFacts(fm, { marked: markedCommits({ repoRoot: checkout, baseline: fm.git_baseline?.head, workflowId: fm.workflow_id, env }) });
+  const next = currentNextStep(fm);
+  try {
+    const decided = takeClaim(raw, {
+      basisMoved: null, revision: projectRevision(fm) + 1, transition, next, executor: resolved.executor,
+      // The tree and evidence digest the take captures, at their longest
+      // (sha256), so the bound below is measured on as many bytes.
+      before: { next, tree: '0'.repeat(64), evidence_digest: '0'.repeat(64) }, now, claimId: claimIdFor(now, '00000000'),
+      budgetLimit: level?.stepBudget ?? null, liveness,
+      reconcileOpen: reconcile.blocking, commitPending: reconcile.facts.some((x) => x.kind === 'commit'),
+    });
+    // The locked take refuses a claim that would carry the frontmatter past
+    // what an entry brief reads; measured here on the frontmatter as the take
+    // would write it (the attempt mark the lock adds aside).
+    if (typeof decided.raw === 'string') {
+      const text = assembleWorkflowFile({ ...fm, [CONTINUE_CLAIM_KEY]: decided.raw, [REVISION_KEY]: projectRevision(fm) + 1 }, '');
+      const end = text.indexOf('\n---\n', 4);
+      if (end < 0 || Buffer.byteLength(text.slice(0, end + 5), 'utf8') > FRONTMATTER_READ_MAX_BYTES) {
+        return { state: 'unreadable', why: `the claim would carry the frontmatter past the ${FRONTMATTER_READ_MAX_BYTES} bytes an entry brief reads: the step's take would refuse it` };
+      }
+    }
+    return { state: decided.state, why: decided.diagnostic };
+  } catch (err) {
+    return { state: 'unreadable', why: String(err?.message ?? err) };
+  }
+}
+
+// A close result as the close printed it (`archived_to`, `close_reason`),
+// from a file the caller kept; `{ ok: false, why }` when it cannot be read.
+function readCloseResult(inputFile) {
+  if (typeof inputFile !== 'string' || inputFile === '') return { ok: false, why: 'no close result was given (--input-file): the close result is lost' };
+  const notFile = regularFileProblem(inputFile);
+  if (notFile !== null) return { ok: false, why: `the close result cannot be read (${notFile})` };
+  let doc;
+  try {
+    doc = JSON.parse(readFileSync(inputFile, 'utf8'));
+  } catch (err) {
+    return { ok: false, why: `the close result ${inputFile} cannot be read (${err?.code ?? err?.message ?? err})` };
+  }
+  if (doc === null || typeof doc !== 'object' || typeof doc.archived_to !== 'string' || !isAbsolute(doc.archived_to)) {
+    return { ok: false, why: 'the close result names no archived workflow (archived_to)' };
+  }
+  const reason = typeof doc.close_reason === 'string' && doc.close_reason.trim() !== '' ? doc.close_reason : null;
+  return { ok: true, archived_to: doc.archived_to, close_reason: reason };
+}
+
+const defaultContinueSeams = {
+  commitFacts: async ({ fm, checkout }) => {
+    const gate = reviewGate(fm);
+    const { commitAdmissionFacts } = await import('./phase7-commit.mjs');
+    const a = await commitAdmissionFacts({ repoRoot: checkout, frontmatter: fm });
+    const absent = a.rules.filter((r) => r.rule === null);
+    return {
+      reviewHold: gate.held ? `the latest review outcome holds the commit back (${gate.latest?.outcome ?? 'unknown'}${gate.latest?.id ? `, attempt ${gate.latest.id}` : ''})` : null,
+      subjectRuleAbsent: absent.length > 0 ? `${absent.length} commit(s) have no subject_rule (no package map): the subject is the owner's` : null,
+      askUser: a.askUser ? `the staging set asks the owner (${a.branch})` : null,
+    };
+  },
+  closeClass: async ({ fm, checkout }) => {
+    const { classifyNoChanges } = await import('./phase7-commit.mjs');
+    const manifest = Array.isArray(fm.commit_manifest) ? fm.commit_manifest : [];
+    return classifyNoChanges({ repoRoot: checkout, frontmatter: fm, manifestPaths: manifest.map((e) => e.path) }).path;
+  },
+  archiveGate: async ({ fm, checkout }) => {
+    const { workflowArchiveGate } = await import('./session-handoff.mjs');
+    return workflowArchiveGate(checkout, fm, { timeoutMs: 5000 });
+  },
+  // A Phase 7 result the archive follows: Phase 7's own terminal write
+  // (commit-complete, marker set) and a commit marked with the workflow since
+  // its baseline. A close archives the workflow itself, and a done proposal's
+  // rationale is a proposal, never a result.
+  phase7Result: async ({ fm, checkout, env }) => {
+    if (fm.current_phase !== 'commit-complete' || fm.terminal_marker !== true) return false;
+    const marked = markedCommits({ repoRoot: checkout, baseline: fm.git_baseline?.head, workflowId: fm.workflow_id, env });
+    return Array.isArray(marked) && marked.length > 0;
+  },
+  executorOf: resolveExecutor,
+  livenessOf: executorLiveness,
+};
+
+/**
+ * The continue check at `boundary` (lib/continue-check.mjs PERSONA_BOUNDARIES)
+ * for the workflow `workflowPath` of the checkout `repoRoot`. `to` names the
+ * next phase where a lifecycle phase leads to more than one (or `end`);
+ * `inputFile` is the close result a close-done boundary reads. Returns the
+ * answer (continueCheckAnswer); throws only on a usage error.
+ */
+export async function continueCheck(args) {
+  // Every git read of the check, the ones Phase 7's helpers run with the
+  // process environment included, runs read-only (readOnlyGitEnv). Checks
+  // that overlap in one process share the setting: the first sets it, the
+  // last restores the values the first found, so no check's restore lands
+  // while another still reads. The count lives on the process, not the
+  // module: every persona's copy of this function shares one environment.
+  const holds = (globalThis[OPTIONAL_LOCKS_HOLDS] ??= { count: 0, prior: undefined });
+  // The caller's environment, as it was before any check set the read-only
+  // variables: the level reads it (gatherContinueCheck), since the runtime
+  // reads an injected GIT_CONFIG_PARAMETERS as a checkout override.
+  const given = callerEnvironment(args?.env);
+  const callerEnv = given === process.env ? { ...process.env } : given;
+  if (holds.count++ === 0) {
+    const set = readOnlyGitEnv(process.env);
+    holds.prior = Object.fromEntries(Object.keys(set).map((k) => [k, process.env[k]]));
+    Object.assign(process.env, set);
+  }
+  try {
+    return await gatherContinueCheck({ ...args, env: callerEnv });
+  } finally {
+    if (--holds.count === 0) {
+      for (const [k, v] of Object.entries(holds.prior)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  }
+}
+const OPTIONAL_LOCKS_HOLDS = READ_ONLY_HOLDS;
+
+// The variables that keep a git read from writing, over `env`: no optional
+// lock (no index refresh), no lazy fetch of a partial clone's missing objects,
+// and no filesystem monitor hook (core.fsmonitor off, appended to
+// GIT_CONFIG_PARAMETERS, the environment's configuration of highest
+// precedence, after any entry it already carries).
+export function readOnlyGitEnv(env) {
+  const prior = typeof env.GIT_CONFIG_PARAMETERS === 'string' && env.GIT_CONFIG_PARAMETERS.trim() !== '' ? `${env.GIT_CONFIG_PARAMETERS} ` : '';
+  return {
+    GIT_OPTIONAL_LOCKS: '0',
+    GIT_NO_LAZY_FETCH: '1',
+    GIT_CONFIG_PARAMETERS: `${prior}'core.fsmonitor'='false'`,
+  };
+}
+
+// A regular file at `p`, or why not (a FIFO or a directory is never opened).
+function regularFileProblem(p) {
+  try {
+    const st = lstatSync(p);
+    return st.isFile() ? null : `${p} is not a regular file`;
+  } catch (err) {
+    return `${p}: ${err?.code ?? err?.message ?? err}`;
+  }
+}
+
+async function gatherContinueCheck({
+  workflowPath, repoRoot, host = 'claude', boundary, to = null, inputFile = null,
+  env = process.env, now = new Date(),
+  resolveLevel = resolveContinuationLevel, readContext = readContextReading, seams = {},
+}) {
+  validateHost(host);
+  if (!PERSONA_BOUNDARIES.includes(boundary)) throw new Error(`continue-check: --boundary is one of ${PERSONA_BOUNDARIES.join(', ')} (got ${JSON.stringify(boundary)})`);
+  if (typeof repoRoot !== 'string' || repoRoot === '') throw new Error('continue-check: --repo-root, the workflow\'s checkout, is required');
+  if (boundary !== 'close-done' && (typeof workflowPath !== 'string' || workflowPath === '')) throw new Error('continue-check: --workflow-path is required');
+  const s = { ...defaultContinueSeams, ...seams };
+  const persona = personaName();
+  const checkout = resolvePath(repoRoot);
+  const ctx = { persona, host, boundary, transition: 'none', args: {}, checkout, workflowId: null, revision: null, digest: null, evidence: {} };
+  // Decision 5, item 1 — under an autopilot run the answer is stop, before
+  // anything is read: the checkout, an input file, the sensor.
+  if (autopilotNamed(env)) return continueCheckAnswer({ autopilot: true }, ctx);
+  // The level reads the caller's environment with no optional lock and no
+  // lazy fetch, and without the fsmonitor setting: the runtime's level reads
+  // a GIT_CONFIG_PARAMETERS it did not find there as a checkout override, and
+  // so off. Every git read of the check itself runs fully read-only.
+  const { GIT_CONFIG_PARAMETERS: _fsmonitorOff, ...noLocks } = readOnlyGitEnv(env);
+  const levelEnv = { ...env, ...noLocks };
+  env = { ...env, ...readOnlyGitEnv(env) };
+  const facts = {};
+  const unreadable = (what, why) => { facts.unreadable ??= { what, why }; };
+  const finish = async () => {
+    // A check that ended before it read the claim admits nothing on Claude,
+    // whatever else it read: one missing fact is never a pass.
+    if (host === 'claude' && facts.claim === undefined) facts.claim = { state: 'unreadable', why: 'the check ended before it read the step\'s claim' };
+    const reading = await readContext({ host, checkout, env });
+    facts.context = reading.measured;
+    facts.sensor = reading.sensor;
+    return continueCheckAnswer(facts, ctx);
+  };
+  facts.level = await resolveLevel({ repoRoot: checkout, autopilot: false, env: levelEnv });
+
+  // The workflow: the one named, or for close-done the archived one the close
+  // result names.
+  let path = workflowPath;
+  let closeResult = null;
+  if (boundary === 'close-done') {
+    closeResult = readCloseResult(inputFile);
+    ctx.transition = 'done';
+    if (!closeResult.ok) {
+      facts.edge = { kind: 'close-result-missing', why: `${closeResult.why}; recover it from the archive, or the owner runs the macro's done` };
+      return finish();
+    }
+    path = closeResult.archived_to;
+    // The close moved the workflow into an archive home: a path anywhere
+    // else (an active workflow among them) is no close result.
+    if (basename(dirname(path)) !== 'archive') {
+      facts.edge = { kind: 'close-result-missing', why: `the close result names ${path}, which is not in an archive home` };
+      return finish();
+    }
+  } else {
+    try {
+      const real = (p) => { try { return realpathSync(p); } catch { return resolvePath(p); } };
+      const inPlace = (p) => join(real(dirname(resolvePath(p))), basename(p));
+      if (!(await listWorkflowFiles(checkout)).map(inPlace).includes(real(workflowPath))) unreadable('the checkout', `${checkout} is not a checkout whose workflow homes hold ${workflowPath}`);
+      path = real(workflowPath);
+    } catch (err) {
+      unreadable('the checkout', String(err?.message ?? err));
+    }
+  }
+  // A workflow the checkout does not hold, or no regular file, is never opened.
+  if (facts.unreadable) return finish();
+  const fileProblem = regularFileProblem(path);
+  if (fileProblem !== null) {
+    unreadable('the workflow', fileProblem);
+    return finish();
+  }
+  let text;
+  try {
+    text = await readFile(path, 'utf8');
+  } catch (err) {
+    unreadable('the workflow', `${path}: ${err?.code ?? err?.message ?? err}`);
+  }
+  const parsed = text === undefined ? null : classifyingParse(text);
+  if (parsed?.unreadable) unreadable('the workflow', parsed.unreadable);
+  if (facts.unreadable || parsed === null || parsed.unreadable) return finish();
+  const { frontmatter: fm, body } = parsed;
+  ctx.body = body;
+  ctx.workflowId = typeof fm.workflow_id === 'string' ? fm.workflow_id : null;
+  try {
+    ctx.revision = projectRevision(fm);
+  } catch {
+    ctx.revision = null;
+  }
+  facts.ownerGate = ownerGateFact(fm);
+  if (parsed.classified !== null) {
+    if (parsed.classified === 'next-step-unrecognized') facts.next = { state: 'unrecognized', why: `the next step kind ${JSON.stringify(fm.next_step_kind)} is not one this version knows` };
+    return finish();
+  }
+  ctx.digest = publicationDigest(fm, body);
+  ctx.evidence = { workflow_id: ctx.workflowId, current_phase: fm.current_phase ?? null, verb: fm.verb ?? null };
+  if (facts.ownerGate && CONFLICT_OWNER_GATES.has(facts.ownerGate.gate)) {
+    try {
+      facts.consensus = await consensusFact(path, fm, facts.ownerGate.run_id, host);
+    } catch {
+      facts.consensus = null;
+    }
+  }
+  facts.ownerDecision = fm.next_step_kind === 'owner-decision';
+  facts.pendingRuns = Array.isArray(fm.pending_ensemble) ? fm.pending_ensemble.length : 0;
+  try {
+    facts.hold = holdKeepsOpenOf(path, fm);
+  } catch (err) {
+    unreadable('the macro\'s holds', String(err?.message ?? err));
+  }
+
+  const startWorkflow = fm.workflow_type === 'start';
+  const kind = boundary === 'plan-approval' || boundary === 'commit' ? (startWorkflow ? 'start-phase' : 'verb') : boundary;
+
+  if (kind === 'verb' || boundary === 'close') {
+    if (startWorkflow) {
+      facts.mismatch = { why: `a ${boundary} boundary follows a verb's last write, and ${ctx.workflowId} is a start lifecycle` };
+      return finish();
+    }
+    facts.step = { completed: fm.terminal_marker === true, why: 'the verb has not made its last write (the terminal marker is unset)' };
+    // A conflict is read before the next step: a stale or missing next step
+    // never hides it.
+    conflictFacts(fm, path, facts);
+    const next = nextStepFact(fm, body);
+    if (next.state !== 'fresh') {
+      facts.next = next;
+      return finish();
+    }
+    facts.next = { state: 'fresh' };
+    facts.confidence = fm.next_step_confidence;
+    const nk = fm.next_step_kind;
+    const want = { commit: 'commit', close: 'done', 'plan-approval': null };
+    if (Object.hasOwn(want, boundary) && want[boundary] !== null && nk !== want[boundary]) {
+      facts.mismatch = { why: `a ${boundary} boundary needs a ${want[boundary]} next step, and the verb recorded ${nk}` };
+      return finish();
+    }
+    if (boundary === 'plan-approval' && !(fm.verb === 'compose' && effectiveProfile(fm) === 'plan')) {
+      facts.mismatch = { why: `a plan-approval boundary follows a plan compose, and the workflow's verb is ${fm.verb}${fm.profile ? ` (profile ${fm.profile})` : ''}` };
+      return finish();
+    }
+    if (nk === 'owner-decision') return finish();
+    ctx.args = next.detail.doc.args ?? {};
+    const target = nk === 'verb' ? { kind: 'verb', verb: fm.next_step_verb } : nk === 'commit' ? { kind: 'commit' } : { kind: 'close' };
+    facts.approval = approvalFact(fm, body, { completedVerb: fm.verb, profile: effectiveProfile(fm), proposedVerb: target.verb ?? null });
+    try {
+      await targetFacts({ workflowPath: path, fm, checkout, completedVerb: fm.verb, target, facts, ctx, seams: s });
+    } catch (err) {
+      unreadable('the step\'s admission facts', String(err?.message ?? err));
+    }
+  } else if (kind === 'start-phase') {
+    if (!startWorkflow) {
+      facts.mismatch = { why: `a ${boundary} boundary between lifecycle phases needs a start workflow, and ${ctx.workflowId} is a verb chain` };
+      return finish();
+    }
+    const lifecycle = loadPersona().lifecycle ?? null;
+    const phase = lifecycle?.phases.find((p) => p.id === fm.current_phase) ?? null;
+    if (phase === null) {
+      facts.step = { completed: false, unrecognized: true, why: `the phase ${JSON.stringify(fm.current_phase)} is not one ${persona}'s lifecycle declares` };
+      return finish();
+    }
+    // The start lifecycle records no completion of a phase this version can
+    // verify: a phase's entry moves the verb and the phase and keeps earlier
+    // results, and a failed run settles a result too, so neither shows the
+    // phase's last write succeeded (Decision 5, item 2). Until the
+    // lifecycle's wiring records it (W1a), every phase reads incomplete.
+    facts.step = { completed: false, why: fm.verb !== phase.verb ? `the workflow's verb is ${fm.verb}, not ${phase.id}'s ${phase.verb}` : `the start lifecycle records no completion of ${phase.id} this version can verify` };
+    ctx.evidence.phase = phase.id;
+    let toId = to;
+    if (boundary === 'commit') toId = 'end';
+    if (toId === null || toId === undefined) {
+      if (phase.next.length === 1) toId = phase.next[0];
+      else {
+        facts.next = { state: 'missing', why: phase.next.length === 0 ? `${phase.id} leads to no phase: the lifecycle waits on the owner here` : `${phase.id} leads to ${phase.next.join(' or ')}: name the one taken (--to)` };
+      }
+    }
+    if (toId !== null && toId !== undefined && !phase.next.includes(toId)) {
+      facts.mismatch = { why: `${phase.id} does not lead to ${toId} (it leads to ${phase.next.join(', ') || 'nothing'})` };
+      return finish();
+    }
+    if (boundary === 'plan-approval' && phase.gate !== 'plan-approval') {
+      facts.mismatch = { why: `a plan-approval boundary follows the plan's verification, and ${phase.id} is not that phase` };
+      return finish();
+    }
+    conflictFacts(fm, path, facts);
+    const toPhase = toId && toId !== 'end' ? lifecycle.phases.find((p) => p.id === toId) : null;
+    facts.approval = approvalFact(fm, body, { completedVerb: phase.verb, gate: phase.gate, proposedVerb: toPhase?.verb ?? null });
+    if (toId !== null && toId !== undefined) {
+      const target = toId === 'end' ? { kind: lifecycle.end === 'commit' ? 'commit' : 'owner-publish' } : { kind: 'phase', phase: toPhase };
+      if (target.kind === 'owner-publish') {
+        ctx.transition = 'none';
+        facts.edge = { kind: 'owner-publish', why: `${persona}'s lifecycle ends at the owner's publish` };
+      } else {
+        try {
+          await targetFacts({ workflowPath: path, fm, checkout, completedVerb: phase.verb, target, facts, ctx, seams: s });
+        } catch (err) {
+          unreadable('the step\'s admission facts', String(err?.message ?? err));
+        }
+      }
+    }
+  } else if (boundary === 'archive') {
+    ctx.transition = 'archive';
+    if (!capabilityOn('commit_surface')) {
+      facts.edge = { kind: 'owner-publish', why: `${persona} has no commit surface: what follows its deliverable is the owner's publish` };
+    } else {
+      try {
+        await holdFacts({ fm, leaving: true, facts });
+        conflictFacts(fm, path, facts);
+        const gate = await s.archiveGate({ fm, checkout });
+        if (!gate.probed || gate.archiveGate !== 'ready_to_archive') {
+          facts.edge = { kind: 'archive-refused', why: `the checked archive's gates do not pass (${gate.probed ? gate.archiveGate : 'the checkout could not be probed'}${gate.gateFailures?.length ? `: ${gate.gateFailures.join(', ')}` : ''}); run the persona's resume to archive by hand` };
+        } else if (!(await s.phase7Result({ fm, body, checkout, env }))) {
+          facts.edge = { kind: 'archive-refused', why: 'no Phase 7 result is recorded (Phase 7\'s commit-complete write and a commit marked with the workflow): the archive follows Phase 7' };
+        } else {
+          ctx.cleanSeam = 'ready-to-archive';
+        }
+      } catch (err) {
+        unreadable('the archive gates', String(err?.message ?? err));
+      }
+    }
+  } else if (boundary === 'close-done') {
+    const macro = fm.parent_workflow;
+    const subtask = fm.originating_subtask;
+    if (typeof macro !== 'string' || typeof subtask !== 'string') {
+      facts.edge = { kind: 'end-of-deliverable', why: 'the close archived a workflow outside a macro: the archive ends the chain' };
+    } else if (closeResult.close_reason === null) {
+      facts.edge = { kind: 'close-result-missing', why: 'no close reason survived the close: the owner supplies it to the macro\'s done' };
+    } else {
+      ctx.subtask = subtask;
+      let parentRevision = null;
+      if (typeof fm.parent_workflow_path === 'string') {
+        try {
+          const notFile = regularFileProblem(fm.parent_workflow_path);
+          if (notFile !== null) throw new Error(notFile);
+          const m = /^revision: (\d+)$/m.exec(readFileSync(fm.parent_workflow_path, 'utf8').split('\n---\n')[0]);
+          parentRevision = m ? Number(m[1]) : 0;
+        } catch (err) {
+          unreadable('the parent macro', `${fm.parent_workflow_path}: ${err?.code ?? err?.message ?? err}`);
+        }
+      }
+      ctx.evidence.parent = { workflow: macro, path: fm.parent_workflow_path ?? null, subtask, revision: parentRevision, close_reason: closeResult.close_reason };
+      if (fm.terminal_marker !== true) unreadable('the archived workflow', 'its terminal marker is unset: the close did not finish');
+      else if (parentRevision === null) unreadable('the parent macro', 'the archived workflow names no macro path');
+      // The macro's done is the orchestrator's, whose chain does not continue
+      // in this release (O3): the check verifies what it can and stops.
+      facts.edge = { kind: 'orchestrator-no-continue', why: `the macro's done (subtask ${subtask} of ${macro}) is the orchestrator's: the owner runs it` };
+    }
+  } else if (boundary === 'land') {
+    ctx.transition = 'land';
+    facts.edge = { kind: 'review-binding-inactive', why: 'the landing reads the review binding, which takes effect only once ADR-0069 Decision 3 is accepted (V1)' };
+  }
+  try {
+    facts.claim = await claimFact({ fm, checkout, host, env, transition: ctx.transition, level: facts.level, now, seams: s });
+  } catch (err) {
+    facts.claim = { state: 'unreadable', why: `the claim cannot be read: ${err?.message ?? err}` };
+  }
+  return finish();
+}
+
+// -----------------------------------------------------------------------------
 // Public API: diagnoseRedundancy (ADR-0020 §Sub-decision 7)
 
 /**
@@ -11555,6 +12249,13 @@ function cliPrintHelp() {
       '    judged; status reads. Prints the answer as JSON. Exit 0 when the step',
       '    goes on, 2 at a stop (held, budget reached, chain stopped, basis moved,',
       '    reconcile first, a release that ended no step done, off ...).',
+      '  continue-check --host <h> --repo-root <checkout> --boundary <b> [--workflow-path <p>]',
+      '              [--to <phase-id|end>] [--input-file <close result>]',
+      '    ADR-0074 Decision 5, items 1 and 2 — whether the chain continues past',
+      '    the boundary (verb, start-phase, plan-approval, commit, close, archive,',
+      '    close-done, land), writing nothing. Prints one JSON object (decision,',
+      '    reason, transition, next command, session advice, revision, digest).',
+      '    Exit 0 continue, 2 stop, 1 an error (no JSON).',
       '  next-step-detail-check --next-step-kind <kind> --next-step-confidence <c>',
       '              [--next-step-verb <verb>] --next-step-detail-file <path>',
       "    ADR-0074 Decision 5, item 2 — read next-step.json (at most 16384 bytes,",
@@ -13001,14 +13702,41 @@ async function cliRun(subcommand, flags) {
       case 'session-advice': {
         cliTmpdirOnly(flags, ['host', 'input-file', 'format']);
         cliRequire(flags, ['host', 'input-file']);
-        const out = sessionAdviceFromInput({
-          host: flags.host,
-          inputText: readTextArgumentFile(flags['input-file'], '--input-file'),
-          defaultCheckout: cliCommandToplevel,
-          format: flags.format ?? 'text',
-        });
+        validateHost(flags.host);
+        const inputText = readTextArgumentFile(flags['input-file'], '--input-file');
+        // ADR-0074 Decision 6, item 4 (C2) — on Claude, the context reading of
+        // this session, measured here by the runtime's sensor and passed in
+        // memory; never from the file. On Codex nothing is spawned. The input
+        // is checked first (the advice without a reading), so an input the
+        // advice refuses spawns no sensor.
+        const adviceArgs = { host: flags.host, inputText, defaultCheckout: cliCommandToplevel, format: flags.format ?? 'text' };
+        let out = sessionAdviceFromInput({ ...adviceArgs, measuredContext: null });
+        if (flags.host === 'claude') {
+          const reading = await readContextReading({ host: flags.host, checkout: cliCommandToplevel() ?? process.cwd() });
+          if (reading.measured !== null) out = sessionAdviceFromInput({ ...adviceArgs, measuredContext: reading.measured });
+        }
         process.stdout.write(`${out}\n`);
         return 0;
+      }
+
+      // ADR-0074 Decision 5, items 1 and 2, and Decision 2 (C2) — the
+      // continue check: one JSON object on standard output; exit 0 continue,
+      // 2 stop, 1 a usage error or a read that failed. It writes nothing; its
+      // git reads take no optional lock.
+      case 'continue-check': {
+        cliTmpdirOnly(flags, ['workflow-path', 'host', 'repo-root', 'boundary', 'to', 'input-file']);
+        cliRequire(flags, ['host', 'repo-root', 'boundary']);
+        process.env.GIT_OPTIONAL_LOCKS = '0';
+        const answer = await continueCheck({
+          workflowPath: flags['workflow-path'] ?? null,
+          repoRoot: flags['repo-root'],
+          host: flags.host,
+          boundary: flags.boundary,
+          to: flags.to ?? null,
+          inputFile: flags['input-file'] ?? null,
+        });
+        process.stdout.write(`${JSON.stringify(answer)}\n`);
+        return continueCheckExit(answer);
       }
 
       // ADR-0059 Decision 10, item 6 — the listing, and the owner's --execute.

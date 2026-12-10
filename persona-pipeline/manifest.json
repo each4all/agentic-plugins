@@ -216,6 +216,28 @@
       "requires": []
     },
     {
+      "id": "lib-continue-check",
+      "source": "files/scripts/lib/continue-check.mjs",
+      "dest": "scripts/lib/continue-check.mjs",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "requires": []
+    },
+    {
+      "id": "lib-context-reading",
+      "source": "files/scripts/lib/context-reading.mjs",
+      "dest": "scripts/lib/context-reading.mjs",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "requires": []
+    },
+    {
       "id": "lib-critique-outcome",
       "source": "files/scripts/lib/critique-outcome.mjs",
       "dest": "scripts/lib/critique-outcome.mjs",
