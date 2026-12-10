@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.46.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.45.0...plugin-engineer-v0.46.0) (2026-12-10)
+
+
+### Features
+
+* **engineer:** answer whether an interactive chain continues with one read-only continue-check ([4648a8a](https://github.com/each4all/agentic-plugins/commit/4648a8aa3ee01ad7368764bfd50a7f17225d8178))
+
 ## [0.45.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.44.0...plugin-engineer-v0.45.0) (2026-12-10)
 
 

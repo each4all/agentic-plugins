@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.24.0...plugin-designer-v0.25.0) (2026-12-10)
+
+
+### Features
+
+* **designer:** answer whether an interactive chain continues with one read-only continue-check ([518f4b7](https://github.com/each4all/agentic-plugins/commit/518f4b755aae64f264291b0413fb2e30a17b61ea))
+
 ## [0.24.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.23.0...plugin-designer-v0.24.0) (2026-12-10)
 
 
