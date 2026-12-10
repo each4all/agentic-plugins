@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.45.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.44.0...plugin-engineer-v0.45.0) (2026-12-10)
+
+
+### Features
+
+* **engineer:** record the next step's detail and compare a continued step's first write and commit ([999d5b9](https://github.com/each4all/agentic-plugins/commit/999d5b92bb33a3061714dd7bafe5571956f256f6))
+
 ## [0.44.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.43.0...plugin-engineer-v0.44.0) (2026-12-09)
 
 
