@@ -1,5 +1,5 @@
 {
-  "schema": "persona-declaration-1.2",
+  "schema": "persona-declaration-1.5",
   "name": "founder",
   "deliverable_noun": "business deliverable",
   "runtime_footer_floor": "0.79.0",
@@ -193,5 +193,11 @@
     "privacy_scope": "proprietary venture concepts, interview/customer data, and unpublished business material",
     "privacy_spec": "core/skills/investigate/references/business-brief-spec.md",
     "images": false
+  },
+  "lifecycle": {
+    "phases": [
+      { "id": "phase-1-discover", "verb": "investigate", "next": [], "gate": "direction-approval" }
+    ],
+    "end": "owner-publish"
   }
 }
