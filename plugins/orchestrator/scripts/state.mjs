@@ -2252,6 +2252,82 @@ export function publicationDigest(frontmatter, body) {
   return createHash('sha256').update(canonicalJson({ frontmatter: fm, body: written })).digest('hex');
 }
 
+// -----------------------------------------------------------------------------
+// ADR-0074 Decision 5, item 2 (C1) — a continued transition's first write of
+// the macro compares the revision and publication digest its check read,
+// under the macro's lock, before anything changes: subtask-update (done's
+// writeback, next's), set-terminal, and `basis-check`, which next runs right
+// after it joins the admission, before its dispatch mark and its switch, so a
+// macro that moved is refused before a child exists. Moved is a refusal with
+// nothing written: exit 11, `{"refused": "basis-moved", ...}` on standard
+// output (the persona's state.mjs gives the same). Given a basis, the write's
+// result carries `basis_checked: true`, which an older release, ignoring
+// the flags, never prints.
+export const BASIS_MOVED_EXIT = 11;
+
+export class BasisMovedError extends Error {
+  constructor({ revisionRead, revisionNow, digestMoved, workflowPath }) {
+    super(
+      `the macro changed since the check read it (${revisionNow !== revisionRead ? `revision ${revisionNow}, not ${revisionRead}` : 'its publication digest moved'}); nothing was written. ` +
+        'Release the claim stopped, and run the check again (ADR-0074 Decision 5, item 2)',
+    );
+    this.name = 'BasisMovedError';
+    this.detail = { refused: 'basis-moved', revision_read: revisionRead, revision_now: revisionNow, digest_moved: digestMoved, workflow_path: workflowPath ?? null };
+  }
+}
+
+/** Both halves or neither (null); throws on one alone or a malformed half. */
+export function firstWriteBasis(revision, digest) {
+  if (revision === undefined && digest === undefined) return null;
+  if (revision === undefined || digest === undefined) {
+    throw new Error('the expected revision and publication digest go together (--expect-revision and --expect-digest); nothing was written');
+  }
+  if (!Number.isSafeInteger(revision) || revision < 0) throw new Error(`the expected revision is a whole number of zero or more (got ${JSON.stringify(revision)}); nothing was written`);
+  if (typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest)) throw new Error('the expected publication digest is not a sha256 digest; nothing was written');
+  return { revision, digest };
+}
+
+function basisOf(basis) {
+  if (basis === undefined || basis === null) return null;
+  return firstWriteBasis(basis.revision, basis.digest);
+}
+
+/** Under the lock, before anything changes: throws BasisMovedError when the macro moved. */
+export function assertFirstWriteBasis(frontmatter, body, expected, workflowPath) {
+  if (expected === null || expected === undefined) return;
+  const revisionNow = projectRevision(frontmatter);
+  let digestNow = null;
+  try { digestNow = publicationDigest(frontmatter, body); } catch { digestNow = null; }
+  const digestMoved = digestNow !== expected.digest;
+  if (revisionNow !== expected.revision || digestMoved) {
+    throw new BasisMovedError({ revisionRead: expected.revision, revisionNow, digestMoved, workflowPath });
+  }
+}
+
+function cliFirstWriteBasis(flags) {
+  const rev = flags['expect-revision'];
+  const digest = flags['expect-digest'];
+  if (rev === undefined && digest === undefined) return undefined;
+  if (rev !== undefined && !/^(0|[1-9]\d{0,15})$/.test(rev)) throw new Error(`--expect-revision is a whole number of zero or more (got '${rev}'); nothing was written`);
+  return firstWriteBasis(rev === undefined ? undefined : Number(rev), digest);
+}
+
+/**
+ * The read-only check next runs after its admission join (C1): the macro's
+ * revision and digest against the basis, under the macro's lock, writing
+ * nothing. Returns `{ basis_checked: true, revision }` or throws
+ * BasisMovedError.
+ */
+export async function checkMacroBasis({ workflowPath, basis }) {
+  const expected = basisOf(basis);
+  if (expected === null) throw new Error('basis-check takes --expect-revision and --expect-digest');
+  return withFileLock(workflowPath, async () => {
+    const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+    assertFirstWriteBasis(frontmatter, body, expected, workflowPath);
+    return { basis_checked: true, revision: projectRevision(frontmatter) };
+  });
+}
+
 export function assembleWorkflowFile(frontmatter, body) {
   const fmText = serializeFrontmatter(frontmatter);
   const trailingBody = body.endsWith('\n') ? body : `${body}\n`;
@@ -4514,6 +4590,10 @@ const UPDATE_SUBTASK_ALLOWED_KEYS = new Set([
   // waivers are the owner's overrides: each is refused when `env` (default
   // process.env) names an autopilot run, since only the owner gives them.
   'acceptLandedChange', 'env',
+  // ADR-0074 Decision 5, item 2 (C1) — a write control: `{ revision, digest
+  // }`, the basis a continued transition's check read, compared under the
+  // lock before anything changes.
+  'basis',
 ]);
 
 // The plan-time fields a caller may expect unchanged, by option name. An empty
@@ -4671,7 +4751,9 @@ export async function updateSubtask(opts) {
     waiveTold = false,
     acceptLandedChange = false,
     env = process.env,
+    basis,
   } = opts;
+  const expected = basisOf(basis);
   const expectDispatch = opts.expectDispatch === undefined
     ? undefined
     : parseExpectDispatch(opts.expectDispatch, 'updateSubtask');
@@ -4849,6 +4931,7 @@ export async function updateSubtask(opts) {
   const result = await withFileLock(workflowPath, async ({ lockPath, token }) => {
     const text = await readFile(workflowPath, 'utf8');
     const { frontmatter, body } = parseWorkflowFile(text);
+    assertFirstWriteBasis(frontmatter, body, expected, workflowPath);
     ensureMutable(frontmatter);
 
     const subtasks = frontmatter.plan?.subtasks;
@@ -5156,6 +5239,8 @@ export async function updateSubtask(opts) {
   if (emitHandoff && result.autoTerminal) {
     await fireMacroHandoffSidecar(workflowPath, host);
   }
+  // Every path out of the lock, a skip included, passed the basis check.
+  if (expected !== null) result.basisChecked = true;
   return result;
 }
 
@@ -5690,9 +5775,13 @@ export async function setMacroTerminal({
   // /abort surface, sets true). Fires the activation sidecar after the mutation
   // when the macro is marked terminal; default off for tests / internal callers.
   emitHandoff = false,
+  // ADR-0074 Decision 5, item 2 (C1) — the basis the check read, compared
+  // under the lock before anything changes.
+  basis,
 }) {
   validateHost(host);
   validateHookEvent(event);
+  const expected = basisOf(basis);
   if (!MACRO_TERMINAL_PHASES.has(terminalPhase)) {
     const allowed = [...MACRO_TERMINAL_PHASES].join(', ');
     throw new Error(
@@ -5714,6 +5803,7 @@ export async function setMacroTerminal({
           `under 1.1 first).`,
       );
     }
+    assertFirstWriteBasis(frontmatter, body, expected, workflowPath);
     const nowIso = isoUtc(now);
     frontmatter.current_phase = terminalPhase;
     if (nextAction !== undefined) frontmatter.next_action = nextAction;
@@ -5728,7 +5818,7 @@ export async function setMacroTerminal({
       revisedText(frontmatter, body),
       { lockPath, token },
     );
-    return { workflowPath, frontmatter };
+    return { workflowPath, frontmatter, basisChecked: expected !== null };
   });
   // ADR-0031 amendment — fire the activation sidecar AFTER the lock released,
   // but ONLY when the macro was actually marked terminal (the /finalize +
@@ -7452,7 +7542,7 @@ function cliParseFlags(argv) {
     }
     // A text or args file given twice would leave the first one unread (the
     // last value wins): every file named is read, or the command refuses.
-    if (name in flags && (name === 'args-file' || TEXT_FILE_FLAGS.some((text) => name === `${text}-file`))) {
+    if (name in flags && (name === 'args-file' || name === 'expect-revision' || name === 'expect-digest' || TEXT_FILE_FLAGS.some((text) => name === `${text}-file`))) {
       throw new Error(`--${name} is given more than once`);
     }
     flags[name] = value;
@@ -7810,6 +7900,7 @@ function cliPrintHelp() {
       '                 [--status <status>] [--engineer-workflow-id <id>]',
       '                 [--commit <sha>] [--pr-url <url>] [--closed-at <iso>]',
       '                 [--event updated|resumed] [--expect-branch <branch>]',
+      '                 [--expect-revision <n> --expect-digest <sha256>]',
       '                 [--expect-verb <verb>] [--expect-profile <profile>]',
       '                 [--expect-topic <topic>] [--expect-dispatch <json> | --waive-dispatch]',
       '                 [--waive-told] [--accept-landed-change]',
@@ -7861,6 +7952,14 @@ function cliPrintHelp() {
       '               --terminal-phase commit-complete|finalized|aborted',
       '               [--terminal-marker true|false] [--next-action <text>]',
       '               [--event updated|resumed]',
+      '               [--expect-revision <n> --expect-digest <sha256>]',
+      '  basis-check --workflow-path <path> --expect-revision <n> --expect-digest <sha256>',
+      "    ADR-0074 Decision 5, item 2 — a continued transition's first write",
+      '    (subtask-update, set-terminal; basis-check, read-only, for next after its',
+      '    admission join) compares the revision and publication digest its check',
+      '    read, under the lock; moved is refused with nothing written (exit 11,',
+      '    {"refused": "basis-moved", ...} on standard output); held, the result',
+      '    carries "basis_checked": true.',
       '    ADR-0019 PR-E §5 step 3 — atomic terminal-marker + current_phase',
       '    write. Default --terminal-marker=true. Used after the child-detach',
       '    pass to mark the macro plan terminal so the next host Stop hook can',
@@ -9063,7 +9162,7 @@ async function cliRun(subcommand, flags) {
             `--terminal-marker must be 'true' or 'false' (got '${tm}')`,
           );
         }
-        await setMacroTerminal({
+        const terminal = await setMacroTerminal({
           workflowPath: flags['workflow-path'],
           host: flags.host,
           terminalPhase: flags['terminal-phase'],
@@ -9073,8 +9172,23 @@ async function cliRun(subcommand, flags) {
           // ADR-0031 amendment — this is the /finalize + /abort production
           // completion surface; fire the activation sidecar.
           emitHandoff: true,
+          basis: cliFirstWriteBasis(flags),
         });
-        process.stdout.write(`${flags['workflow-path']}\n`);
+        if (terminal.basisChecked) {
+          process.stdout.write(`${JSON.stringify({ workflow_path: flags['workflow-path'], basis_checked: true })}\n`);
+        } else {
+          process.stdout.write(`${flags['workflow-path']}\n`);
+        }
+        return 0;
+      }
+
+      // ADR-0074 Decision 5, item 2 (C1) — next's check after its admission
+      // join: the macro against the basis its continue-check read, writing
+      // nothing.
+      case 'basis-check': {
+        cliRequire(flags, ['workflow-path', 'expect-revision', 'expect-digest']);
+        const checked = await checkMacroBasis({ workflowPath: flags['workflow-path'], basis: cliFirstWriteBasis(flags) });
+        process.stdout.write(`${JSON.stringify(checked)}\n`);
         return 0;
       }
 
@@ -9140,6 +9254,7 @@ async function cliRun(subcommand, flags) {
           waiveDispatch: cliPresenceFlag(flags, 'waive-dispatch'),
           waiveTold: cliPresenceFlag(flags, 'waive-told'),
           acceptLandedChange: cliPresenceFlag(flags, 'accept-landed-change'),
+          basis: cliFirstWriteBasis(flags),
         });
         // Emit JSON envelope so callers (PR-C engineer parent-writeback
         // helper, PR-D /next + /done runbooks) can parse the result
@@ -9161,6 +9276,7 @@ async function cliRun(subcommand, flags) {
           updatedSubtask: result.updatedSubtask,
           autoTerminal: result.autoTerminal,
         };
+        if (result.basisChecked) envelope.basis_checked = true;
         if (result.skipped) {
           envelope.skipped = true;
           if (result.noop) envelope.noop = true;
@@ -9320,6 +9436,11 @@ async function cliRun(subcommand, flags) {
     }
   } catch (err) {
     process.stderr.write(`state.mjs ${subcommand}: ${err.message}\n`);
+    // ADR-0074 Decision 5, item 2 (C1) — the machine-readable refusal.
+    if (err instanceof BasisMovedError) {
+      process.stdout.write(`${JSON.stringify(err.detail)}\n`);
+      return BASIS_MOVED_EXIT;
+    }
     return 1;
   }
 }
