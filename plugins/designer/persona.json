@@ -1,5 +1,5 @@
 {
-  "schema": "persona-declaration-1.2",
+  "schema": "persona-declaration-1.5",
   "name": "designer",
   "deliverable_noun": "design deliverable",
   "runtime_footer_floor": "0.79.0",
@@ -217,5 +217,11 @@
     "privacy_scope": "proprietary UI, unreleased features/flows, customer data visible in screenshots, and secret-bearing frontend code",
     "privacy_spec": "core/skills/investigate/references/design-brief-spec.md",
     "images": false
+  },
+  "lifecycle": {
+    "phases": [
+      { "id": "phase-1-discover", "verb": "investigate", "next": [], "gate": "direction-approval" }
+    ],
+    "end": "owner-publish"
   }
 }
