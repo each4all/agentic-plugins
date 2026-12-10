@@ -182,6 +182,10 @@ for (const persona of personasFor('scripts/phase7-commit.mjs')) {
     const dir = tmpDir(t, 'phase7-basis-');
     gitIn(dir, 'init', '-q', '-b', 'feat/s');
     gitIn(dir, 'config', 'commit.gpgsign', 'false');
+    // Phase 7's own commits run with no GIT_* identity in their environment,
+    // and CI has no global one: the sandbox names its own.
+    gitIn(dir, 'config', 'user.name', 't');
+    gitIn(dir, 'config', 'user.email', 't@t');
     writeFileSync(join(dir, 'release-please-config.json'), readFileSync(resolve(REPO_ROOT, 'release-please-config.json'), 'utf8'));
     writeFileSync(join(dir, '.gitignore'), '.agentic-plugins/state/\n');
     mkdirSync(join(dir, 'docs'), { recursive: true });
