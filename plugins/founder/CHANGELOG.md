@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.0](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.25.0...plugin-founder-v0.26.0) (2026-12-10)
+
+
+### Features
+
+* **founder:** answer whether an interactive chain continues with one read-only continue-check ([6862890](https://github.com/each4all/agentic-plugins/commit/686289015a3c04cc64d159e7f7752babbee68b3a))
+
 ## [0.25.0](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.24.0...plugin-founder-v0.25.0) (2026-12-10)
 
 
