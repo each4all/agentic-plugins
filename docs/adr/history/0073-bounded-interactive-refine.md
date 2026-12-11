@@ -342,6 +342,10 @@ carry this reader (Decision 7 item 4).
   tree, the rollback may delete it. On a filesystem with no inode change time
   (FAT, exFAT), a file a row copied or moved may read as older, and its
   deletion is refused.
+- A move is recognized by its stored bytes: an uncovered draft whose bytes
+  equal a file a rejected row deleted reads as that file moved, and the
+  rollback may delete it; a directory moved across path-specific
+  attributes stores other bytes, and its files are refused as older.
 - A by-hand report after the repository lost a tree the batch recorded is not
   checked against the index: a rejected edit left staged stays staged.
 - A file whose working-tree bytes changed only in a form git normalizes away
@@ -448,6 +452,10 @@ naming no rows: a file holding the bytes of one a rejected row deleted is a
 move now, never an uncovered file, and every conflict names its rows,
 resumed or not. A permissions change, and a filesystem with no change time,
 are listed with the guard's limits.
+
+The final refine-verify, of the tree as committed, confirmed both and found
+the move rule's two edges: a draft holding the bytes of a deleted file, and
+a move whose stored bytes differ. Both are rare, listed as limits.
 
 **Implementation.** These are notes on the code, not rules:
 
