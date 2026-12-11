@@ -124,16 +124,30 @@ import {
 } from './lib/review-attempts.mjs';
 import { carryBudget, compareCommitted, compareLanded, otherChangeAttempts, projectedTree } from './lib/change-identity.mjs';
 import {
+  BATCH_PATHS_MAX,
   REFINE_RUNS_KEY,
   RefineRunError,
   attemptBegan,
+  beginBatch,
   completedSynthesis,
+  decideBatch,
+  decodeRefineRuns,
   endRun as endRefineRun,
+  finishRollback,
+  isBatchRowId,
+  isRepoPath,
   openPass as openRefinePass,
+  presentBatch,
   projectRefineRuns,
+  recordRollbackPlan,
+  recordRow,
+  rollbackSteps,
   settlePass as settleRefinePass,
   startRun as startRefineRun,
 } from './lib/refine-runs.mjs';
+import {
+  applyWrites, hasObject, keptPaths, changedBefore, movedPaths, planRollback, rowsByPath, resumePlan, sameAsCommit, stagedAmong, planTrees, stepPaths,
+} from './lib/refine-rollback.mjs';
 import {
   CONTINUATION_DOCUMENT_KEYS,
   CONTINUATION_VERSION,
@@ -261,10 +275,12 @@ import {
   openGeneration,
   operationInProgress,
   recordRefine,
+  refineTargets,
   reviewStatus,
   unclosedCritique,
   unrecordedCritique,
   validateLedger,
+  withdrawRefineTargets,
 } from './lib/review-scope.mjs';
 import {
   aliasedComponent,
@@ -7472,6 +7488,310 @@ export async function readRefineRuns({ workflowPath }) {
   return projectRefineRuns(frontmatter[REFINE_RUNS_KEY]);
 }
 
+/**
+ * ADR-0073 Decision 6 and Decision 7, items 2 and 3 (implementation note of
+ * 2026-12-11) — one write of the open pass's pending batch, each naming that
+ * pass (`passId`):
+ * - `begin`, before the batch's first edit: its baseline (`git`, the commit
+ *   and the working tree as a tree object; `agent-copy`, a document outside
+ *   git whose copy the agent keeps until C195) and the review ledger's refine
+ *   targets as they stood;
+ * - `row`, once a row's edits are made: its finding id, the rows it builds
+ *   on, and for git the working tree after it;
+ * - `present`, the table the owner is shown, and for git the working tree
+ *   then: an edit made after it belongs to no row;
+ * - `decide`, the owner's rows rejected (none accepts the batch) or an
+ *   abandon, with the run's count of batches rejected entirely, in one write
+ *   before any rollback;
+ * - `rollback`, the decided rollback: for git, every rejected row's change
+ *   taken out by a three-way merge (lib/refine-rollback.mjs), refused with
+ *   nothing written where an edit's owner cannot be proved (a shared hunk, a
+ *   staged edit, HEAD moved since the baseline, a tree the repository lost);
+ *   for agent-copy, the agent's report that it restored the rows. Then the
+ *   review ledger's targets the rejected rows added are withdrawn, the commit
+ *   manifest drops each path left as HEAD has it, and the record says what
+ *   was kept that no synthesis reviewed. A rerun after an interruption
+ *   completes it from the record, without asking again.
+ * Under an autopilot run every action is inert (Decision 1, item 6, and
+ * Decision 6: the ceremony passes automatically there).
+ */
+export const REFINE_BATCH_ACTIONS = Object.freeze(['begin', 'row', 'present', 'decide', 'rollback']);
+export async function writeRefineBatch({
+  workflowPath, repoRoot = undefined, action, passId, baseline = 'git', rowId = undefined, dependsOn = [], table = undefined,
+  reject = [], abandon = false, restored = false, keptUnreviewed = undefined, host = undefined, env = process.env, now = new Date(),
+}) {
+  if (!REFINE_BATCH_ACTIONS.includes(action)) throw new Error(`refine-batch: --action must be one of ${REFINE_BATCH_ACTIONS.join(', ')} (got ${JSON.stringify(action)})`);
+  if (typeof passId !== 'string' || passId === '') throw new Error(`refine-batch --action ${action} needs --pass-id, the open pass's id`);
+  if (action === 'begin' && baseline !== 'git' && baseline !== 'agent-copy') throw new Error(`refine-batch --action begin: --baseline must be git or agent-copy (got ${JSON.stringify(baseline)})`);
+  if (action === 'row' && rowId === undefined) throw new Error('refine-batch --action row needs --row-file, the row\'s id and the rows it depends on');
+  if (action === 'present' && table === undefined) throw new Error('refine-batch --action present needs --table-file, the table the owner is shown');
+  const writerHost = validHost(host === undefined ? (env.AGENTIC_HOST || 'claude') : host);
+  if (autopilotMode({ env, host: writerHost }).active) {
+    return { inert: true, action, reason: `an autopilot run (AGENTIC_AUTOPILOT=${env.AGENTIC_AUTOPILOT}): the batch confirmation passes automatically there and the refine budget is interactive only (ADR-0073 Decisions 1 and 6); nothing was written` };
+  }
+  return withFileLock(workflowPath, async (ownership) => {
+    const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+    const nowIso = isoUtc(now);
+    const ownerGate = frontmatter.awaiting_owner_gate ?? null;
+    const raw = frontmatter[REFINE_RUNS_KEY];
+    const fail = (message, code) => new RefineRunError(message, code);
+    // The open pass's batch as recorded (its baseline decides what is
+    // captured); a record this reader cannot use is refused by the edit below.
+    const decoded = decodeRefineRuns(raw);
+    const lastRun = decoded.doc?.runs.at(-1);
+    const namedPass = lastRun?.state === 'open' ? lastRun.passes.find((p) => p.id === passId) : undefined;
+    const batch = namedPass?.batch;
+    const needCheckout = () => {
+      if (typeof repoRoot !== 'string' || repoRoot === '') throw fail(`refine-batch --action ${action} needs --repo-root, the checkout of the workflow's branch`, 'no-repo-root');
+    };
+    // The checkout as a tree, on the workflow's branch, and at the baseline's
+    // commit: a batch whose commit moved under it is drift, its baseline no
+    // longer what the edits were made on.
+    const capture = async (bound) => {
+      needCheckout();
+      const c = await workflowCheckout(repoRoot, frontmatter);
+      if (!c.ok) throw fail(`the checkout cannot be captured (${c.message}); nothing was written`, 'checkout');
+      if (bound && c.head !== bound.head) throw fail(`HEAD is ${c.head ?? 'unborn'}, not the batch's baseline ${bound.head}: the baseline drifted, so whose edit is whose cannot be proved; the batch stays pending (restore HEAD, or abandon it once HEAD is back)`, 'baseline-drift');
+      return c;
+    };
+    let out;
+    let ledgerWrite = null;
+    let manifest = null;
+    try {
+      if (action === 'begin') {
+        let base = { kind: 'agent-copy' };
+        let targetsBefore = null;
+        if (batch === undefined && namedPass?.state === 'open') {
+          if (baseline === 'git') {
+            const c = await capture(null);
+            if (c.head === null || c.unborn) throw fail('the checkout has no commit yet: a git baseline needs one (use --baseline agent-copy)', 'checkout');
+            base = { kind: 'git', head: c.head, tree: c.tree };
+          }
+          const paths = reviewLedgerPaths(workflowPath, frontmatter.workflow_id);
+          let ledger = null;
+          try {
+            ledger = paths ? await readReviewLedger(paths, frontmatter.workflow_id) : null;
+          } catch (err) {
+            if (err instanceof ReviewScopeError) throw fail(`the review ledger cannot be read (${err.message}): a rollback could not withdraw the targets a rejected row added; nothing was written`, 'ledger-unreadable');
+            throw err;
+          }
+          if (ledger !== null) targetsBefore = { ledger_id: ledger.ledger_id, ...refineTargets(ledger) };
+        }
+        out = beginBatch(raw, { passId, now: nowIso, baseline: base, targetsBefore, ownerGate });
+      } else if (action === 'row') {
+        const tree = batch?.baseline.kind === 'git' && batch.state === 'applying' && ownerGate === null ? (await capture(batch.baseline)).tree : undefined;
+        out = recordRow(raw, { passId, now: nowIso, rowId, dependsOn, tree, ownerGate });
+      } else if (action === 'present') {
+        const afterTree = batch?.baseline.kind === 'git' && batch.state === 'applying' && ownerGate === null ? (await capture(batch.baseline)).tree : undefined;
+        out = presentBatch(raw, { passId, now: nowIso, table, afterTree, ownerGate });
+      } else if (action === 'decide') {
+        const afterTree = abandon && batch?.baseline.kind === 'git' && batch.state === 'applying' && batch.decision === undefined ? (await capture(batch.baseline)).tree : undefined;
+        const review = decodeReviewAttempts(frontmatter[REVIEW_ATTEMPTS_KEY]);
+        const afterAttempt = typeof review.doc?.attempts?.at(-1)?.id === 'string' ? review.doc.attempts.at(-1).id : null;
+        out = decideBatch(raw, { passId, now: nowIso, reject, abandon, afterTree, afterAttempt });
+      } else {
+        const rolled = batch?.state === 'rolled-back';
+        // The last review attempt listed now: the refine-verify of a pass
+        // whose batch this leaves reviewable is listed after it.
+        const review = decodeReviewAttempts(frontmatter[REVIEW_ATTEMPTS_KEY]);
+        const afterAttempt = typeof review.doc?.attempts?.at(-1)?.id === 'string' ? review.doc.attempts.at(-1).id : null;
+        if (batch === undefined || rolled || batch.state !== 'decided') {
+          // Nothing to undo: the record answers (done already, or not decided).
+          out = finishRollback(raw, { passId, now: nowIso });
+        } else {
+          let reverted = [];
+          let kept = [];
+          const removed = [];
+          // The targets the rejected rows added since the batch began, read
+          // before any file is written: a ledger that cannot be read leaves
+          // the batch pending with the tree untouched. They are taken back
+          // before the record says done, so a rerun withdraws nothing twice.
+          // A refine attempt of a later critique generation than the one the
+          // batch began under lists only targets added since: the rejected
+          // rows' all go.
+          let withdrawn = [];
+          const before = batch.targets_before;
+          if (before !== undefined) {
+            const paths = reviewLedgerPaths(workflowPath, frontmatter.workflow_id);
+            let ledger;
+            try {
+              ledger = paths ? await readReviewLedger(paths, frontmatter.workflow_id) : null;
+            } catch (err) {
+              if (err instanceof ReviewScopeError) throw fail(`the review ledger cannot be read (${err.message}): the targets the rejected rows added cannot be withdrawn; nothing was written and the batch stays pending`, 'ledger-unreadable');
+              throw err;
+            }
+            // A ledger that replaced the one the batch began on holds none of its targets.
+            if (ledger !== null && ledger.ledger_id === before.ledger_id) {
+              let w = withdrawRefineTargets(ledger, { attemptId: before.attempt, ids: batch.decision.rejected, before: before.targets });
+              const nowAttempt = refineTargets(w.ledger).attempt;
+              if (nowAttempt !== before.attempt) {
+                const later = withdrawRefineTargets(w.ledger, { attemptId: nowAttempt, ids: batch.decision.rejected, before: [] });
+                w = { ledger: later.ledger, withdrawn: [...new Set([...w.withdrawn, ...later.withdrawn])] };
+              }
+              withdrawn = w.withdrawn;
+              if (withdrawn.length > 0) ledgerWrite = { paths, ledger: w.ledger };
+            }
+          }
+          if (batch.baseline.kind === 'git') {
+            const c = await capture(batch.baseline);
+            const steps = rollbackSteps(batch);
+            const objects = [batch.baseline.head, batch.baseline.tree, ...steps.flatMap((st) => [st.from, st.to]),
+              ...(batch.planned ? [batch.planned.from_tree, batch.planned.to_tree] : [])];
+            const lost = objects.find((id) => !hasObject(c.top, id));
+            if (lost !== undefined) {
+              // Whose edit is whose can no longer be proved: the owner's agent
+              // restores the rejected rows by hand and reports it.
+              if (restored !== true) throw fail(`the repository no longer holds ${lost}, a tree or commit the batch recorded: the rollback cannot prove whose edit is whose; nothing was written and the batch stays pending. Restore the rejected rows (${batch.decision.rejected.join(', ')}) by hand, keeping every other edit, then report it with --restored true${batch.decision.all ? ' and --kept-unreviewed-file' : ''}`, 'baseline-lost');
+              if (batch.decision.all && keptUnreviewed === undefined) throw fail('a batch rejected entirely names the edits it kept, with --kept-unreviewed-file (an empty file when none)', 'needs-kept');
+              kept = batch.decision.all ? keptUnreviewed.slice(0, BATCH_PATHS_MAX) : [];
+            } else {
+              const touched = stepPaths(c.top, steps);
+              // A path the record cannot name, a staged edit or more paths
+              // than the record holds (`hold`) is never waived by a by-hand
+              // report: the owner renames, unstages or splits first. A plan
+              // that cannot be trusted at all (`untrusted`) is never applied:
+              // a rejected row that changed what git ignores or how it reads
+              // a file (planned at all, it would read under the row's
+              // attributes), or a file the plan would delete as a row's new
+              // one that is older than the batch (an ignored file the row
+              // uncovered, as through .git/info/exclude).
+              const unnamed = (path) => !isRepoPath(path) || path.includes('�');
+              const ruled = touched.filter((path) => /(^|\/)\.git(ignore|attributes)$/.test(path))
+                .map((path) => ({ path, why: 'a rejected row changed which files git sees or how it reads them, so no other path\'s owner is proved', untrusted: true }));
+              let writes = [];
+              let conflicts = [...ruled];
+              if (ruled.length === 0 && batch.planned !== undefined) {
+                // Interrupted after its plan was recorded: completed from it.
+                ({ writes, conflicts } = resumePlan(c.top, batch.planned.from_tree, batch.planned.to_tree));
+              } else if (ruled.length === 0) {
+                ({ writes, conflicts } = planRollback(c.top, steps, { pathsMax: BATCH_PATHS_MAX }));
+              }
+              const begun = Date.parse(batch.begun_at);
+              const moved = writes.some((w) => w.content === null) ? movedPaths(c.top, steps) : new Set();
+              // A resumed plan's conflict names the rows too.
+              const rowsOf = rowsByPath(c.top, steps);
+              for (const x of conflicts) if (x.rows === undefined && rowsOf.has(x.path)) x.rows = rowsOf.get(x.path);
+              // Every path a rejected row changed, written or not: a staged
+              // edit there is not shown to be the row's, nor to be gone.
+              const staged = stagedAmong(c.top, c.head, touched);
+              conflicts = [
+                ...conflicts,
+                ...(touched.length > BATCH_PATHS_MAX ? [{ path: touched[BATCH_PATHS_MAX], why: `the rows rejected changed more than ${BATCH_PATHS_MAX} paths`, hold: true }] : []),
+                ...touched.filter(unnamed).map((path) => ({ path: JSON.stringify(path), why: 'a path the record cannot hold (a control character, or a name that is not UTF-8)', hold: true })),
+                ...writes.filter((w) => w.content === null && !moved.has(w.path) && changedBefore(c.top, w.path, begun)).map((w) => ({ path: w.path, why: 'the rollback would delete it as a rejected row\'s new file, but it is older than the batch: a file the row uncovered, not one it made', untrusted: true })),
+                ...staged.map((path) => ({ path, why: 'its staged content differs from HEAD: the staged edit is not shown to be the row\'s; unstage it first', hold: true })),
+              ];
+              const reconcile = () => {
+                reverted = touched;
+                // A path left as HEAD has it carries no change: its manifest
+                // entries go (a change kept elsewhere in it, or made before the
+                // batch, keeps them).
+                const leftAsHead = new Set(reverted.filter((pp) => sameAsCommit(c.top, c.head, pp)));
+                const entries = Array.isArray(frontmatter.commit_manifest) ? frontmatter.commit_manifest : [];
+                const keptEntries = entries.filter((e) => !(e && typeof e === 'object' && leftAsHead.has(e.path)));
+                for (const e of entries) if (e && typeof e === 'object' && leftAsHead.has(e.path) && !removed.includes(e.path)) removed.push(e.path);
+                if (keptEntries.length !== entries.length) manifest = keptEntries;
+              };
+              // For a batch rejected entirely, every path the tree `tree`
+              // changes from the baseline is kept unreviewed, so each must be
+              // one the record can hold.
+              const keepFrom = (tree, rawPaths) => {
+                const keeps = keptPaths(c.top, batch.baseline.tree, tree, rawPaths);
+                kept = keeps.slice(0, BATCH_PATHS_MAX);
+                return keeps.filter(unnamed).map((path) => ({ path: JSON.stringify(path), why: 'an edit the rollback keeps unreviewed is at a path the record cannot hold (a control character, or a name that is not UTF-8); rename it', hold: true }));
+              };
+              const refuse = (list) => {
+                const all = list.some((x) => x.untrusted);
+                const scope = all
+                  ? `restore every path the rejected rows ${batch.decision.rejected.join(', ')} changed by hand (${touched.slice(0, 20).join(', ')}${touched.length > 20 ? ', …' : ''}), keeping every other edit`
+                  : `restore the rejected rows ${batch.decision.rejected.join(', ')} by hand where it refused, keeping every other edit`;
+                return fail(`the rollback of batch ${batch.id} would touch an edit whose owner cannot be proved; nothing was written and the batch stays pending, its decision recorded (resolve each and run the rollback again, or ${scope}, and report it with --restored true):\n${list.map((x) => `  - ${x.path}: ${x.why}${x.rows ? ` (row ${x.rows.join(', ')})` : ''}`).join('\n')}`, 'rollback-conflict');
+              };
+              if (restored === true) {
+                // The owner's agent restored by hand what the rollback could
+                // not prove: accepted only where it refused, never for a held
+                // path. The writes the rollback can still prove are made; none
+                // from a plan that cannot be trusted.
+                if (conflicts.length === 0) throw fail(`batch ${batch.id} rolls back without help: run the rollback without --restored`, 'not-refused');
+                const held = conflicts.filter((x) => x.hold);
+                if (held.length > 0) throw refuse(held);
+                if (conflicts.some((x) => x.untrusted)) writes = [];
+                conflicts = [];
+              }
+              // The working tree the writes leave, read before any of them.
+              const trees = conflicts.length === 0 && writes.length > 0 ? planTrees(c.top, c.tree, writes) : null;
+              if (conflicts.length === 0 && batch.decision.all) {
+                conflicts.push(...keepFrom(trees?.toTree ?? c.tree, trees ? new Set(writes.map((w) => w.path)) : new Set()));
+              }
+              if (conflicts.length > 0) throw refuse(conflicts);
+              // The plan, recorded before the first write, so a rerun after an
+              // interruption completes from it.
+              if (batch.planned === undefined && writes.length > 0) {
+                const planned = recordRollbackPlan(raw, { passId, now: nowIso, fromTree: trees.fromTree, toTree: trees.toTree });
+                frontmatter[REFINE_RUNS_KEY] = planned.raw;
+                frontmatter.updated_at = nowIso;
+                await writeWorkflow(workflowPath, frontmatter, body, ownership);
+              }
+              applyWrites(c.top, writes);
+              reconcile();
+            }
+          } else {
+            if (restored !== true) throw fail(`batch ${batch.id} has an agent-copy baseline: restore the rejected rows (${batch.decision.rejected.join(', ')}) from your copy, keeping every other edit, then report it with --restored true`, 'not-restored');
+            if (batch.decision.all && keptUnreviewed === undefined) throw fail('a batch rejected entirely names the edits it kept, with --kept-unreviewed-file (an empty file when none)', 'needs-kept');
+            kept = batch.decision.all ? keptUnreviewed.slice(0, BATCH_PATHS_MAX) : [];
+          }
+          out = finishRollback(frontmatter[REFINE_RUNS_KEY], { passId, now: nowIso, reverted, keptUnreviewed: kept, manifestRemoved: removed, withdrawnTargets: withdrawn, afterAttempt });
+        }
+      }
+    } catch (err) {
+      if (err instanceof RefineRunError) throw new Error(`refine-batch ${action}: ${err.message}`);
+      throw err;
+    }
+    const { raw: written, changed, ...result } = out;
+    if (ledgerWrite !== null) {
+      await markBeside(workflowPath, ownership);
+      await writeReviewLedger(ledgerWrite.paths, ledgerWrite.ledger, ownership);
+    }
+    if (changed) {
+      frontmatter[REFINE_RUNS_KEY] = written;
+      if (manifest !== null) frontmatter.commit_manifest = manifest;
+      frontmatter.updated_at = nowIso;
+      await writeWorkflow(workflowPath, frontmatter, body, ownership);
+    }
+    return { action, changed, ...result };
+  }, { env, host: writerHost, writer: LANE_WRITERS.plain });
+}
+
+/** A row file: `{id, depends_on?}` as JSON, the row's finding id and the earlier rows it builds on. */
+export function readRowFile(path) {
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(path, 'utf8'));
+  } catch (err) {
+    throw new Error(`--row-file: cannot read ${path} as JSON (${err.code ?? err.message}); nothing was written`);
+  }
+  const deps = parsed?.depends_on ?? [];
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).some((k) => k !== 'id' && k !== 'depends_on')
+    || !isBatchRowId(parsed.id) || !Array.isArray(deps) || !deps.every(isBatchRowId)) {
+    throw new Error(`--row-file: ${path} is not {"id": "<finding id>", "depends_on": ["<earlier row id>", ...]}; nothing was written`);
+  }
+  return { id: parsed.id, dependsOn: deps };
+}
+
+/** A list file: one entry a line, blank lines skipped; each checked by `valid`. */
+export function readListFile(path, flag, valid, what) {
+  let text;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (err) {
+    throw new Error(`${flag}: cannot read ${path} (${err.code ?? err.message}); nothing was written`);
+  }
+  const items = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== '');
+  const bad = items.find((x) => !valid(x));
+  if (bad !== undefined) throw new Error(`${flag}: ${JSON.stringify(bad)} in ${path} is not ${what}; nothing was written`);
+  return [...new Set(items)];
+}
+
 /** Read-only: what the review ledger says, or `{ ledger: false }`. */
 export async function readReviewStatus({ workflowPath }) {
   const { frontmatter, paths, entries } = await reviewContext(workflowPath, 'review-status');
@@ -11840,7 +12160,11 @@ const TEXT_FILE_FLAGS = ['original-request', 'next-action', 'phase-note', 'summa
 // ADR-0074 Decision 5, item 2 (C1): the next step's arguments file, its
 // digest and the first write's basis, each given once (the last value would
 // otherwise win unseen).
-const ONCE_FILE_FLAGS = ['direction-file', 'shown-file', 'context-file', 'next-step-detail-file', 'next-step-detail-sha256', 'expect-revision', 'expect-digest', 'expect-projection'];
+const ONCE_FILE_FLAGS = ['direction-file', 'shown-file', 'context-file', 'next-step-detail-file', 'next-step-detail-sha256', 'expect-revision', 'expect-digest', 'expect-projection',
+  // ADR-0073 Decision 6 (implementation note of 2026-12-11): a batch's row,
+  // table, decision and rollback report, each given once (a second
+  // --reject-file would otherwise turn a rejection into an acceptance unseen).
+  'row-file', 'table-file', 'reject-file', 'abandon', 'restored', 'kept-unreviewed-file'];
 
 // Every --<name>-file is read into --<name> before a subcommand runs, so a bad
 // file refuses before anything is written, and a required flag is met by
@@ -11946,8 +12270,9 @@ function cliRequire(flags, names) {
   }
 }
 
-// A subcommand that takes only its own flags (the tmpdir ones, session-advice):
-// any other, --repo-root included, is refused before it acts.
+// A subcommand that takes only its own flags (the tmpdir ones, session-advice,
+// refine-batch): any other is refused before it acts (--repo-root included,
+// where `allowed` leaves it out).
 function cliTmpdirOnly(flags, allowed) {
   const extra = Object.keys(flags).filter((n) => !allowed.includes(n));
   if (extra.length > 0) throw new Error(`unexpected flag --${extra[0]}`);
@@ -12391,6 +12716,23 @@ function cliPrintHelp() {
       '    refine-verify attempt as evidence (--converged for a re-critique-only',
       '    pass); end --state complete ends the open run. Prints JSON; inert under',
       '    an autopilot run. An incomplete end and the grant are refine-cap\'s.',
+      '',
+      '  refine-batch --workflow-path <path> --action begin|row|present|decide|rollback',
+      '               --pass-id <id> [--repo-root <path>] [--baseline git|agent-copy]',
+      '               [--row-file <path>] [--table-file <path>] [--reject-file <path>]',
+      '               [--abandon true|false] [--restored true|false]',
+      '               [--kept-unreviewed-file <path>] [--host <host>]',
+      '    ADR-0073 Decision 6 — the open pass\'s pending batch. begin takes its',
+      '    baseline before the first edit; row records each row once applied',
+      '    ({"id", "depends_on"} in --row-file; for git, the tree after it);',
+      '    present records the table shown; decide records the rows rejected',
+      '    (--reject-file, one id a line; none accepts) or an abandon, with the',
+      '    count of batches rejected entirely, in one write; rollback undoes the',
+      '    rejected rows (and those depending on them) by a three-way merge,',
+      '    refusing with nothing written where an edit\'s owner cannot be proved,',
+      '    or takes --restored true for an agent-copy baseline, and for a git',
+      '    rollback that refused once the rows are restored by hand. A rerun completes',
+      '    from the record. Prints JSON; inert under an autopilot run.',
       '',
       '  refine-run-status --workflow-path <path>',
       '    Read-only (ADR-0073 Decision 1). The refine-run record as JSON {state,',
@@ -13238,6 +13580,40 @@ async function cliRun(subcommand, flags) {
           converged: cliBoolean(flags, 'converged', undefined),
           state: flags.state,
           runId: flags['run-id'],
+          host: flags.host,
+        });
+        process.stdout.write(`${JSON.stringify(out)}\n`);
+        return 0;
+      }
+
+      case 'refine-batch': {
+        // Only its own flags: a misspelt one (--reject-files) would otherwise
+        // leave its decision out, and record the batch accepted.
+        cliTmpdirOnly(flags, ['workflow-path', 'repo-root', 'action', 'pass-id', 'host', 'baseline', 'row-file', 'table-file', 'reject-file', 'abandon', 'restored', 'kept-unreviewed-file']);
+        cliRequire(flags, ['workflow-path', 'action', 'pass-id']);
+        if (flags.host !== undefined) validateHost(flags.host);
+        const row = flags['row-file'] === undefined ? undefined : readRowFile(flags['row-file']);
+        let table;
+        if (flags['table-file'] !== undefined) {
+          try {
+            table = readFileSync(flags['table-file'], 'utf8');
+          } catch (err) {
+            throw new Error(`--table-file: cannot read ${flags['table-file']} (${err.code ?? err.message}); nothing was written`);
+          }
+        }
+        const out = await writeRefineBatch({
+          workflowPath: flags['workflow-path'],
+          repoRoot: flags['repo-root'],
+          action: flags.action,
+          passId: flags['pass-id'],
+          baseline: flags.baseline ?? 'git',
+          rowId: row?.id,
+          dependsOn: row?.dependsOn ?? [],
+          table,
+          reject: flags['reject-file'] === undefined ? [] : readListFile(flags['reject-file'], '--reject-file', isBatchRowId, 'a row id'),
+          abandon: cliBoolean(flags, 'abandon', false),
+          restored: cliBoolean(flags, 'restored', false),
+          keptUnreviewed: flags['kept-unreviewed-file'] === undefined ? undefined : readListFile(flags['kept-unreviewed-file'], '--kept-unreviewed-file', isRepoPath, 'a repository-relative path'),
           host: flags.host,
         });
         process.stdout.write(`${JSON.stringify(out)}\n`);
