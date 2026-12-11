@@ -1137,6 +1137,40 @@ export function recordRefine(ledger, { targets, treeAfter }, now) {
   return { ledger: next, attempt: { ...attempt, targets: [...attempt.targets] } };
 }
 
+/**
+ * The refine attempt a record made now would extend (`R<generation>` of the
+ * last closed critique, `R0` before any), and the targets it lists, as
+ * recordRefine names them.
+ */
+export function refineTargets(ledger) {
+  const last = closedGenerations(ledger).at(-1) ?? null;
+  const attemptId = `R${last === null ? 0 : last.id}`;
+  return { attempt: attemptId, targets: [...(ledger.refines.find((r) => r.attempt === attemptId)?.targets ?? [])] };
+}
+
+/**
+ * ADR-0073 Decision 6 (implementation note of 2026-12-11) — withdraw the
+ * targets a rolled-back batch added to refine attempt `attemptId`: each of
+ * `ids` the attempt lists that it did not list before the batch began
+ * (`before`), with the attempt taken off that finding's `targeted_by`, so a
+ * rejected fix never makes its finding read as recurring. A target listed
+ * before the batch stays: another change targeted it. Changes nothing a
+ * second time.
+ */
+export function withdrawRefineTargets(ledger, { attemptId, ids, before }) {
+  const next = structuredClone(ledger);
+  const attempt = next.refines.find((r) => r.attempt === attemptId);
+  if (!attempt) return { ledger: next, withdrawn: [] };
+  const kept = new Set(before);
+  const withdrawn = ids.filter((id) => attempt.targets.includes(id) && !kept.has(id));
+  if (withdrawn.length === 0) return { ledger: next, withdrawn };
+  attempt.targets = attempt.targets.filter((t) => !withdrawn.includes(t));
+  for (const f of next.findings) {
+    if (withdrawn.includes(f.id)) f.targeted_by = f.targeted_by.filter((a) => a !== attemptId);
+  }
+  return { ledger: next, withdrawn };
+}
+
 /** What the ledger says now, for refine's recurring check and the notes. */
 export function reviewStatus(ledger) {
   const last = ledger.generations.at(-1) ?? null;
