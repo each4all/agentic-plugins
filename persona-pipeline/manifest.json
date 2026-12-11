@@ -161,6 +161,17 @@
       "requires": []
     },
     {
+      "id": "lib-refine-rollback",
+      "source": "files/scripts/lib/refine-rollback.mjs",
+      "dest": "scripts/lib/refine-rollback.mjs",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "requires": []
+    },
+    {
       "id": "lib-continuation-records",
       "source": "files/scripts/lib/continuation-records.mjs",
       "dest": "scripts/lib/continuation-records.mjs",

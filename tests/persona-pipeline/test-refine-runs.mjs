@@ -187,11 +187,18 @@ for (const persona of personasFor('scripts/lib/refine-runs.mjs')) {
 
     it('a final pass rolled back leaves the grant open for its replacement (S3)', () => {
       const final = R.openPass(R.grantFinalPass(settled(2), { runId: RUN }).raw, { runId: RUN, now: at(30) });
-      // S3's rollback, as its writer will leave the record.
-      const doc = JSON.parse(final.raw);
-      doc.runs[0].passes[2].state = 'rolled-back';
-      strictEqual(R.refineRunsProblem(doc), null);
-      const replacement = R.openPass(JSON.stringify(doc), { runId: RUN, now: at(40) });
+      // S3's rollback: the final batch rejected entirely rolls its pass back.
+      const passId = final.pass.id;
+      let raw = R.beginBatch(final.raw, { passId, now: at(30), baseline: { kind: 'agent-copy' } }).raw;
+      raw = R.recordRow(raw, { passId, now: at(31), rowId: 'F1' }).raw;
+      raw = R.presentBatch(raw, { passId, now: at(32), table: '| F1 | fix |' }).raw;
+      raw = R.decideBatch(raw, { passId, now: at(33), reject: ['F1'] }).raw;
+      raw = R.finishRollback(raw, { passId, now: at(34) }).raw;
+      const doc = JSON.parse(raw);
+      strictEqual(doc.runs[0].passes[2].state, 'rolled-back');
+      strictEqual(doc.runs[0].rejected_batches, 1);
+      strictEqual(doc.runs[0].final_grant, 'open');
+      const replacement = R.openPass(raw, { runId: RUN, now: at(40) });
       strictEqual(replacement.pass.id, `${RUN}.p4`);
       strictEqual(replacement.pass.final, true);
       const spent = R.settlePass(replacement.raw, { passId: replacement.pass.id, attemptId: 'v4', attempt: verify('v4', { registered: at(41) }), now: at(42) });

@@ -187,3 +187,292 @@ owner rule of 2026-10-25):
   format change.
 - No runbook calls the CLI yet. Slice S10 wires standalone refine, and S11
   wires the lifecycle.
+
+## Amendment 2026-12-11 — the pending batch and its rollback (S3)
+
+**Why.** Slice S3 of the implementing macro builds the pending batch of
+Decision 1 item 1 and Decision 6, and the rollback of rejected rows. The ADR
+left one item to the implementation that this slice settles: "Where a pending
+batch, its table and the owner's row decisions are recorded so that a resume
+can show them again." Decision 6 also said what a rollback keeps and reverts
+but not how an edit's owner is told, nor what happens when it cannot be.
+
+**Decision 1 item 2.** It said each pending batch has a stable identity. It
+adds where the batch is kept: on its pass, in the same `refine_runs` record,
+with the id of the pass and `.b`.
+
+**Decision 6.** It said a rejected row reverts to the pass's baseline, rows
+depending on it go with it, an edit of no rejected row is kept, and the
+manifest and scope targets are reconciled. It adds how, and the cases where
+no rollback is made:
+
+- The batch is begun before its first edit, with its baseline: for a
+  deliverable in a git checkout, the commit and the working tree as a tree
+  object (the workflow state directories left out); otherwise the agent's
+  copy (C195). Each row is recorded once its edits are made, with the rows
+  it depends on (applied before it) and, for git, the working tree after it.
+  The table the owner is shown is recorded with the working tree then; an
+  edit made after it belongs to no row.
+- The owner's decision names the rows rejected (none accepts the batch) or
+  abandons it. A row depending on a rejected row is rejected with it. The
+  decision and the count of batches rejected entirely are one write, before
+  any rollback, and a decision is recorded once: another is refused, the
+  same one changes nothing.
+- A rejected row's edits are what changed between the tree before it and the
+  tree after it, so git, not the agent, says which edit is whose. The
+  rollback takes each rejected row out, latest first, by a three-way merge of
+  each path it changed, every row rejected or not. An edit made since, in
+  another part of a file, in another file, or after the last row was
+  recorded, is kept.
+- Where an edit's owner cannot be proved, no file is written, the batch stays
+  pending with its decision recorded, and each such path is shown: an edit
+  since that overlaps the row's own change (a shared hunk); a file the row
+  created or deleted that changed since; a binary file changed on both sides;
+  an entry that is not a regular file; a path whose staged content differs
+  from HEAD on any path a rejected row changed, a write left there or not; a
+  path the record cannot hold; HEAD moved since the baseline (drift, as on a
+  resume). The rollback runs again once each is resolved. When the
+  repository no longer holds a tree or commit the batch recorded, the agent
+  restores the rejected rows by hand and reports it, as for the agent's copy.
+- An abandon of a batch whose table was not shown takes every edit since the
+  baseline, the unrecorded rest of the row being applied included.
+- The rollback records its plan before its first write, as two trees: the
+  working tree it read and the one it makes. Interrupted after some of its
+  writes, it completes from them on a rerun, without asking again: a path as
+  the plan left it is done, a path as the plan read it is written, any other
+  is a conflict. Each write checks first that its file is as the plan read
+  it, and replaces it whole (a temporary file renamed over it).
+- The commit manifest drops a path only when the rollback left it as HEAD has
+  it: a change kept elsewhere in the file, or made before the batch, keeps it.
+  The review ledger's refine attempt withdraws each rejected row's target
+  that the attempt did not list when the batch began, and that finding's
+  `targeted_by` loses the attempt, so a rejected fix never makes a finding
+  read as recurring; a refine attempt of a later critique generation than
+  the batch began under loses every rejected row's target. The ledger is
+  read before any file is written.
+- A batch rejected entirely records the paths that differ from its baseline
+  after the rollback: edits no synthesis reviewed. While such a batch has no
+  settled pass after it, exit (b) of `refine-cap` is unavailable (Decision 3).
+  A batch partly kept records none: its pass's refine-verify reviews the tree
+  as it stands. That pass settles only on a refine-verify begun after the
+  batch was accepted or its partial rollback done, and listed after the last
+  attempt the record held then.
+- After the second batch rejected entirely, no further pass opens in the run
+  (Decision 6 says it ends the loop on `refine-cap`); slice S8 sets the gate
+  from the recorded count.
+- For the agent's copy, the agent restores the rejected rows, keeping every
+  other edit, and reports it, naming the edits a batch rejected entirely kept.
+
+**Decision 3, exit (b).** It said exit (b) is unavailable when a rollback
+kept an edit the evidence never reviewed. It adds how that is known: the
+record lists the edits a batch rejected entirely kept, until a later pass
+settles.
+
+**§ Left to the implementation.** The item "Where a pending batch, its table
+and the owner's row decisions are recorded so that a resume can show them
+again" is removed: Decision 1 item 2 and Decision 6 state it now.
+
+**A correction to the note of 2026-12-06.** That note says the record's
+version 1 already held what S3 writes, "with no format change". The count of
+batches rejected entirely and the `rolled-back` pass state needed none, but
+the batch itself is a new field of a pass. The record keeps version 1: a
+reader of the S2 release, which refuses a field it does not know, reads a
+record holding a batch as unreadable and writes nothing to it, so it fails
+closed, and does so for as long as the record keeps that pass, after the
+batch is done and the run ended too. No runbook writes a batch before slice S11, by which time both hosts
+carry this reader (Decision 7 item 4).
+
+**Known limits.** Recorded here rather than fixed (the owner rule of
+2026-10-25):
+
+- An ignored file is not in a tree, so an edit to one is no row's and is
+  never reverted.
+- The row trees are loose objects nothing references. `git gc` prunes
+  unreferenced objects only after two weeks by default; a batch left pending
+  longer, after a prune, cannot roll back (the rollback refuses, naming the
+  lost object, and the rows are restored by hand).
+- A rerun after an interruption between the ledger's write and the record's
+  records no target withdrawn, though the first run withdrew them: the ledger
+  is right, the record's list is short.
+- An edit made while a row is being applied, between two rows' records, is
+  that row's: the record cannot tell it from the agent's. So is an edit made
+  before a rerun of the last row's record, which takes the tree again.
+- The checkout is checked for its branch and commit, not its path: another
+  checkout of the same branch at the same commit passes.
+- A rollback leaves the review ledger's `tree_after` naming the tree before
+  it, so the next critique's scope reader falls back to a full review
+  (more review, never less).
+- A save from the owner's editor between a write's last check and its rename
+  is overwritten: the workflow lock does not hold the owner's editor.
+- A batch near its path cap, with long paths, can make the record larger
+  than the 256 KiB of frontmatter the resume and entry readers take.
+- A ledger that advanced through two or more critique generations while a
+  batch was pending keeps a rejected row's target from a generation between
+  them: only the batch's own and the latest are withdrawn.
+- A process killed between a write and its rename leaves its temporary file
+  (`.agentic-rb-<hex>`) in the checkout; for a batch rejected entirely it is
+  counted as a kept edit (more review, never less).
+- The plan runs several git commands per row and path under the workflow
+  lock, so a batch of many rows on the same files rolls back slowly.
+- A file whose checkout form is not what git would check out now reads as
+  changed, and a rollback that must merge it refuses: a row that changed the
+  attributes of another file the batch touched, a working tree with CRLF
+  under `core.autocrlf=input`, a lossy clean filter. The refusal comes before
+  any write.
+- A directory swapped for a symlink by another process between the last
+  containment check and the rename, or the unlink, is followed: the checks
+  resolve the path again right before each, which narrows the window but
+  does not close it.
+- A batch rejected entirely that keeps more paths than the record's cap
+  records the first ones only.
+- The owner staging a rejected edit while the rollback runs, after its
+  staged check and before its writes, leaves it staged: the workflow lock
+  does not hold the owner's git commands.
+- A critique that replaced the review ledger while a batch was pending
+  keeps a target a rejected row added under the new ledger.
+- No test runs a rollback interrupted after its last write and before its
+  record through the recorded plan; the resume of a plan half written is
+  tested.
+- A rollback refused on neighbouring lines (git's own merge refuses them, as
+  `git revert` does) is resolved by hand and reported, not by the rollback.
+- A file saved in the same second the batch began, before it (the record
+  keeps whole seconds), or an ignored draft resaved, or its permissions
+  changed, after the batch began and before a row's tree captured it, is not
+  shown older than the batch: with a change to what git ignores outside the
+  tree, the rollback may delete it. On a filesystem with no inode change time
+  (FAT, exFAT), a file a row copied or moved may read as older, and its
+  deletion is refused.
+- A by-hand report after the repository lost a tree the batch recorded is not
+  checked against the index: a rejected edit left staged stays staged.
+- A file whose working-tree bytes changed only in a form git normalizes away
+  (line endings under `text eol=lf`) is no change to git, and is not a kept
+  edit.
+- HEAD moved while a batch is pending (a commit of other work) refuses the
+  rollback, a by-hand report included, until HEAD is back at the baseline
+  (`git reset --soft` to it).
+- A directory a rejected row emptied that the owner replaced with a file
+  fails the rollback with git's own error, nothing written.
+- A by-hand report that recorded a plan for the writes left, interrupted, is
+  finished by running the rollback again without `--restored`.
+- `--kept-unreviewed-file` trims the spaces around each path it reads.
+- A file name holding U+FFFD itself reads as one that is not UTF-8: the
+  owner renames it.
+
+**The Plan-verify review of 2026-12-11.** The Codex review of this slice's
+first draft found that a batch rejected entirely restored the tree as it was
+shown, erasing an edit made after the last row; that a rollback interrupted
+between dependent rows' writes on one line conflicted with its own work on a
+rerun; that evidence begun before a partial rollback could settle the pass;
+that a staged rejected edit survived a rollback with no write left on its
+path; that a retargeted symlink or a file replaced by a directory compared
+as equal; that a second `--reject-file` turned a rejection into an
+acceptance; and that a pass could open after the second batch rejected
+entirely. Each is fixed above, with a test and a mutation case. The rows'
+attribution of concurrent edits, the checkout's path and the stale
+`tree_after` are the limits listed.
+
+**The first critique of 2026-12-11.** Its review (Codex and a local
+reviewer) found that a directory above a path that became a symlink let the
+rollback read and write outside the checkout; that a file stored with other
+line endings (`core.autocrlf`, an `eol` attribute) read as a shared hunk,
+since the working tree's bytes were compared with git's stored form; that a
+rewritten file took fixed permissions; that a batch rejected entirely wrote
+the files and then could not record a kept path holding a control character,
+on every rerun; that a misspelt decision flag recorded an acceptance; that
+the plan recorded the captured tree, not the bytes it read, so a save between
+them made the resume refuse; that the temporary file's name outgrew a long
+file name; and that a rollback run again after its pass settled threw. Each
+is fixed above, with a test and a mutation case. The editor's save window,
+the record's size, the ledger's generations, a killed process's temporary
+file and the plan's cost are the limits listed.
+
+The refine-verify of those fixes (Codex) found the first line-ending fix
+wrong at its root: comparing in git's stored form misread a CRLF blob stored
+before `core.autocrlf` was set, could lose what a lossy clean filter drops,
+and let a row's restored `.gitattributes` change how a later file was read
+mid-rollback. The comparison moved to the working tree's form, which fails
+closed before any write in each of those cases. It also found execute bits
+derived from every read bit (0744 became 0755) and from group bits (git
+records 0654 as 100644), and a file git declares binary but holding no NUL
+byte merged line by line. Each is fixed, with a test and a mutation case. It
+rated the containment race critical by inference; the checks now repeat
+right before the rename, and the remaining window, which needs another
+process swapping a directory inside the owner's checkout during the
+rollback, is a listed limit.
+
+The second critique of 2026-12-11 (Codex and a local reviewer) found that a
+rejected row that changed `.gitignore` made an owner's untracked draft read
+as the row's own file, which the rollback would delete, and that a row that
+changed `.gitattributes` was read under the attributes now; both refuse now.
+It found a file restored exactly under an `eol` attribute recorded as a kept
+edit, since the kept paths compared git's stored form with the plan's bytes;
+they compare as the working tree holds them now. It found a refusal with no
+exit: the decision is recorded once, and an edit on the line next to a
+rejected row (which git's merge refuses), a merge driver or a shared hunk the
+owner had resolved by hand refused on every rerun. A git rollback that
+refused now takes the agent's report that the rows were restored by hand.
+It found `merge=text` refused and other drivers labelled binary, and a file
+name that is not UTF-8 read as absent on every side, which recorded the
+rollback done; the first merges, the second is a path the record cannot
+hold. Each is fixed, with a test and a mutation case where it is a frequent
+path. The owner's staging during the rollback, a ledger replaced while a
+batch is pending and the test of a crash after the last write are the limits
+listed.
+
+Its refine-verify (Codex) found the by-hand report closing a batch with the
+writes the rollback could still prove never made, and waiving a staged
+rejected edit; the report now makes those writes and never waives a staged
+edit. It found a `.gitignore` that ignores itself, absent from every tree,
+still letting a draft read as the row's new file: a file the rollback would
+delete is now refused when it is older than the batch, whatever uncovered it
+(`.git/info/exclude` included). It found a `.gitattributes` change read
+before its refusal, so a smudge filter the row required failed first; the
+refusal now comes before any plan. It found a kept path that is not UTF-8,
+or a symlink retargeted, dropped from the kept paths and the manifest; both
+are kept now.
+
+The third and last critique of 2026-12-11 (Codex and a local reviewer) found
+a conflict naming only the row whose undo failed, so a by-hand report could
+close the batch with another rejected row's change left in the same file;
+each conflict names every rejected row that changed its path now. It found
+the old-file guard refusing an ordinary rename, which keeps the file's
+modification time; it reads the inode change time now, which a rename and a
+copy set. Each is fixed, with a test and a mutation case. Its other findings
+(a same-second save, a lost tree with a staged edit, a normalized-only edit,
+HEAD moved, a directory replaced by a file, a replayed report, trimmed
+spaces) are rare paths, listed as limits.
+
+Its refine-verify (Codex) found a directory a row renamed still refused,
+since its files keep their own change times, and a resumed plan's conflict
+naming no rows: a file holding the bytes of one a rejected row deleted is a
+move now, never an uncovered file, and every conflict names its rows,
+resumed or not. A permissions change, and a filesystem with no change time,
+are listed with the guard's limits.
+
+**Implementation.** These are notes on the code, not rules:
+
+- `persona-pipeline/files/scripts/lib/refine-runs.mjs` holds the batch's
+  rules: `beginBatch`, `recordRow`, `presentBatch`, `decideBatch`,
+  `rollbackSteps` and `finishRollback`, and the record's validator. A pass
+  with a batch settles only once it is `accepted` or its partial rollback is
+  done. `refine-run-status` shows the open pass's batch (its table, rows,
+  decision and next step) and the edits kept unreviewed.
+- `lib/refine-rollback.mjs` is the git mechanics: the plan
+  (`git merge-file` per path, in memory), the plan's trees (`treeWith`,
+  `planTrees`), its resumption (`resumePlan`), the staged check and the
+  writes. A captured tree's file is read through `git cat-file --filters`
+  (as git checks it out), the plan's trees hold working-tree bytes,
+  `keptPaths` compares a kept path in the same form, and
+  `git check-attr merge` says whether a path is text-merged; a path whose
+  directories are not all real ones inside the checkout is never read or
+  written. The record
+  holds the plan with `recordRollbackPlan`, and a batch's mark for its
+  pass's evidence as `verify_after`.
+- `lib/review-scope.mjs` gains `refineTargets` and `withdrawRefineTargets`.
+- The state CLI writes the batch with `refine-batch` (`begin`, `row`,
+  `present`, `decide`, `rollback`), each naming the open pass, as a `plain`
+  lane writer, inert under an autopilot run. The text an agent writes (a
+  row, the table, the rows rejected, the edits kept) comes in files, and the
+  subcommand refuses a flag it does not take.
+- No runbook calls it yet. Slice S11 wires the lifecycle's batch
+  confirmation.
