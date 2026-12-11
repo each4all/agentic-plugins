@@ -327,6 +327,46 @@ for (const [variant, label] of VARIANTS) describe(`${label} (ADR-0062, bash)`, (
     });
   });
 
+  // ADR-0074 Decision 5, item 3 (W2, O3 of 2026-12-11) — --no-commit takes
+  // its reason from the close result only through close-result-check, run
+  // after the join and the last active-child scan; a typed reason wins, and a waiver needs one typed. The
+  // check's own refusals are close-result-check's (test-continue-check.mjs);
+  // this holds what the block's shell decides.
+  both('--no-commit --close-result carries the checked reason, refuses an unbound one, and a waiver needs a typed reason', async () => {
+    await withFixture(async ({ dir, done, subtask, child, macroPath }) => {
+      const C = await import(resolve(ORCH_ROOT, 'scripts/lib/continuation-records.mjs'));
+      const rationale = 'answered with evidence only';
+      const detail = C.encodeDocument('next_step_detail', { v: 1, published_digest: 'a'.repeat(64), for: { kind: 'done', verb: null, confidence: 'HIGH' }, session: null, recorded_at: '2026-12-11T00:00:00Z', args: {}, rationale });
+      const text = await readFile(child('archive'), 'utf8');
+      await writeFile(child('archive'), text.replace(/\n---\n/, `\nterminal_marker: true\ncurrent_phase: "close-complete"\nnext_step_kind: "done"\nnext_step_confidence: "HIGH"\nnext_step_detail: ${JSON.stringify(detail)}\n---\n`));
+      const result = join(dir, 'close.json');
+      await writeFile(result, JSON.stringify({ archived_to: child('archive'), close_reason: 'a reason written elsewhere' }));
+      const refused = await done({ no_commit: true, close_result: result });
+      strictEqual(refused.status, 1, refused.stderr);
+      match(refused.stderr, /not the rationale/);
+      strictEqual((await subtask('A')).status, 'in_progress');
+      await writeFile(result, JSON.stringify({ archived_to: child('archive'), close_reason: rationale }));
+      const waived = await done({ no_commit: true, close_result: result, waive_dispatch: true });
+      strictEqual(waived.status, 1);
+      match(waived.stderr, /need a reason/);
+      strictEqual((await subtask('A')).status, 'in_progress');
+      const r = await done({ no_commit: true, close_result: result });
+      strictEqual(r.status, 0, r.stderr);
+      strictEqual((await subtask('A')).status, 'completed');
+      ok((await readWorkflow(macroPath)).body.includes(`Reason carried from the close of ${ENGINEER_ID}`), (await readWorkflow(macroPath)).body);
+    });
+  });
+
+  both('--no-commit with a typed reason records it and does not read the close result', async () => {
+    await withFixture(async ({ dir, done, subtask, macroPath }) => {
+      const r = await done({ no_commit: true, close_result: join(dir, 'missing.json') }, { reason: '-- typed by the owner' });
+      strictEqual(r.status, 0, r.stderr);
+      match(r.stderr, /typed reason is recorded/);
+      strictEqual((await subtask('A')).status, 'completed');
+      ok((await readWorkflow(macroPath)).body.includes('Reason: typed by the owner'));
+    });
+  });
+
   // ADR-0067 Decision 4, item 5 — the owner Phase 2's scan finds is bound by
   // done's write. Contract: the scan reads the dispatch the child records (or
   // the branch it was created on, for a child that predates the record) and
@@ -801,4 +841,22 @@ for (const [variant, label] of VARIANTS) describe(`${label} (ADR-0062, bash)`, (
     ok(/writeFileSync\(process\.argv\[1\],JSON\.parse\(d\)\.reason\)\)' "\$REASON_FILE"/.test(block), 'the file written is the reason');
     deepStrictEqual(block.split('\n').filter((l) => /(^|[^2&])>\s*"?\$/.test(l)), [], 'no line redirects into a file');
   });
+});
+
+// W2 refine (critique C1-F3): the carried reason is checked under the
+// admission, after the last scan for an active child and before the write,
+// in both hosts' blocks. A static order: the run above passes with the check
+// anywhere before the write.
+describe('/orchestrator:done: the carried reason is checked under the admission', () => {
+  for (const rel of ['commands/done.md', 'core/skills/done/SKILL.md']) {
+    it(rel, async () => {
+      const text = await readFile(resolve(ORCH_ROOT, rel), 'utf8');
+      const join = text.indexOf('state.mjs" admission join');
+      const rescan = text.indexOf('  no_active_child || exit 1', join);
+      const check = text.indexOf('state.mjs" close-result-check');
+      const write = text.indexOf('state.mjs" subtask-update', check);
+      ok(join > 0 && rescan > join && check > rescan && write > check, JSON.stringify({ join, rescan, check, write }));
+      strictEqual(text.split('state.mjs" close-result-check').length, 2, 'one check');
+    });
+  }
 });

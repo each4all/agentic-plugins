@@ -35,7 +35,7 @@ command file as the canonical Claude runbook.
 
 | Concern | Claude | Codex |
 |---------|--------|-------|
-| Entry | `/orchestrator:done <subtask-id> [--pr=<n>] [--commit=<sha>] [--correct \| --no-commit] [--waive-dispatch] [--workflow=<macro-id>] [--integration-branch=<b>] [reason]` | `$orchestrator:done` with the same arguments |
+| Entry | `/orchestrator:done <subtask-id> [--pr=<n>] [--commit=<sha>] [--correct \| --no-commit [--close-result=<path>]] [--waive-dispatch] [--workflow=<macro-id>] [--integration-branch=<b>] [reason]` | `$orchestrator:done` with the same arguments |
 | Canonical command runbook | `commands/done.md` | `commands/done.md` is the behavioral source |
 | Plugin root | `$CLAUDE_PLUGIN_ROOT` or Claude cache fallback | For a mentioned `orchestrator` skill, the plugin directory that contains it: Codex injects a mentioned skill with its absolute path (`<path>…/core/skills/<skill>/SKILL.md</path>`), and dropping `/core/skills/<skill>/SKILL.md` from it leaves the root, which holds `.codex-plugin/plugin.json`. If that path is no longer in context, for example after compaction, a new mention of the skill supplies it again. With the default Codex home and the `agentic-plugins` marketplace added from Git, the root is `~/.codex/plugins/cache/agentic-plugins/orchestrator/<version>`, the versioned copy Codex loads skills from, and `~/.codex/.tmp/marketplaces/agentic-plugins/plugins/orchestrator` is the marketplace checkout, which tracks the repository's `main` branch, not that copy. |
 | Host flag | `--host claude` | `--host codex` |
@@ -66,6 +66,16 @@ file and its directory once read. The fields:
 - `no_commit`, from `--no-commit` — the work landed no commit (needs a
   reason; excludes `--pr`, `--commit`, `--correct` and
   `--accept-landed-change`);
+- `close_result`, from `--close-result=<path>`, with `--no-commit` only —
+  the file holding the close result the subtask's engineer close printed
+  (its JSON, with `archived_to` and `close_reason`), written with your
+  file-writing tool into a private directory of your own (not the args
+  directory, which the parse removes), and named by its absolute path; the
+  command only reads it. With no reason typed and no `--waive-dispatch`,
+  Phase 3 takes the reason from it (ADR-0074 Decision 5, item 3). A typed
+  reason wins, written after a lone `--` (the parser refuses one without
+  it, since a path holding a space would leave its rest as a reason), and
+  `--waive-dispatch` needs one typed;
 - `waive_dispatch`, from `--waive-dispatch` — complete in the recorded
   owner's name without comparing the dispatch it records, when no file of it
   is left to read it from (Phase 2), or, with that dispatch read, complete an
@@ -109,7 +119,9 @@ subtask branch. Then the subtask as the macro records it. A `deferred` or
 `abandoned` subtask is refused (terminal-partial states are absorbing); a
 `completed` one, without `--correct`, is a no-op and the block ends there.
 With `--correct`, `--no-commit`, `--waive-dispatch` or
-`--accept-landed-change`, a reason is required. The reason stays in the file the block wrote it to (`REASON_FILE`):
+`--accept-landed-change`, a reason is required; `--no-commit` without
+`--waive-dispatch` may name the close result instead (`--close-result`,
+checked in Phase 3). The reason stays in the file the block wrote it to (`REASON_FILE`):
 the block only checks that it holds text, and Phase 3 hands the file's bytes
 to `state.mjs`, so the shell never reads the reason as text.
 
@@ -151,6 +163,16 @@ Phase 3.
 ---
 
 ## Phase 3 - Record the completion
+
+With `--no-commit` and `--close-result` and no reason typed, the reason is
+the one the close carried, and only after `state.mjs close-result-check` has
+bound it to the subtask: the result's `archived_to` must be an archived file
+of Phase 2's owner, with no active copy of it, closed without a commit (its
+terminal marker set, its phase `close-complete`), and its `close_reason` the rationale of the done detail that file
+records. It runs under the macro's admission, after the last scan for an
+active child. Anything else refuses, naming why, and nothing is written: type
+the reason instead, or close the child again. The record then reads
+`Reason carried from the close of <child> (<archived file>): <reason>`.
 
 With `--no-commit`: refused while an engineer workflow for the subtask is
 still **active** (it could never archive and would keep the macro's
@@ -218,6 +240,9 @@ ARG_INTEGRATION_BRANCH="$(printf '%s' "$ARGS_JSON" | JSON_KEY=integration_branch
 # The switches read true or false.
 CORRECT="$(printf '%s' "$ARGS_JSON" | JSON_KEY=correct node -e "$JSON_FIELD")" || exit 1
 NO_COMMIT="$(printf '%s' "$ARGS_JSON" | JSON_KEY=no_commit node -e "$JSON_FIELD")" || exit 1
+# ADR-0074 Decision 5, item 3 (W2) — the close result a no-change close
+# printed, a path; empty when not given (or from a parser without the field).
+CLOSE_RESULT="$(printf '%s' "$ARGS_JSON" | JSON_KEY=close_result node -e "$JSON_FIELD")" || exit 1
 WAIVE_DISPATCH="$(printf '%s' "$ARGS_JSON" | JSON_KEY=waive_dispatch node -e "$JSON_FIELD")" || exit 1
 ACCEPT_LANDED="$(printf '%s' "$ARGS_JSON" | JSON_KEY=accept_landed_change node -e "$JSON_FIELD")" || exit 1
 # ADR-0059 Decision 10, item 1 — one EXIT trap, set before the reason's
@@ -365,9 +390,16 @@ fi
 
 HAS_REASON=0
 if grep -q '[^[:space:]]' "$REASON_FILE"; then HAS_REASON=1; fi
-if { [ "$CORRECT" = true ] || [ "$NO_COMMIT" = true ] || [ "$WAIVE_DISPATCH" = true ] || [ "$ACCEPT_LANDED" = true ]; } && [ "$HAS_REASON" -eq 0 ]; then
-  echo "✗ --correct, --no-commit, --waive-dispatch and --accept-landed-change need a reason (the free text after the flags)." >&2
+# A --no-commit with --close-result and no waiver may take its reason from the
+# close result, which Phase 3 checks; every other case needs one typed.
+CARRY_REASON=0
+if [ "$NO_COMMIT" = true ] && [ -n "$CLOSE_RESULT" ] && [ "$WAIVE_DISPATCH" != true ] && [ "$HAS_REASON" -eq 0 ]; then CARRY_REASON=1; fi
+if { [ "$CORRECT" = true ] || [ "$NO_COMMIT" = true ] || [ "$WAIVE_DISPATCH" = true ] || [ "$ACCEPT_LANDED" = true ]; } && [ "$HAS_REASON" -eq 0 ] && [ "$CARRY_REASON" -eq 0 ]; then
+  echo "✗ --correct, --no-commit, --waive-dispatch and --accept-landed-change need a reason (the free text after the flags); --no-commit without --waive-dispatch may name the file holding the close result instead (--close-result)." >&2
   exit 1
+fi
+if [ "$HAS_REASON" -eq 1 ] && [ -n "$CLOSE_RESULT" ]; then
+  echo "→ The typed reason is recorded; the close result $CLOSE_RESULT is not read." >&2
 fi
 
 # --- Phase 2: the owning engineer workflow and the dispatch it records ---
@@ -424,6 +456,18 @@ if [ "$NO_COMMIT" = true ]; then
     --macro "$MACRO_ID" --checkout "$REPO_ROOT" --command done --host codex)" || exit 1
   # A run's step could have dispatched the subtask again before the join.
   no_active_child || exit 1
+  # ADR-0074 Decision 5, item 3 (W2) — the reason carried from the close: the
+  # close result bound to Phase 2's owner, archived, its close finished, and
+  # the rationale its done detail records; written to the reason file, never
+  # read as shell text. Checked under the admission, after the last scan for
+  # an active child, so the archive it binds is the one the write records
+  # beside; a refusal names why, and nothing is written.
+  if [ "$CARRY_REASON" -eq 1 ]; then
+    node "<orchestrator-plugin-root>/scripts/state.mjs" close-result-check \
+      --repo-root "$REPO_ROOT" --macro-id "$MACRO_ID" --subtask-id "$SUBTASK_ID" \
+      --engineer-workflow-id "$EXISTING_ENG_WF_ID" --result-file "$CLOSE_RESULT" \
+      --reason-out "$REASON_FILE" >/dev/null || exit 1
+  fi
   # The write completes the subtask in its owner's name: only while the
   # subtask is the one that owner records it was dispatched for, unless the
   # operator waived that check (Phase 2).
@@ -583,14 +627,26 @@ completion-output contract):
 - rationale:             <why best — 본질/근본 (essence/foundation) + Standards/Root-Cause gate>
 - evidence_pointers:     <macro plan / subtask states / phase notes — pointers only>
 - confidence:            <HIGH | MEDIUM | LOW>
-- next_command:          <exact next step: $orchestrator:<command> … — or the wait / owner-decision action>
-- session:               <same | new | either> — <one-line reason, as state.mjs session-advice prints it (session-handoff.md § Session advice)>
+- next_command:          <the command state.mjs continue-check printed (session-handoff.md § Session advice), as printed>
+- session:               <same | new | either> — <the reason; both lines as state.mjs continue-check prints them (session-handoff.md § Session advice)>
                          new session: <the command a new session types to take the step, or "none: <why>">
 ```
 
-Derive from the post-completion macro state (typically
-`$orchestrator:next` when this completion unblocked a subtask, or
-`$orchestrator:finalize` when only intentionally-deferred work remains).
+Fill `next_command` and `session` from the macro's continue check, run
+after this command's last write to the macro: § Session advice of
+`core/skills/_shared/references/session-handoff.md`, with `--boundary macro-done`
+and `subtask.txt` holding the subtask this command recorded (ADR-0074 Decisions 5 and 6). The check's stop line (`stop:
+<reason>`, an owner gate beside it) says why the chain stops here; carry it
+on the line after the proposal. `selected_next` and the other fields follow
+the command it names, never a command of their own. When the command
+refused or stopped before its last write, the proposal is the recovery the
+refusal names (a worktree, a resume, a rerun with a flag), and the check is
+not run for it.
+
+The check names what follows the completion: `$orchestrator:next` when a
+subtask is ready, a remaining subtask's `$orchestrator:done` when one is in
+progress, `$orchestrator:finalize` once every subtask is terminal, and the
+archive once the macro's terminal marker is set.
 
 The runtime completion footer is
 **code-emitted** on this verb's terminal path (ADR-0039): when this `/done`
