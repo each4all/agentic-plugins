@@ -94,47 +94,62 @@ None carry the full seven-field proposal.
 Every forward-decision proposal above carries the `session` field
 (`/orchestrator:plan`, `/orchestrator:approve`, `/orchestrator:next`,
 `/orchestrator:done` with subtasks left), and so does a stop that prints no
-footer (`plan-approval`, `plan-conflict`). One function decides it,
-`scripts/lib/session-advice.mjs` (a copy of the persona pipeline's, so a macro
-and a persona give the same advice), whose header states its rules in order,
-first match wins; a proposal never decides it by hand. In short: a step whose
-resolution needs this conversation (an owner gate, a question the owner is
-answering now) or that waits on a background task this session launched (an
-engineer dispatch it is driving, a peer run it has not collected) stays in
-the `same` session; a clean seam (the macro is ready to archive, or the next
-step is a new deliverable, such as the next subtask once one has landed) is
-`new`; anything else is `either`, since every input the next step reads is
-in files. No context sensor supplies a reading and no continuation runs yet
-(`interactive_continue` is off), so the advice never cites the context and
-never says "continuing automatically".
+footer (`plan-approval`, `plan-conflict`). One check fills it with the
+`next_command` field beside it, the macro's continue check (`state.mjs
+continue-check`, ADR-0074 Decision 5), so that the decision, the command and
+the advice come from one read of the macro and name one command: a proposal
+never decides either by hand. The check names the command the macro's state
+calls for (first match wins): `/orchestrator:resume archive <id>` once every
+subtask is terminal and the terminal marker is set, while the Stop hook's other
+gates pass (the terminal phase, no active engineer child; otherwise
+`/orchestrator:resume`); the consensus round's command for a current
+`plan-conflict`, an empty plan's too; for a plan with no subtasks,
+`/orchestrator:resume` while another `plan-conflict` waits on the owner,
+otherwise `/orchestrator:finalize` once `plan-set` wrote it (a "no work
+needed" plan) and `/orchestrator:plan` before;
+an owner gate's resolution (`/orchestrator:approve` while `plan-approval` is
+set, otherwise `/orchestrator:resume`);
+`/orchestrator:finalize` once every subtask is terminal; `/orchestrator:done <subtask>` for the subtask the command just acted on
+while it is in progress; `/orchestrator:next` when a subtask is ready; the
+done of another subtask in progress; and `/orchestrator:resume` when nothing
+can move (or when a subtask's id would not parse back to it as that command's). It then renders the advice with `scripts/lib/session-advice.mjs` (a
+copy of the persona pipeline's, so a macro and a persona give the same advice),
+whose header states its rules in order, first match wins. In short: a step
+whose resolution needs this conversation (an owner gate, a question the owner
+is answering now) or that waits on a background task this session launched (an
+engineer dispatch it is driving, a peer run it has not collected) stays in the
+`same` session; a context reading at or over its threshold, measured on Claude
+by the runtime's sensor, is `new`; a clean seam (the macro is ready to
+archive, or the next step is a new deliverable: the next subtask once the plan
+is approved or one has landed) is `new`; anything else is `either`, since
+every input the next step reads is in files. The orchestrator's chain never
+continues: every answer is a stop, whose reason the check prints.
 
-The input is a JSON object, `advice.json`, with these keys:
+The check takes, as files in a private text directory, the macro file and the
+subtask, and what only this session knows:
 
-- `command`: the step's command with what it needs (the macro and the
-  subtask): `/orchestrator:next --workflow=<macro id>`,
-  `/orchestrator:done <subtask> --workflow=<macro id>`,
-  `/orchestrator:approve`; for an owner decision, the command that resolves
-  it: while `plan-conflict` is set, the consensus round's command plan
-  printed, and otherwise `/orchestrator:resume`, which re-enters the macro
-  with its next action naming the decision.
-  Either host's spelling is respelled for the host.
-- `resumes`: the macro or subtask id the command resumes.
-- `needsConversation`: what the resolution needs from this conversation,
-  on one line, for an owner gate or a question; left out otherwise.
-- `backgroundTask`: a task this session launched and the step waits on; a
-  `pending_ensemble` record alone is not one. The new-session line then
-  reads `none: …`.
-- `cleanSeam`: `ready-to-archive` or `new-deliverable`, when one holds.
-- `checkout`: only when the step runs in another checkout than this one (a
-  subtask dispatched into its own worktree).
+- `workflow-path.txt`: the macro file's absolute path, as the command
+  resolved it.
+- `subtask.txt`: the subtask the command acted on, required for `next`
+  and `done`; left out for `plan` and `approve`.
+- `advice.json`, left out when none applies: an object with
+  - `backgroundTask`: a task this session launched and the step waits on;
+    a `pending_ensemble` record alone is not one. The new-session line then
+    reads `none: …`.
+  - `needsConversation`: what the resolution needs from this conversation,
+    on one line, for a question the owner is answering now (an owner gate is
+    the check's own).
+  - `checkout`: only when the step runs in another checkout than this one (a
+    subtask dispatched into its own worktree).
 
-A context reading and `chainContinues` are refused in the file. The command
-and the reasons are text, so they reach `state.mjs` as a file written with
-the file-writing tool, never on the command line (ADR-0059, amendment of
-2026-10-10), into a private text directory. Step 1, this block, makes and
-marks it (ADR-0059 Decision 9); note the path it prints. Fill `<plugin-root>` with
-this plugin's installed root, the path you read this reference from, cut
-before its `/core/skills/` directory:
+The command, what it resumes, a clean seam, a context reading and
+`chainContinues` are the check's, and refused in `advice.json`. The files
+are text, so they reach `state.mjs` written with the file-writing tool, never
+on the command line (ADR-0059, amendment of 2026-10-10), into a private text
+directory. Step 1, this block, makes and marks it (ADR-0059 Decision 9); note
+the path it prints. Fill `<plugin-root>` with this plugin's installed root,
+the path you read this reference from, cut before its `/core/skills/`
+directory:
 
 ```bash
 # A private text directory, marked so that the step that reads it
@@ -182,13 +197,33 @@ esac
 printf '%s\n' "$MADE_DIR"
 ```
 
-Step 2: with your file-writing tool, write `advice.json` in the directory
-from step 1, then run this block with `--host` set to the host you run on (`claude` or `codex`). It prints the field's two lines,
-whose text the proposal carries, aligned as its template, and releases the directory. A refused
-input stops it with the directory kept: fix `advice.json` and run it again.
-Run only this block again, never a block before it whose write succeeded. A
-`state.mjs` older than the subcommand says so, and the proposal fills the
-field by the rules above.
+Step 2: with your file-writing tool, write `workflow-path.txt` (and
+`subtask.txt` and `advice.json` when they apply) in the directory from step
+1, after the command's last write to the macro, then run this block with
+`--host` set to the host you run on (`claude` or `codex`) and `BOUNDARY`
+(its `--boundary`) set to the command's boundary: `macro-plan`, `macro-approve`, `macro-next`
+or `macro-done`. It prints the proposal's `next_command` and `session`
+fields, aligned as its template, and the stop's line (`stop: <reason>`, the
+owner gate beside it, and why), and releases the directory. Copy the two
+fields into the proposal as printed (an `archive blocked:` line, when present,
+names the Stop hook's gate that keeps the macro open): `selected_next` and the other fields
+follow the command it names. A refused input (a file missing, `subtask.txt`
+left out for `next` or `done`, an `advice.json` the check refuses, a host or
+boundary left unfilled) stops it with the directory kept: fix it and run the
+block again. A subtask the macro does not hold is no refusal: the answer reads
+the macro as unreadable, proposes `/orchestrator:resume` and prints an
+`unreadable:` line, so check that line before copying the fields. Under an
+autopilot run (`AGENTIC_AUTOPILOT` set) the check reads no macro and answers
+`autopilot`: the driver decides the next step, and the fields it prints are
+not a proposal. Run only this block again, never a block before it whose
+write succeeded. The block tells a `state.mjs` older than the check's
+`--advice-file` apart itself and falls back to `session-advice`, which
+prints the `session` field only and refuses an `advice.json` in the form
+above, with the directory kept: on such an install, fill `next_command` by
+the first-match list above, write `advice.json` in the older form, the
+hints above plus `command` (that `next_command`), `resumes` (the macro or
+subtask id) and `cleanSeam` when one holds, and run the block again; the
+proposal then carries no stop line.
 
 ```bash
 TEXT_DIR='<directory from step 1>'
@@ -196,17 +231,38 @@ case "$TEXT_DIR" in
   ''|'<'*) echo "✗ TEXT_DIR is empty or not filled in; nothing was computed." >&2; exit 1 ;;
 esac
 # grep exits 0 on a match, 1 on none, and 2 when it cannot read the file.
-grep -q -e "'session-advice'" "<plugin-root>/scripts/state.mjs" 2>/dev/null && SCAN_RC=0 || SCAN_RC=$?
+grep -q -e "'--advice-file'" "<plugin-root>/scripts/state.mjs" 2>/dev/null && SCAN_RC=0 || SCAN_RC=$?
 if [ "$SCAN_RC" -eq 0 ]; then
-  node "<plugin-root>/scripts/state.mjs" session-advice --host '<claude|codex>' --input-file "$TEXT_DIR/advice.json" || exit $?
+  [ -f "$TEXT_DIR/workflow-path.txt" ] || { echo "✗ $TEXT_DIR/workflow-path.txt is missing: write the macro file's path there. The directory is kept." >&2; exit 1; }
+  MACRO_PATH="$(cat "$TEXT_DIR/workflow-path.txt")" || exit 1
+  REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
+  set -- --workflow-path "$MACRO_PATH" --repo-root "$REPO_ROOT"
+  BOUNDARY='<macro-plan|macro-approve|macro-next|macro-done>'
+  # next and done act on a subtask: the check reads it, never a guess.
+  case "$BOUNDARY" in
+    macro-next|macro-done) [ -f "$TEXT_DIR/subtask.txt" ] || { echo "✗ $TEXT_DIR/subtask.txt is missing: write the subtask the command acted on there. The directory is kept." >&2; exit 1; } ;;
+  esac
+  if [ -f "$TEXT_DIR/subtask.txt" ]; then
+    SUBTASK_ID="$(cat "$TEXT_DIR/subtask.txt")" || exit 1
+    set -- "$@" --subtask-id "$SUBTASK_ID"
+  fi
+  if [ -f "$TEXT_DIR/advice.json" ]; then set -- "$@" --advice-file "$TEXT_DIR/advice.json"; fi
+  # Exit 2 is the answer, a stop; 1 an error, with the directory kept.
+  set -- --host '<claude|codex>' --boundary "$BOUNDARY" --format text "$@"
+  if node "<plugin-root>/scripts/state.mjs" continue-check "$@"; then CHECK_RC=0; else CHECK_RC=$?; fi
+  [ "$CHECK_RC" -eq 0 ] || [ "$CHECK_RC" -eq 2 ] || exit "$CHECK_RC"
 elif [ "$SCAN_RC" -eq 1 ]; then
-  echo "session-advice: this state.mjs has no session-advice; fill the field by the rules in § Session advice of session-handoff.md" >&2
+  if grep -q -e "'session-advice'" "<plugin-root>/scripts/state.mjs" 2>/dev/null; then
+    node "<plugin-root>/scripts/state.mjs" session-advice --host '<claude|codex>' --input-file "$TEXT_DIR/advice.json" || exit $?
+  else
+    echo "session-advice: this state.mjs has no session-advice; fill the field by the rules in § Session advice of session-handoff.md" >&2
+  fi
 else
   echo "✗ Cannot read <plugin-root>/scripts/state.mjs; no advice was computed, and the directory is kept." >&2
   exit 1
 fi
-# ADR-0059 Decision 10, item 1 — the advice is printed: no block, rerun or
-# continuation reads advice.json again.
+# ADR-0059 Decision 10, item 1 — the answer is printed: no block, rerun or
+# continuation reads these files again.
 RELEASE_PATH="$TEXT_DIR"
 # ADR-0059 Decision 10, item 4: release RELEASE_PATH (nothing when it is
 # empty), cleanup only. On standard error the CLI's own line, or one of these

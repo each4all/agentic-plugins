@@ -268,7 +268,7 @@ fi
 
 ### Step 7: Present and confirm
 
-Follow the Presentation Mode Protocol before presenting. Present the synthesized plan as one macro decision item. Wait for user approval before reporting completion. The stop that waits for it prints no footer: its decision item carries the `session` field (`same`: the owner is deciding now; `core/skills/_shared/references/session-handoff.md` § Session advice), with the command of the step the macro waits on now: the consensus round's command while `plan-conflict` is set (Step 6 printed it), otherwise `$orchestrator:approve`.
+Follow the Presentation Mode Protocol before presenting. Present the synthesized plan as one macro decision item. Wait for user approval before reporting completion. The stop that waits for it prints no footer: its decision item carries the `session` field (`same`: the owner is deciding now; `core/skills/_shared/references/session-handoff.md` § Session advice), with the command and advice the macro's continue check prints there with `--boundary macro-plan`: the consensus round's command while `plan-conflict` is set (Step 6 printed it), otherwise `$orchestrator:approve`.
 
 When the verdict was `conflict`, Step 5's write left the plan at `awaiting_owner_gate=plan-conflict` (ADR-0063 D6). `plan-approve` refuses while `plan-conflict` is set. The owner either revises the plan (a fresh `$orchestrator:plan`, which makes its own text directory: Step 6 released this one), or decides the conflict, clears the gate with `state.mjs awaiting-owner-clear --gate plan-conflict` (which returns the plan to `plan-approval`), and approves. The owner's approval is recorded with `orchestrator:approve`; do not approve on the owner's behalf.
 
@@ -304,10 +304,21 @@ canonical seven-field template (runtime completion-output contract):
 - rationale:             <why best — 본질/근본 (essence/foundation) + Standards/Root-Cause gate>
 - evidence_pointers:     <macro plan / subtask states / phase notes — pointers only>
 - confidence:            <HIGH | MEDIUM | LOW>
-- next_command:          <exact next step: $orchestrator:<command> … — or the wait / owner-decision action>
-- session:               <same | new | either> — <one-line reason, as state.mjs session-advice prints it (session-handoff.md § Session advice)>
+- next_command:          <the command state.mjs continue-check printed (session-handoff.md § Session advice), as printed>
+- session:               <same | new | either> — <the reason; both lines as state.mjs continue-check prints them (session-handoff.md § Session advice)>
                          new session: <the command a new session types to take the step, or "none: <why>">
 ```
+
+Fill `next_command` and `session` from the macro's continue check, run
+after this command's last write to the macro: § Session advice of
+`core/skills/_shared/references/session-handoff.md`, with `--boundary macro-plan`
+and no `subtask.txt` (ADR-0074 Decisions 5 and 6). The check's stop line (`stop:
+<reason>`, an owner gate beside it) says why the chain stops here; carry it
+on the line after the proposal. `selected_next` and the other fields follow
+the command it names, never a command of their own. When the command
+refused or stopped before its last write, the proposal is the recovery the
+refusal names (a worktree, a resume, a rerun with a flag), and the check is
+not run for it.
 
 For a freshly written macro plan the typical `selected_next` is the owner's
 approval, `/orchestrator:approve` or `$orchestrator:approve` on Codex. Under

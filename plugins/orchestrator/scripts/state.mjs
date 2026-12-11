@@ -68,6 +68,7 @@ import {
   abandonClaim,
   claimIdFor,
   claimState,
+  closeReason,
   currentNextStep,
   openOwnerBudget,
   projectMacroContinuation,
@@ -121,10 +122,10 @@ import {
 } from './lib/rebind.mjs';
 import { moveCutover, moveRollback, planCutover, planRollback, verifyCutover } from './lib/cutover.mjs';
 import { laneAdvice, laneAdviceLine } from './lib/lane-advice.mjs';
-import { sessionAdviceFromInput } from './lib/session-advice.mjs';
-import { MACRO_BOUNDARIES, callerEnvironment, continueCheckAnswer, continueCheckExit } from './lib/continue-check.mjs';
+import { localizeCommand, sessionAdvice, sessionAdviceFromInput } from './lib/session-advice.mjs';
+import { MACRO_BOUNDARIES, allStops, callerEnvironment, continueCheckAnswer, continueCheckExit } from './lib/continue-check.mjs';
 import { readContextReading } from './lib/context-reading.mjs';
-import { readCommandArguments } from './lib/command-args.mjs';
+import { parseCommandArguments, readCommandArguments } from './lib/command-args.mjs';
 import { macroInDefaultRoot, nextWorktreeProposal, worktreeProposalText } from './lib/worktree-proposal.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
 import {
@@ -6046,7 +6047,7 @@ function claimScalar(raw, key, file) {
 // The CLAIM_KEYS values of an engineer frontmatter, and its git_baseline
 // branch under `git_baseline.branch`; null when the text opens no frontmatter
 // or never closes it (no engineer reader takes such a file as a workflow).
-function claimValues(text, file) {
+function claimValues(text, file, keys = CLAIM_KEYS) {
   const lines = text.split('\n').map((line) => line.replace(/\r$/, ''));
   if (lines[0] !== '---') return null;
   const values = {};
@@ -6067,7 +6068,7 @@ function claimValues(text, file) {
     const key = line.slice(0, colon);
     const rest = line.slice(colon + 1).replace(/^ /, '');
     block = rest === '' ? key : null;
-    if (rest !== '' && CLAIM_KEYS.has(key)) values[key] = claimScalar(rest, key, file);
+    if (rest !== '' && keys.has(key)) values[key] = claimScalar(rest, key, file);
   }
   return null;
 }
@@ -6211,6 +6212,109 @@ export function ownerDispatch({ repoRoot, macroId, subtaskId, owner = null }) {
   if (claims.size === 0) return { status: 'none' };
   if (claims.size > 1) return { status: 'ambiguous', claims: [...claims.values()] };
   return { status: 'found', claim: [...claims.values()][0] };
+}
+
+// ADR-0074 Decision 5, item 3 (W2, owner decision O3 of 2026-12-11) — the
+// keys of an archived child that say what its close carried: the next step
+// and its detail, and whether the close finished.
+const CLOSE_RESULT_KEYS = new Set([
+  'workflow_id', 'parent_workflow', 'originating_subtask', 'terminal_marker', 'current_phase',
+  'next_step_kind', 'next_step_verb', 'next_step_confidence', 'next_step_detail',
+]);
+
+export class CloseResultRefusal extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'CloseResultRefusal';
+  }
+}
+
+/**
+ * The reason a persona's no-change close carries to `done <subtask>
+ * --no-commit` (ADR-0074 Decision 5, item 3), from the close result it
+ * printed (`resultFile`: JSON with `archived_to` and `close_reason`), read
+ * only. Phase 7 checked the reason's freshness under the workflow's lock when
+ * it printed it; this binds the result to the subtask: `archived_to` must be
+ * an archived file of the subtask's owner (the recorded `owner`, else its sole
+ * claimant) that claims exactly `macroId`/`subtaskId`, with no active copy,
+ * its no-change close finished (terminal marker, `close-complete`), and
+ * `close_reason` must be the
+ * rationale of the done detail that file records. Returns `{ reason, child,
+ * archivedTo }`; throws CloseResultRefusal naming why, or the scan's error
+ * when an engineer home cannot be read.
+ */
+export function closeResultCheck({ repoRoot, macroId, subtaskId, owner = null, resultFile }) {
+  const refuse = (why) => { throw new CloseResultRefusal(`the close result ${JSON.stringify(resultFile)} does not carry ${subtaskId}'s reason: ${why}`); };
+  if (typeof resultFile !== 'string' || !isAbsolute(resultFile)) refuse('its path is not absolute');
+  let st;
+  try {
+    st = lstatSync(resultFile);
+  } catch (err) {
+    refuse(`it cannot be read (${err.code ?? err.message})`);
+  }
+  if (!st.isFile()) refuse('it is not a regular file');
+  let doc;
+  try {
+    doc = JSON.parse(readFileSync(resultFile, 'utf8'));
+  } catch (err) {
+    refuse(`it is not JSON (${err.code ?? err.message})`);
+  }
+  if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) refuse('it is not a JSON object');
+  if (typeof doc.archived_to !== 'string' || !isAbsolute(doc.archived_to)) refuse('it names no archived workflow (archived_to)');
+  if (typeof doc.close_reason !== 'string' || doc.close_reason.trim() === '') {
+    refuse('its close_reason is empty: the close found no fresh done detail, so the reason is the owner\'s to type');
+  }
+  const found = ownerDispatch({ repoRoot, macroId, subtaskId, owner });
+  if (found.status === 'none') refuse(`no engineer workflow claims ${macroId}/${subtaskId}`);
+  if (found.status === 'ambiguous') refuse(`more than one engineer workflow claims it (${found.claims.map((c) => c.id).join(', ')}) and none is recorded`);
+  if (found.status === 'owner-missing') refuse(`the recorded owner ${owner} has no workflow file left`);
+  if (found.status === 'elsewhere') refuse(`the recorded owner ${owner} claims another subtask`);
+  const { claim } = found;
+  if (claim.active) refuse(`${claim.id} is still active (${claim.paths.join(', ')}): its close did not finish`);
+  let target;
+  try {
+    target = fileIdentity(doc.archived_to);
+  } catch (err) {
+    refuse(`its archived workflow ${doc.archived_to} cannot be read (${err.code ?? err.message})`);
+  }
+  const file = claim.files.find((f) => {
+    try {
+      return fileIdentity(f.path) === target;
+    } catch {
+      return false;
+    }
+  });
+  if (!file) refuse(`${doc.archived_to} is not an archived file of ${claim.id}, the owner of ${subtaskId}`);
+  // The archive Phase 7 wrote is a regular file: a link in an archive home
+  // could stand for a file outside every home.
+  let entry;
+  try {
+    entry = lstatSync(file.path);
+  } catch (err) {
+    refuse(`${file.path} cannot be read (${err.code ?? err.message})`);
+  }
+  if (!entry.isFile()) refuse(`${file.path} is not a regular file (a link or another kind of entry)`);
+  const text = readFrontmatterText(file.path);
+  if (text === null) refuse(`${file.path} is not a regular file`);
+  const values = claimValues(text, file.path, CLOSE_RESULT_KEYS) ?? {};
+  // The claim read again, from the bytes the checks below judge.
+  if (values.workflow_id !== claim.id || values.parent_workflow !== macroId || values.originating_subtask !== subtaskId) {
+    refuse(`${file.path} no longer claims ${macroId}/${subtaskId} as ${claim.id}`);
+  }
+  // One boolean marker, as Phase 7 writes it and the engineer's reader
+  // requires: a quoted "true", a second marker line or trailing text after the
+  // value is no finished close.
+  const markerLines = text.split('\n').filter((l) => /^terminal_marker:/.test(l));
+  if (values.terminal_marker !== 'true' || markerLines.length !== 1 || !/^terminal_marker:[ \t]*true\r?$/.test(markerLines[0])) {
+    refuse(`${file.path} records no finished close (its terminal marker is not the boolean true)`);
+  }
+  // Phase 7's no-change close writes close-complete; a commit's archive (or
+  // any other terminal phase) printed no close result.
+  if (values.current_phase !== 'close-complete') refuse(`${file.path} was not closed without a commit (its phase is ${JSON.stringify(values.current_phase ?? null)}, not close-complete)`);
+  const recorded = closeReason(values);
+  if (recorded === null) refuse(`${file.path} records no done detail with a rationale for its next step`);
+  if (recorded !== doc.close_reason) refuse(`its close_reason is not the rationale ${file.path} records`);
+  return { reason: recorded, child: claim.id, archivedTo: file.path };
 }
 
 // -----------------------------------------------------------------------------
@@ -7407,46 +7511,255 @@ export const continueClaimExit = (answer) => (continueClaimGoes(answer?.state, a
 
 // ADR-0074 Decision 5, items 1 and 2, and Decision 2 (C2-continue-check,
 // owner decision O3 of 2026-12-10) — the macro's continue check. The
-// orchestrator's chain never continues in this slice: every answer is a stop,
-// whose reason says why (an autopilot run, the level off, an unreadable
-// macro, an owner gate, the end of the macro), and otherwise
+// orchestrator's chain never continues: every answer is a stop, whose reason
+// says why (an autopilot run, the level off, an unreadable macro, an owner
+// gate, a pending peer run, the end of the macro), and otherwise
 // orchestrator-no-continue. It writes nothing.
+//
+// W2 (owner decisions O1, O2 and O4 of 2026-12-11): the answer is also the
+// proposal's one authoritative command and its session advice. The shared
+// reducer renders every macro stop with /orchestrator:next, so the check
+// replaces its resume_command with the command the macro's state calls for
+// (macroProposal) and renders the session advice with the shared function
+// for that command, with the facts only the session knows (adviceHints).
 export async function continueCheck({
-  workflowPath, repoRoot, host = 'claude', boundary,
+  workflowPath, repoRoot, host = 'claude', boundary, subtaskId = null, adviceHints = null,
   env = process.env, resolveLevel = resolveContinuationLevel, readContext = readContextReading,
 }) {
   validateHost(host);
   if (!MACRO_BOUNDARIES.includes(boundary)) throw new Error(`continue-check: --boundary is one of ${MACRO_BOUNDARIES.join(', ')} (got ${JSON.stringify(boundary)})`);
   if (typeof repoRoot !== 'string' || repoRoot === '') throw new Error('continue-check: --repo-root, the macro\'s checkout, is required');
   if (typeof workflowPath !== 'string' || workflowPath === '') throw new Error('continue-check: --workflow-path is required');
+  if (subtaskId !== null && (typeof subtaskId !== 'string' || subtaskId === '')) throw new Error('continue-check: --subtask-id names a subtask of the macro');
+  const hints = adviceHints === null ? null : checkAdviceHints(adviceHints);
   const checkout = resolvePath(repoRoot);
   const ctx = { persona: 'orchestrator', host, boundary, transition: 'none', args: {}, checkout, workflowId: null, macro: true, revision: null, digest: null, evidence: {} };
   if (typeof env?.AGENTIC_AUTOPILOT === 'string' && env.AGENTIC_AUTOPILOT !== '') return continueCheckAnswer({ autopilot: true }, ctx);
   // The caller's environment, never the read-only one a persona's check
   // running in this process may have set meanwhile (callerEnvironment).
   const facts = { level: await resolveLevel({ repoRoot: checkout, autopilot: false, env: callerEnvironment(env) }) };
+  let fm = null;
   try {
     const st = lstatSync(workflowPath);
     if (!st.isFile()) throw new Error(`${workflowPath} is not a regular file`);
-    const { frontmatter: fm, body } = parseWorkflowFile(readFileSync(workflowPath, 'utf8'));
-    ctx.digest = publicationDigest(fm, body);
+    const parsed = parseWorkflowFile(readFileSync(workflowPath, 'utf8'));
+    fm = parsed.frontmatter;
+    ctx.digest = publicationDigest(fm, parsed.body);
     ctx.workflowId = typeof fm.workflow_id === 'string' ? fm.workflow_id : null;
     ctx.revision = Number.isInteger(fm.revision) ? fm.revision : 0;
     const gate = fm.awaiting_owner_gate;
     if (typeof gate === 'string' && gate !== '') facts.ownerGate = { gate, known: VALID_MACRO_OWNER_GATES.has(gate) };
+    const pending = Array.isArray(fm.pending_ensemble) ? fm.pending_ensemble.length : 0;
+    if (pending > 0) facts.pendingRuns = pending;
     const subtasks = Array.isArray(fm.plan?.subtasks) ? fm.plan.subtasks : [];
+    if (subtaskId !== null && !subtasks.some((s) => s?.id === subtaskId)) throw new Error(`the macro has no subtask ${JSON.stringify(subtaskId)}`);
     const ended = subtasks.length > 0 && subtasks.every((s) => TERMINAL_SUBTASK_STATUSES.has(s?.status));
-    ctx.evidence = { workflow_id: ctx.workflowId, subtasks: subtasks.length, terminal: subtasks.filter((s) => TERMINAL_SUBTASK_STATUSES.has(s?.status)).length };
-    facts.edge = boundary === 'macro-done' && ended
-      ? { kind: 'end-of-deliverable', why: 'every subtask of the macro is completed, deferred or abandoned' }
-      : { kind: 'orchestrator-no-continue', why: 'the orchestrator\'s chain does not continue in this release: the owner runs the next macro command' };
+    ctx.evidence = { workflow_id: ctx.workflowId, subtasks: subtasks.length, terminal: subtasks.filter((s) => TERMINAL_SUBTASK_STATUSES.has(s?.status)).length, ...(subtaskId !== null ? { subtask: subtaskId } : {}) };
+    // ADR-0074 Decision 2, item 8 — after a landing's done the next
+    // deliverable is a stop; so is the end of the macro.
+    facts.edge = boundary === 'macro-done' || ended
+      ? { kind: 'end-of-deliverable', why: ended ? 'every subtask of the macro is completed, deferred or abandoned' : 'a subtask landed: the step after a landing is a stop, whichever deliverable it belongs to' }
+      : { kind: 'orchestrator-no-continue', why: 'the orchestrator\'s chain does not continue: the owner runs the next macro command' };
   } catch (err) {
+    fm = null;
     facts.unreadable = { what: 'the macro', why: String(err?.message ?? err) };
   }
   const reading = await readContext({ host, checkout, env });
   facts.context = reading.measured;
   facts.sensor = reading.sensor;
-  return continueCheckAnswer(facts, ctx);
+  const answer = continueCheckAnswer(facts, ctx);
+  if (fm === null) {
+    // W2 — an unreadable macro proposes no dispatch: the owner's resume says
+    // what cannot be read, whichever stop the decision names first.
+    if (facts.unreadable && answer.reason !== 'autopilot') {
+      answer.detail.unreadable = facts.unreadable.why;
+      answer.resume_command = localizeCommand('/orchestrator:resume', host);
+      try {
+        answer.session_advice = sessionAdvice({ host, checkout: hints?.checkout ?? checkout, command: '/orchestrator:resume', resumes: null, needsConversation: hints?.needsConversation ?? null, backgroundTask: hints?.backgroundTask ?? null, measuredContext: facts.context ?? null, chainContinues: false, cleanSeam: null });
+      } catch (err) {
+        answer.session_advice = null;
+        answer.detail.advice_error = String(err?.message ?? err);
+      }
+    }
+    return answer;
+  }
+  // W2 — the proposal's command and its advice, from the same snapshot.
+  let consensus = null;
+  if (facts.ownerGate?.gate === 'plan-conflict') {
+    try {
+      consensus = await consensusProposal({ workflowPath, host });
+    } catch {
+      consensus = null;
+    }
+    // consensusProposal reads the macro again: its round counts only for the
+    // conflict this snapshot holds.
+    if (consensus?.run_id !== (fm[AWAITING_OWNER_RUN_ID] ?? null)) consensus = null;
+  }
+  // The Stop hook's archive gates beyond the marker and the statuses, judged
+  // only where the proposal would be the archive; a scan that fails blocks it.
+  let archiveBlocked = null;
+  const planned = Array.isArray(fm.plan?.subtasks) ? fm.plan.subtasks : [];
+  if (fm.terminal_marker === true && planned.every((s) => TERMINAL_SUBTASK_STATUSES.has(s?.status))) {
+    archiveBlocked = [];
+    if (!macroTerminalPhaseCheck(fm.current_phase)) archiveBlocked.push('macro_terminal_phase');
+    let children = null;
+    try {
+      children = await noActiveEngineerChildrenScan(checkout, ctx.workflowId);
+    } catch {
+      children = null;
+    }
+    if (children !== 0) archiveBlocked.push('no_active_engineer_children');
+  }
+  const proposal = macroProposal({ fm, subtaskId, workflowId: ctx.workflowId, consensus, archiveBlocked });
+  if (Array.isArray(archiveBlocked) && archiveBlocked.length > 0) answer.detail.archive_blocked = archiveBlocked;
+  answer.resume_command = localizeCommand(proposal.command, host);
+  // A clean seam stands only where the decision's first stop about the
+  // workflow is the macro's edge, as in the shared reducer: a pending peer
+  // run, for one, is no seam. level-off is the one situational stop the rule
+  // order puts before the edge (lib/continue-check.mjs RULE_ORDER).
+  const workflowStop = allStops({ ...facts, host }).find((h) => h.reason !== 'level-off') ?? null;
+  const seamStands = workflowStop === null || workflowStop.reason === 'orchestrator-no-continue' || workflowStop.reason === 'end-of-deliverable';
+  answer.evidence = { ...answer.evidence, proposal: proposal.basis };
+  try {
+    answer.session_advice = sessionAdvice({
+      host,
+      checkout: hints?.checkout ?? checkout,
+      command: proposal.command,
+      resumes: proposal.resumes ?? ctx.workflowId,
+      needsConversation: proposal.needsConversation ?? hints?.needsConversation ?? null,
+      backgroundTask: hints?.backgroundTask ?? null,
+      measuredContext: facts.context ?? null,
+      chainContinues: false,
+      cleanSeam: seamStands ? proposal.cleanSeam : null,
+    });
+    delete answer.detail.advice_error;
+  } catch (err) {
+    answer.session_advice = null;
+    answer.detail.advice_error = String(err?.message ?? err);
+  }
+  return answer;
+}
+
+/**
+ * The command a macro proposal names, from the macro's own state (W2, O1 and
+ * O4 of 2026-12-11), first match wins: a terminal macro whose subtasks are
+ * all terminal (the archive, or resume when the gatherer found the Stop
+ * hook's other gates blocking it: `archiveBlocked`); the consensus round's
+ * command for a current plan-conflict, an empty plan's too; a plan with no
+ * subtasks (finalize once plan-set wrote it, plan before; whatever other
+ * gate is set); an owner gate's resolution (approve for plan-approval, else
+ * resume); every subtask terminal (finalize); the
+ * affected subtask in progress (its done once its pull request has merged);
+ * a ready subtask (next: a new deliverable, so a clean seam, ADR-0074
+ * Decision 6, item 2, rule 4); another subtask in progress (its done); and
+ * otherwise resume, where the owner reads why nothing can move.
+ */
+export function macroProposal({ fm, subtaskId = null, workflowId = null, consensus = null, archiveBlocked = null }) {
+  const wf = typeof workflowId === 'string' && workflowId !== '' ? ` --workflow=${workflowId}` : '';
+  const out = (command, basis, extra = {}) => ({ command, basis, cleanSeam: null, needsConversation: null, resumes: null, ...extra });
+  const gate = typeof fm?.awaiting_owner_gate === 'string' && fm.awaiting_owner_gate !== '' ? fm.awaiting_owner_gate : null;
+  const subtasks = Array.isArray(fm?.plan?.subtasks) ? fm.plan.subtasks : [];
+  const allTerminal = subtasks.every((s) => TERMINAL_SUBTASK_STATUSES.has(s?.status));
+  // A terminal macro is archived, whatever its plan holds (plan and approve
+  // refuse a terminal macro). A current consensus round comes next, an empty
+  // plan's too (a re-plan would retire it); then a plan with no subtasks is
+  // planned, whatever other gate is set (approve refuses an empty plan).
+  if (fm?.terminal_marker === true && allTerminal) {
+    // The Stop hook's own gates (the terminal phase, no active engineer
+    // child), which the gatherer judges: a blocked archive is the owner's to
+    // read, never proposed by hand.
+    if (Array.isArray(archiveBlocked) && archiveBlocked.length > 0) return out('/orchestrator:resume', `archive-blocked:${archiveBlocked.join(',')}`);
+    return out(`/orchestrator:resume archive${workflowId ? ` ${workflowId}` : ''}`, 'ready-to-archive', { cleanSeam: 'ready-to-archive' });
+  }
+  if (gate === 'plan-conflict' && consensus?.current === true && typeof consensus.command === 'string') {
+    return out(consensus.command, 'plan-conflict-consensus', { needsConversation: `the owner gate ${gate}` });
+  }
+  if (subtasks.length === 0) {
+    const needs = gate === null ? {} : { needsConversation: `the owner gate ${gate}` };
+    // A plan written with no subtasks (plan-set records its approval state)
+    // is a "no work needed" plan, closed by finalize; a macro whose plan was
+    // never written is planned.
+    // A conflict the owner has not resolved is never closed by hand, a
+    // round not yet published included.
+    if (gate !== null && gate !== 'plan-approval') return out('/orchestrator:resume', `owner-gate:${gate}`, needs);
+    if (typeof fm?.plan_approval_status === 'string') return out(`/orchestrator:finalize${wf}`, 'empty-plan-written', needs);
+    return out(`/orchestrator:plan`, 'empty-plan', needs);
+  }
+  // A subtask's done must parse back to that subtask and macro: an id the
+  // grammar refuses or reads as another (a plan may store one with a space,
+  // or with spaces around it) is the owner's to read.
+  const landing = (s) => {
+    let parsed = null;
+    try {
+      parsed = parseCommandArguments('done', `${s.id}${wf}`);
+    } catch {
+      parsed = null;
+    }
+    // Session advice takes a command of at most 512 characters.
+    if (parsed?.subtask_id !== s.id || parsed?.workflow_id !== (workflowId ?? '') || parsed?.reason !== '' || `/orchestrator:done ${s.id}${wf}`.length > 512) {
+      return out('/orchestrator:resume', `unparsable-subtask-id:${String(s.id)}`);
+    }
+    return out(`/orchestrator:done ${s.id}${wf}`, `landing:${s.id}`, { resumes: s.id });
+  };
+  if (gate !== null) {
+    const needsConversation = `the owner gate ${gate}`;
+    if (gate === 'plan-approval') return out(`/orchestrator:approve${wf}`, 'plan-approval', { needsConversation });
+    return out('/orchestrator:resume', `owner-gate:${gate}`, { needsConversation });
+  }
+  if (allTerminal) return out(`/orchestrator:finalize${wf}`, 'all-terminal');
+  const affected = subtaskId === null ? null : subtasks.find((s) => s?.id === subtaskId) ?? null;
+  if (affected?.status === 'in_progress') return landing(affected);
+  const ready = subtaskReadiness(subtasks).find((r) => r.ready);
+  if (ready) return out(`/orchestrator:next${wf}`, `ready:${ready.id}`, { cleanSeam: 'new-deliverable' });
+  const inFlight = subtasks.find((s) => s?.status === 'in_progress');
+  if (inFlight) return landing(inFlight);
+  return out('/orchestrator:resume', 'nothing-ready');
+}
+
+// W2 — the answer as a proposal prints it (--format text): its next_command
+// and session fields, aligned as the seven-field template, and the stop with
+// its reason, the owner gate beside it, and why.
+export function continueCheckText(answer) {
+  const pad = (label) => `- ${label}:`.padEnd(25);
+  const lines = [`${pad('next_command')}${answer.resume_command ?? 'none'}`];
+  const a = answer.session_advice;
+  if (a) {
+    lines.push(`${pad('session')}${a.session} — ${a.reason}`, `${' '.repeat(25)}new session: ${a.new_session}`);
+  } else {
+    lines.push(`${pad('session')}none — no advice: ${answer.detail?.advice_error ?? 'the check computed none'}`);
+  }
+  const gate = answer.detail?.gate ? `, owner gate ${answer.detail.gate}` : '';
+  lines.push(`${answer.decision}: ${answer.reason}${gate}${answer.detail?.message ? ` — ${answer.detail.message}` : ''}`);
+  if (answer.detail?.unreadable) lines.push(`unreadable: ${answer.detail.unreadable}`);
+  if (Array.isArray(answer.detail?.archive_blocked)) lines.push(`archive blocked: ${answer.detail.archive_blocked.join(', ')} (the Stop hook's gates)`);
+  return lines.join('\n');
+}
+
+// W2 (O2 of 2026-12-11) — what only the session knows, from --advice-file:
+// a background task it launched and the step waits on, what the resolution
+// needs from this conversation, and the checkout the step runs in when it is
+// another. The command, what it resumes, a seam, a context reading and
+// chainContinues are the check's, and refused here.
+const ADVICE_HINT_KEYS = Object.freeze(['backgroundTask', 'needsConversation', 'checkout']);
+export function checkAdviceHints(hints) {
+  if (hints === null || typeof hints !== 'object' || Array.isArray(hints)) throw new Error('continue-check: the advice file holds a JSON object');
+  for (const k of Object.keys(hints)) {
+    if (!ADVICE_HINT_KEYS.includes(k)) {
+      throw new Error(`continue-check: the advice file may name only ${ADVICE_HINT_KEYS.join(', ')} (got ${JSON.stringify(k)}); the command, what it resumes, a seam and the context are the check's`);
+    }
+  }
+  const out = {};
+  for (const k of ADVICE_HINT_KEYS) {
+    if (!Object.hasOwn(hints, k) || hints[k] === null) continue;
+    const v = hints[k];
+    // eslint-disable-next-line no-control-regex
+    if (typeof v !== 'string' || v.trim() === '' || v.length > 512 || /[\u0000-\u001f\u007f\u2028\u2029]/.test(v)) {
+      throw new Error(`continue-check: ${k} in the advice file is one non-blank line of at most 512 characters`);
+    }
+    if (k === 'checkout' && !isAbsolute(v)) throw new Error('continue-check: checkout in the advice file is an absolute path');
+    out[k] = v;
+  }
+  return out;
 }
 
 export async function continueClaim({
@@ -7999,6 +8312,13 @@ function cliPrintHelp() {
       '               [--terminal-marker true|false] [--next-action <text>]',
       '               [--event updated|resumed]',
       '               [--expect-revision <n> --expect-digest <sha256>]',
+      '  close-result-check --repo-root <checkout> --macro-id <id> --subtask-id <id> [--engineer-workflow-id <id>]',
+      '              --result-file <close result> --reason-out <file>',
+      "    ADR-0074 Decision 5, item 3 — done --no-commit's carried reason: the close",
+      "    result a persona's no-change close printed, bound to the subtask's archived",
+      '    owner and the rationale that file records. Writes the reason to --reason-out;',
+      '    exit 3 refused (the reason on stderr), 1 an error.',
+      '',
       '  basis-check --workflow-path <path> --expect-revision <n> --expect-digest <sha256>',
       "    ADR-0074 Decision 5, item 2 — a continued transition's first write",
       '    (subtask-update, set-terminal; basis-check, read-only, for next after its',
@@ -8026,10 +8346,15 @@ function cliPrintHelp() {
       '',
       '  continue-check --workflow-path <path> --host claude|codex --repo-root <checkout>',
       '              --boundary macro-plan|macro-approve|macro-next|macro-done',
+      '              [--subtask-id <id>] [--advice-file <json: backgroundTask, needsConversation, checkout>]',
+      '              [--format json|text]',
       "    ADR-0074 Decision 5 — the macro's continue check, writing nothing. The",
       "    orchestrator's chain does not continue in this release: the answer is a",
       '    stop with its reason (autopilot, level-off, unreadable, owner-gate,',
-      '    end-of-deliverable, orchestrator-no-continue). Prints one JSON object;',
+      '    peer-run-pending, end-of-deliverable, orchestrator-no-continue), and its',
+      "    resume_command and session_advice are the proposal's: the command the",
+      "    macro's state calls for (--subtask-id names the subtask the command just",
+      '    acted on). Prints one JSON object;',
       '    exit 2 at a stop, 1 on an error (no JSON).',
       '',
       '  resolve-workflow --repo-root <checkout> (--workflow-id <macro id> | --workflow-id-file <path>)',
@@ -8539,6 +8864,28 @@ async function cliRun(subcommand, flags) {
       case 'scan-roots': {
         cliRequire(flags, ['repo-root']);
         process.stdout.write(`${JSON.stringify(repositoryRoots(flags['repo-root']))}\n`);
+        return 0;
+      }
+
+      // ADR-0074 Decision 5, item 3 (W2) — done --no-commit's carried reason:
+      // the close result checked against the subtask's archived owner; the
+      // reason is written to --reason-out, never printed. Exit 3: refused.
+      case 'close-result-check': {
+        cliTmpdirOnly(flags, ['repo-root', 'macro-id', 'subtask-id', 'engineer-workflow-id', 'result-file', 'reason-out']);
+        cliRequire(flags, ['repo-root', 'macro-id', 'subtask-id', 'result-file', 'reason-out']);
+        let carried;
+        try {
+          carried = closeResultCheck({
+            repoRoot: flags['repo-root'], macroId: flags['macro-id'], subtaskId: flags['subtask-id'],
+            owner: flags['engineer-workflow-id'] || null, resultFile: flags['result-file'],
+          });
+        } catch (err) {
+          if (!(err instanceof CloseResultRefusal)) throw err;
+          process.stderr.write(`✗ ${err.message}. Type the reason instead (after a lone -- while --close-result stays, or with --close-result dropped), or close the child again.\n`);
+          return 3;
+        }
+        writeFileSync(flags['reason-out'], `Reason carried from the close of ${carried.child} (${carried.archivedTo}): ${carried.reason}`);
+        process.stdout.write(`${JSON.stringify({ engineer_workflow_id: carried.child, archived_to: carried.archivedTo })}\n`);
         return 0;
       }
 
@@ -9472,10 +9819,27 @@ async function cliRun(subcommand, flags) {
       // ADR-0074 Decision 5 (C2) — the macro's continue check: one JSON
       // object; exit 0 continue (never, in this release), 2 stop, 1 an error.
       case 'continue-check': {
-        cliTmpdirOnly(flags, ['workflow-path', 'host', 'repo-root', 'boundary']);
+        cliTmpdirOnly(flags, ['workflow-path', 'host', 'repo-root', 'boundary', 'subtask-id', 'advice-file', 'format']);
         cliRequire(flags, ['workflow-path', 'host', 'repo-root', 'boundary']);
-        const answer = await continueCheck({ workflowPath: flags['workflow-path'], repoRoot: flags['repo-root'], host: flags.host, boundary: flags.boundary });
-        process.stdout.write(`${JSON.stringify(answer)}\n`);
+        const format = flags.format ?? 'json';
+        if (format !== 'json' && format !== 'text') throw new Error(`--format is json or text (got ${JSON.stringify(format)})`);
+        // W2 (O2) — the advice file is text the agent wrote (ADR-0059); a bad
+        // one is an error, never a silently dropped hint.
+        let adviceHints = null;
+        if ('advice-file' in flags) {
+          const raw = readTextArgumentFile(flags['advice-file'], '--advice-file');
+          try {
+            adviceHints = JSON.parse(raw);
+          } catch {
+            throw new Error('--advice-file: the file is not JSON');
+          }
+          checkAdviceHints(adviceHints);
+        }
+        const answer = await continueCheck({
+          workflowPath: flags['workflow-path'], repoRoot: flags['repo-root'], host: flags.host, boundary: flags.boundary,
+          subtaskId: 'subtask-id' in flags ? flags['subtask-id'] : null, adviceHints,
+        });
+        process.stdout.write(`${format === 'text' ? continueCheckText(answer) : JSON.stringify(answer)}\n`);
         return continueCheckExit(answer);
       }
 

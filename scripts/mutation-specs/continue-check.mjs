@@ -25,7 +25,11 @@ const CORE = 'plugins/engineer/scripts/lib/continue-check.mjs';
 const STATE = 'plugins/engineer/scripts/state.mjs';
 const READING = 'plugins/engineer/scripts/lib/context-reading.mjs';
 
-export const TESTS = [TCORE, TCLI, TCTX, 'tests/orchestrator/test-continue-check.mjs'];
+const TORCH = 'tests/orchestrator/test-continue-check.mjs';
+const TDONE = 'tests/orchestrator/test-done-runbook.mjs';
+const OSTATE = 'plugins/orchestrator/scripts/state.mjs';
+
+export const TESTS = [TCORE, TCLI, TCTX, TORCH, TDONE];
 
 export const MUTATIONS = [
   {
@@ -279,5 +283,117 @@ export const MUTATIONS = [
     from: "  if (keys !== 'atOrOverThreshold,measuredAt,source') return null;\n",
     to: '',
     why: 'a reading of another shape is cited as the measured context',
+  },
+  // W2-orch-wiring (ADR-0074 Decision 5, item 3, and Decision 6; O2 and O3 of
+  // 2026-12-11) — done --no-commit's carried reason is a fail-closed binding:
+  // each case lets a reason the close did not record, or one a close still
+  // running wrote, complete a subtask in its owner's name.
+  {
+    id: 'W1', file: OSTATE, tests: [TORCH],
+    from: "  if (claim.active) refuse(",
+    to: "  if (false) refuse(",
+    why: 'a close result is carried while the owner is still active: its close did not finish',
+  },
+  {
+    id: 'W2', file: OSTATE, tests: [TORCH],
+    from: "  if (values.terminal_marker !== 'true' || markerLines.length !== 1 || !/^terminal_marker:[ \\t]*true\\r?$/.test(markerLines[0])) {",
+    to: "  if (false) {",
+    why: 'an archived owner whose close never finished (no terminal marker) carries its reason',
+  },
+  {
+    id: 'W3', file: OSTATE, tests: [TORCH, TDONE],
+    from: "  if (recorded !== doc.close_reason) refuse(",
+    to: "  if (false) refuse(",
+    why: 'a close_reason the agent wrote, not the rationale the archived file records, is recorded as the reason',
+  },
+  {
+    id: 'W4', file: OSTATE, tests: [TORCH],
+    from: "    if (!ADVICE_HINT_KEYS.includes(k)) {",
+    to: "    if (false) {",
+    why: 'the advice file names the command, a seam or a context reading, which are the check\'s own',
+  },
+  {
+    id: 'W5', file: 'plugins/orchestrator/commands/done.md', tests: [TDONE],
+    from: '[ -n "$CLOSE_RESULT" ] && [ "$WAIVE_DISPATCH" != true ] && [ "$HAS_REASON" -eq 0 ]; then CARRY_REASON=1; fi',
+    to: '[ -n "$CLOSE_RESULT" ] && [ "$HAS_REASON" -eq 0 ]; then CARRY_REASON=1; fi',
+    why: 'a --waive-dispatch completion takes its reason from the close result, where the owner must type one',
+  },
+  {
+    id: 'W6', file: 'plugins/orchestrator/commands/done.md', tests: [TDONE],
+    from: '  if [ "$CARRY_REASON" -eq 1 ]; then\n    node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" close-result-check',
+    to: '  if false; then\n    node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" close-result-check',
+    why: 'the block skips the check and records an empty reason for --no-commit --close-result',
+  },
+  {
+    id: 'W7', file: OSTATE, tests: [TORCH],
+    from: "  if (values.current_phase !== 'close-complete') refuse(",
+    to: "  if (false) refuse(",
+    why: 'a commit\'s archive, which printed no close result, carries the rationale its detail kept (critique of W2, peer finding 3)',
+  },
+  {
+    id: 'W8', file: 'plugins/orchestrator/scripts/lib/command-args.mjs', tests: ['tests/orchestrator/test-command-args.mjs'],
+    from: "  if (given.has('close-result') && fields.reason !== '' && !reasonAfterDashes) {",
+    to: "  if (false) {",
+    why: 'a --close-result path holding a space leaves its rest as a typed reason, which wins over the close result (critique of W2, peer finding 4)',
+  },
+  {
+    id: 'W9', file: OSTATE, tests: [TORCH],
+    from: "  if (!entry.isFile()) refuse(",
+    to: "  if (false) refuse(",
+    why: 'a link in an archive home stands for a file outside every home and vouches for its rationale (critique C1-F4)',
+  },
+  {
+    id: 'W11', file: OSTATE, tests: [TORCH],
+    from: "  if (values.terminal_marker !== 'true' || markerLines.length !== 1 || !/^terminal_marker:[ \\t]*true\\r?$/.test(markerLines[0])) {",
+    to: "  if (values.terminal_marker !== 'true') {",
+    why: 'a quoted "true", a second marker line or text after the value passes as a finished close (critique C1-F7, refine-verify)',
+  },
+  {
+    id: 'W12', file: OSTATE, tests: [TORCH],
+    from: "      cleanSeam: seamStands ? proposal.cleanSeam : null,",
+    to: "      cleanSeam: proposal.cleanSeam,",
+    why: 'a pending peer run, a stop that is no seam, gets the advice of a new deliverable (critique C1-F5)',
+  },
+  {
+    id: 'W13', file: OSTATE, tests: [TORCH],
+    from: "  const file = claim.files.find((f) => {",
+    to: "  const file = [...claim.files, { path: doc.archived_to }].find((f) => {",
+    why: 'an archived file of another subtask\'s owner is taken for this subtask\'s close: the owner match passes it on to the checks after (critique C1-F6; refine-verify: a removed guard only dereferenced undefined)',
+  },
+  {
+    id: 'W14', file: OSTATE, tests: [TORCH],
+    from: "  const workflowStop = allStops({ ...facts, host }).find((h) => h.reason !== 'level-off') ?? null;",
+    to: "  const workflowStop = allStops({ ...facts, host }).find(() => true) ?? null;",
+    why: 'at the default level (off) the first next after an approval loses the advice of a new deliverable (critique C2-F9)',
+  },
+  {
+    id: 'W15', file: OSTATE, tests: [TORCH],
+    from: "    if (Array.isArray(archiveBlocked) && archiveBlocked.length > 0) return out(",
+    to: "    if (false) return out(",
+    why: 'a terminal macro the Stop hook\'s gates block is proposed a manual archive (critique C2-F1)',
+  },
+  {
+    id: 'W16', file: OSTATE, tests: [TORCH],
+    from: "    if (children !== 0) archiveBlocked.push('no_active_engineer_children');",
+    to: "    if (false) archiveBlocked.push('no_active_engineer_children');",
+    why: 'an active engineer child of a terminal macro does not block its archive proposal (critique C2-F1)',
+  },
+  {
+    id: 'W17', file: OSTATE, tests: [TORCH],
+    from: "    if (typeof fm?.plan_approval_status === 'string') return out(",
+    to: "    if (false) return out(",
+    why: 'a plan written with no subtasks is proposed the plan that just ran, never its close (critique C2-F10)',
+  },
+  {
+    id: 'W18', file: OSTATE, tests: [TORCH],
+    from: "      children = await noActiveEngineerChildrenScan(checkout, ctx.workflowId);",
+    to: "      children = await noActiveEngineerChildrenScan(repoRoot, ctx.workflowId);",
+    why: 'a relative --repo-root makes the child scan refuse, so a ready archive reads blocked (refine-verify of C2-F1)',
+  },
+  {
+    id: 'W19', file: OSTATE, tests: [TORCH],
+    from: "    if (gate !== null && gate !== 'plan-approval') return out('/orchestrator:resume', `owner-gate:${gate}`, needs);",
+    to: "    if (false) return out('/orchestrator:resume', `owner-gate:${gate}`, needs);",
+    why: 'an empty plan whose conflict the owner has not resolved is proposed its close (refine-verify of C2-F10)',
   },
 ];

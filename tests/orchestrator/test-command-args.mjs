@@ -36,7 +36,7 @@ const cli = (args) => spawnSync(process.execPath, [STATE, ...args], { encoding: 
 const MACRO = 'macro-plan-20261016T164728Z-6b1b43';
 const DONE_EMPTY = {
   agentic_command_args: 1, command: 'done', subtask_id: '', pr: '', commit: '', correct: false,
-  no_commit: false, waive_dispatch: false, accept_landed_change: false, workflow_id: '', integration_branch: '', reason: '',
+  no_commit: false, close_result: '', waive_dispatch: false, accept_landed_change: false, workflow_id: '', integration_branch: '', reason: '',
 };
 const done = (fields) => ({ ...DONE_EMPTY, ...fields });
 
@@ -82,6 +82,9 @@ describe('the grammars', () => {
       done({ subtask_id: 'T1', pr: '12', commit: 'abc1234', correct: true, waive_dispatch: true, workflow_id: MACRO, integration_branch: 'release/x', reason: 'the PR was retargeted' }),
     );
     deepStrictEqual(parseCommandArguments('done', '--no-commit T2 closed with evidence only'), done({ subtask_id: 'T2', no_commit: true, reason: 'closed with evidence only' }));
+    // ADR-0074 Decision 5, item 3 (W2): a no-change close's result, with --no-commit only.
+    deepStrictEqual(parseCommandArguments('done', 'T2 --no-commit --close-result=/tmp/agentic-text.x/close.json'), done({ subtask_id: 'T2', no_commit: true, close_result: '/tmp/agentic-text.x/close.json' }));
+    deepStrictEqual(parseCommandArguments('done', 'T2 --no-commit --close-result=/tmp/c.json -- typed wins'), done({ subtask_id: 'T2', no_commit: true, close_result: '/tmp/c.json', reason: 'typed wins' }));
     deepStrictEqual(parseCommandArguments('done', 'T2 -- --no-commit is named here'), done({ subtask_id: 'T2', reason: '--no-commit is named here' }));
     deepStrictEqual(parseCommandArguments('done', 'T2 --'), done({ subtask_id: 'T2' }));
     deepStrictEqual(parseCommandArguments('done', 'T2 --   '), done({ subtask_id: 'T2' }));
@@ -116,6 +119,8 @@ describe('the grammars', () => {
       ['T1 --no-commit --pr=3 r', /--no-commit excludes --pr/],
       ['T1 --commit=abc --no-commit --correct r', /--no-commit excludes --commit, --correct/],
       ['T1 --no-commit --accept-landed-change r', /--no-commit excludes --accept-landed-change/],
+      ['T1 --close-result=/tmp/c.json r', /--close-result is given only with --no-commit/],
+      ['T1 --no-commit --close-result=/tmp/a b.json', /write '--' before a typed reason/],
     ];
     for (const [text, pattern] of cases) throws(() => parseCommandArguments('done', text), pattern, JSON.stringify(text));
     throws(() => parseCommandArguments('next', 'T1 T2'), /next takes one subtask id; T2 follows it/);

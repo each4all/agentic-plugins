@@ -59,7 +59,7 @@ export const COMMAND_GRAMMARS = Object.freeze({
   },
   done: {
     usage:
-      '/orchestrator:done <subtask-id> [--pr=<n>] [--commit=<sha>] [--correct] [--no-commit] ' +
+      '/orchestrator:done <subtask-id> [--pr=<n>] [--commit=<sha>] [--correct] [--no-commit [--close-result=<path>]] ' +
       '[--waive-dispatch] [--accept-landed-change] [--workflow=<id>] [--integration-branch=<branch>] [<reason>]',
     subtask: 'required',
     reason: true,
@@ -68,6 +68,10 @@ export const COMMAND_GRAMMARS = Object.freeze({
       { name: 'commit', field: 'commit', kind: 'value' },
       { name: 'correct', field: 'correct', kind: 'switch' },
       { name: 'no-commit', field: 'no_commit', kind: 'switch' },
+      // ADR-0074 Decision 5, item 3 (W2) — the close result a persona's
+      // no-change close printed, as a file; done --no-commit takes its reason
+      // when no reason is typed (state.mjs close-result-check judges it).
+      { name: 'close-result', field: 'close_result', kind: 'value' },
       { name: 'waive-dispatch', field: 'waive_dispatch', kind: 'switch' },
       { name: 'accept-landed-change', field: 'accept_landed_change', kind: 'switch' },
       WORKFLOW,
@@ -134,6 +138,7 @@ export function parseCommandArguments(command, text) {
   const byName = new Map(grammar.options.map((option) => [option.name, option]));
   const given = new Set();
   let subtaskSeen = false;
+  let reasonAfterDashes = false;
   for (let k = 0; k < words.length; k += 1) {
     const word = words[k].text;
     if (word === '--') {
@@ -141,6 +146,7 @@ export function parseCommandArguments(command, text) {
       if (grammar.subtask === 'required' && !subtaskSeen) refuse(`the subtask id comes before '--'. Usage: ${grammar.usage}`);
       const next = words[k + 1];
       fields.reason = next ? text.slice(next.start) : '';
+      reasonAfterDashes = true;
       break;
     }
     if (word.startsWith('--')) {
@@ -201,6 +207,15 @@ export function parseCommandArguments(command, text) {
   if (fields.no_commit === true) {
     const clash = ['pr', 'commit', 'correct', 'accept-landed-change'].filter((name) => given.has(name));
     if (clash.length > 0) refuse(`--no-commit excludes ${clash.map((n) => `--${n}`).join(', ')}`);
+  }
+  // done: --close-result carries a no-change close's reason, so it belongs to
+  // --no-commit alone.
+  if (given.has('close-result') && fields.no_commit !== true) refuse('--close-result is given only with --no-commit');
+  // A value is one word, so a path holding a space would leave its rest as a
+  // reason, which wins over the close result: with --close-result, a typed
+  // reason follows a lone '--' only.
+  if (given.has('close-result') && fields.reason !== '' && !reasonAfterDashes) {
+    refuse("with --close-result, write '--' before a typed reason (a path is one word: a space in it would make the rest a reason)");
   }
   return fields;
 }

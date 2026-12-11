@@ -931,17 +931,29 @@ completion-output contract):
 - rationale:             <why best — 본질/근본 (essence/foundation) + Standards/Root-Cause gate>
 - evidence_pointers:     <macro plan / subtask states / phase notes — pointers only>
 - confidence:            <HIGH | MEDIUM | LOW>
-- next_command:          <exact next step: /orchestrator:<command> … — or the wait / owner-decision action>
-- session:               <same | new | either> — <one-line reason, as state.mjs session-advice prints it (session-handoff.md § Session advice)>
+- next_command:          <the command state.mjs continue-check printed (session-handoff.md § Session advice), as printed>
+- session:               <same | new | either> — <the reason; both lines as state.mjs continue-check prints them (session-handoff.md § Session advice)>
                          new session: <the command a new session types to take the step, or "none: <why>">
 ```
 
-Derive from the post-dispatch macro state: when more
-subtasks are ready, `selected_next` is typically another `/orchestrator:next`
-after the current subtask commits; when all subtasks reach terminal status, it is
-`/orchestrator:finalize` (or the auto-archive once macro `terminal_marker` is
-set); when the dispatched engineer workflow is still in flight, it is waiting on
-that subtask's commit. Reason from the state rather than a hardcoded literal.
+Fill `next_command` and `session` from the macro's continue check, run
+after this command's last write to the macro: § Session advice of
+`core/skills/_shared/references/session-handoff.md`, with `--boundary macro-next`
+and `subtask.txt` holding the subtask this command dispatched (ADR-0074 Decisions 5 and 6). The check's stop line (`stop:
+<reason>`, an owner gate beside it) says why the chain stops here; carry it
+on the line after the proposal. `selected_next` and the other fields follow
+the command it names, never a command of their own. When the command
+refused or stopped before its last write, the proposal is the recovery the
+refusal names (a worktree, a resume, a rerun with a flag), and the check is
+not run for it.
+
+The check reads the macro as the dispatch left it: with the dispatched
+subtask in progress it names that subtask's `/orchestrator:done`, recorded
+once its pull request has merged, even while other subtasks are ready, and
+`selected_next` is that command, not another `/orchestrator:next`. While the
+engineer run this session drives is still going in the background, name it in
+`advice.json` (`backgroundTask`), so the advice keeps the step here; once it
+finished or stopped at a gate, leave it out.
 
 Append the runtime completion footer after the dispatch summary. Use the
 runtime footer helper when available, or render the same fields manually:

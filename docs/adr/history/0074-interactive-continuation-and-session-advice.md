@@ -1477,3 +1477,198 @@ Windows); a persona check that an embedding caller starts in the same
 process while the macro check awaits its runtime can then put the
 read-only variables in front of that read, and the level reads off, a stop
 (the CLIs run one check per process).
+
+## Implementation note 2026-12-11 — the orchestrator's proposals wired to the check (W2-orch-wiring)
+
+Slice W2 wired the orchestrator's four boundaries to the macro check C2
+built, so that each proposal's `next_command` and `session` fields come from
+one read of the macro, and gave `/orchestrator:done --no-commit` the close's
+reason of Decision 5, item 3. The owner chose (2026-12-11) a gatherer in the
+orchestrator's `state.mjs` that names the command and renders the advice,
+the shared reducer untouched (O1, option A); an advice file that carries
+only what the session knows (O2, option A, narrowed); the close result
+Phase 7 printed, bound to the subtask and checked, as the source of the
+carried reason, a typed reason winning and a waiver needing one typed (O3,
+option A'); and a new session advised for the first `/orchestrator:next`
+after an approval (O4).
+
+- **One command per answer.** `continueCheck` keeps the reducer's decision
+  and its stop reason, then replaces `resume_command`, which the reducer
+  renders as `/orchestrator:next` at every macro stop, with the command the
+  macro's state calls for (`macroProposal`, first match wins): an owner
+  gate's resolution (`/orchestrator:approve` for `plan-approval`; the
+  consensus round's command for a `plan-conflict` whose task file is
+  current, else `/orchestrator:resume`; `/orchestrator:resume` for another
+  gate); `/orchestrator:plan` for a plan with no subtasks;
+  `/orchestrator:resume archive <id>` once every subtask is terminal and the
+  terminal marker is set, `/orchestrator:finalize` before it;
+  `/orchestrator:done <subtask>` for the subtask the command acted on
+  (`--subtask-id`) while it is in progress; `/orchestrator:next` when a
+  subtask is ready; the done of another subtask in progress; and
+  `/orchestrator:resume` when nothing can move. The session advice is
+  rendered again with the shared `sessionAdvice` for that command, from the
+  same snapshot: an owner gate is the conversation the step needs (rule 1),
+  the context reading is the check's own (rule 2), a ready subtask and a
+  ready archive are the clean seams `new-deliverable` and
+  `ready-to-archive` (rule 4), and `chainContinues` is always false. An
+  autopilot answer and an unreadable macro keep the reducer's answer as it
+  is; an unreadable macro proposes `/orchestrator:resume`, never a
+  dispatch, and `detail.unreadable` says what could not be read, whichever
+  stop the decision names first (the level off comes before it). The
+  consensus round counts only when its run is the one the snapshot's gate
+  records, since `consensusProposal` reads the macro again.
+  `evidence.proposal` names the branch that chose the command.
+- **What the session knows.** `--advice-file` takes a JSON object of
+  `backgroundTask`, `needsConversation` and `checkout`, each one line of at
+  most 512 characters (`checkout` absolute); any other key, the command, a
+  seam or a context reading among them, refuses the call. `--format text`
+  prints the two fields aligned as the seven-field template and the stop's
+  line. The shared reference's § Session advice now runs the check with the
+  boundary, the macro file and the subtask written as files (ADR-0059),
+  probes for `'--advice-file'`, and falls back to `session-advice` on an
+  older `state.mjs`. Its prose said no context sensor supplied a reading;
+  A3's sensor does, on Claude, and the prose now says so.
+- **The carried reason.** `done --no-commit --close-result=<path>` (the
+  grammar refuses `--close-result` without `--no-commit`) skips the typed
+  reason's requirement only with no `--waive-dispatch` and no reason typed.
+  With `--close-result`, a typed reason is taken only after a lone `--`:
+  a value is one word, so a path holding a space would otherwise leave its
+  rest as a reason that wins over the close result.
+  After the admission join and the last active-child check (the critique
+  below moved it there from before the join), `state.mjs close-result-check` reads the result (a
+  regular file holding JSON with an absolute `archived_to` and a non-blank
+  `close_reason`), finds the subtask's owner as `owner-dispatch` does (the
+  recorded owner, else the sole claimant), refuses an owner with an active
+  copy, requires `archived_to` to be the same file as one of that owner's
+  archived copies, requires its terminal marker and the phase Phase 7's
+  no-change close writes (`close-complete`, so a commit's archive, which
+  printed no close result, is refused), and compares
+  `close_reason` with the rationale `closeReason` reads from that file's
+  done detail. It writes `Reason carried from the close of <child>
+  (<archived file>): <reason>` to the block's reason file, which the write
+  records as any reason; a refusal (exit 3) names why and nothing is
+  written. Phase 7 checked the detail's freshness under the workflow's lock
+  when it printed the result; the archived file is frozen after, and the
+  byte-copied `closeReason` reads it without the digest check, so the
+  comparison binds the result to what the close recorded, not to a later
+  state.
+- **Tests and cases.** `tests/orchestrator/test-continue-check.mjs` holds
+  the command table on frontmatter objects, the advice file's refusals, the
+  check on a real macro (approve while pending, next as a new seam after the
+  approval, a background task keeping the step, the threshold, an unknown
+  subtask, Codex's spelling) and `close-result-check` with its CLI;
+  `tests/orchestrator/test-done-runbook.mjs` runs the block on both hosts for
+  the carried reason, an unbound result, a waiver without a typed reason and
+  a typed reason that wins. Mutation cases W1–W8 (in
+  `scripts/mutation-specs/continue-check.mjs`) remove the active-owner, the
+  terminal-marker and the rationale checks, open the advice file to any key,
+  let a waiver carry the reason, skip the check in the block, drop the
+  close-complete check and the grammar's `--` rule; all eight are killed.
+
+Limits, kept: the chain that runs `done --no-commit` with the close's reason
+under continuation (Decision 5, item 3) is not built, since the
+orchestrator's chain still never continues; a person or the agent copies the
+close result into a file. The check binds the result to the done detail the
+archived file still holds, not to Phase 7's own reading of it: Phase 7
+reads the detail's freshness before its terminal write, which changes the
+publication digest, so the archived file cannot show it again. A detail
+that was stale at the close (Phase 7 printed `close_reason: null`) still
+holds its rationale, and a result written by hand with that rationale
+passes; the close records no reason of its own that a later reader could
+compare (a persona change, left for the slice that builds the chain's close).
+
+Critique of W2 (round 1: a Codex review and two local reviewers, verdict
+concerns, no CRITICAL) and its refine, the same day:
+
+- **The order of the proposal.** A terminal macro whose subtasks are all
+  terminal is proposed the archive first, then a current consensus round
+  (an empty plan's too, which a re-plan would retire), then the plan for a
+  plan with no subtasks whatever other gate is set: `plan-approve` refuses
+  an empty plan and the plan refuses a terminal macro, so the earlier order
+  proposed commands that refuse. A subtask id the `done` grammar refuses or
+  reads back as another (a plan may store one with a space, or ` T1 `,
+  which parses as `T1`) proposes `/orchestrator:resume` instead.
+- **A clean seam only at the edge.** Fed `pending_ensemble`, the decision
+  stops on a pending peer run while the proposal still named the next
+  subtask's seam, so the advice read `new` beside a stop that is no seam. The
+  seam now stands only where the first stop about the workflow is the macro's
+  edge (`level-off` is the one situational stop ordered before it), as the
+  shared reducer does.
+- **The carried reason under the admission.** `close-result-check` runs after
+  the join and the last scan for an active child, not before them, so the
+  archive it binds is read under the admission the write holds. It also
+  refuses an archive entry that is a link (it could stand for a file outside
+  every home), a terminal marker that is not the one line `terminal_marker:
+  true` Phase 7 writes (a quoted value, a second marker line, text after
+  the value), and an archived file whose claim changed since the owner scan
+  read it. The refine-verify peer found the consensus order, the id that
+  reads back as another and the marker forms after the first refine pass;
+  W13 now widens the owner match instead of removing the guard, whose
+  removal only dereferenced nothing.
+- **The runbooks.** The `next` runbooks named another `next` as the usual
+  proposal while the check names the dispatched subtask's `done`; the `done`
+  runbooks named `finalize` for deferred work only. Both now describe what
+  the check names. § Session advice requires `subtask.txt` for `next` and
+  `done`, says that an unknown subtask answers unreadable (exit 2) rather
+  than refusing, that an autopilot answer is not a proposal, and how an older
+  install is told apart. The `close_result` field says where the file lives
+  and that its path is absolute; the refusal's hint names the lone `--`.
+- **Cases.** W9 (the link), W11 (the quoted marker), W12 (the seam guard) and
+  W13 (an archive of another subtask's owner, now tested with a real file)
+  join W1–W8; W2 now removes the whole marker check.
+
+Limit recorded: `/orchestrator:resume` takes no workflow id, so the check's
+resume fallbacks (a gate other than the two it resolves, nothing ready, an
+unreadable macro, an unparsable subtask id) find the active macro of the
+branch the owner runs it on; run from another branch they may open another
+macro or none. A resume selector is a grammar change outside this subtask.
+A check run under an autopilot run reads no macro and keeps the reducer's
+`/orchestrator:next`: the driver, not the proposal, decides there. The
+archive's entry type and its bytes are read by two lookups of its path, so
+a writer that swaps the entry between them is not caught by the type check;
+the claim read again from those bytes still binds the subtask and owner,
+and the archive homes are the owner's own files (a rare path, a known limit).
+
+Critique of W2, round 2 (a Codex review and a local reviewer, verdict
+concerns, no CRITICAL), and its refine, the same day:
+
+- **The archive the Stop hook would take.** The proposal named the archive
+  from the terminal marker and the subtasks' statuses alone; the gatherer now
+  judges the Stop hook's other gates (`macroTerminalPhaseCheck`, and
+  `noActiveEngineerChildrenScan`, a scan that fails counting as a child), and
+  a blocked archive proposes `/orchestrator:resume` with no seam.
+- **An empty plan.** A plan `plan-set` wrote with no subtasks (it records the
+  approval state) is a "no work needed" plan, as the plan runbooks say, and is
+  proposed `/orchestrator:finalize --workflow=<id>`; a macro whose plan was
+  never written is proposed `/orchestrator:plan`, which selects by branch
+  (the class of the resume selector limit above).
+- **Smaller fixes.** The macro-done edge no longer calls every landing's next
+  step new work at a clean seam; a `done` command past session advice's
+  512-character limit falls back to resume; a test pins the default path
+  (level off, approved plan: advice new) that the seam guard's `level-off`
+  filter keeps. Cases W14 to W17 cover the filter, the blocked archive, the
+  child scan and the written empty plan.
+
+Limits recorded: an in-progress subtask whose engineer child already archived
+through a no-change close is proposed the pull-request `done`, which refuses
+for want of a merged pull request; the close itself prints its result and
+`done --no-commit` is the owner's step (detecting it means reading the
+child's archive and printing a command that needs a reason the check cannot
+supply, left to the slice that builds the close's chain). Rare paths, left as
+they are: an active copy of the owner's workflow with other linkage is not
+counted active; a consensus result landing between the snapshot and the
+round's read is proposed with the earlier digest; a pre-1.1 macro is proposed
+`next`, which refuses that schema.
+
+The round-2 refine-verify (Codex) ran finalize on a written empty plan and
+the archive proposal against the Stop hook, and found three more, fixed in
+the same refine: an empty plan whose conflict waits on the owner, its round
+not yet published, was proposed `finalize` (now `/orchestrator:resume`, the
+gate's); the child scan took the `--repo-root` as given, so a relative path
+made it refuse and a ready archive read blocked (now the resolved checkout);
+the text output did not say which archive gate blocked (now an `archive
+blocked:` line). Cases W18 and W19. Recorded as limits: the blocked-archive
+fallback is a resume, with the resume selector's limit above; a schema 1.1
+empty plan written before the approval keys is proposed `plan`; finalize
+needs the engineer plugin installed, as the orchestrator's dispatch does.
+
