@@ -115,7 +115,10 @@ interactive use stays true: this ADR changes none of its decisions.
    survive a resume. The record is the workflow's own: its `refine_runs`
    field, beside its review attempts. A run's id is `rr-<UTC time>-<hex>`,
    and a pass's is the run's id with `.p<n>`. Neither is derived from an
-   attempt or from a text directory.
+   attempt or from a text directory. A pending batch is kept on its pass in
+   the same record, with the pass's id and `.b` (Decision 6). *Amended
+   2026-12-11 (where the pending batch is kept):
+   [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-11--the-pending-batch-and-its-rollback-s3).*
    - A pass is opened before its batch's first edit, and keeps its id until
      it is settled or rolled back. Opening again while it is open returns
      it, so a resume opens nothing new. No pass opens while an owner gate is
@@ -251,9 +254,12 @@ decision step resolves it with one of three exits:
   evidence is the run's last settled synthesis, or, when no pass settled
   (the owner rejected every batch, Decision 6), the critique that fed the
   refine run, and it must be about the artifact as it stands: when a
-  rollback kept an edit that evidence never reviewed, or a required check
-  has not passed on the artifact as it stands, exit (b) is unavailable and
-  exit (c) remains. Writing the limits themselves (the document's
+  rollback kept an edit that evidence never reviewed (the record lists the
+  edits a batch rejected entirely kept, until a later pass settles,
+  Decision 6), or a required check has not passed on the artifact as it
+  stands, exit (b) is unavailable and exit (c) remains. *Amended 2026-12-11
+  (how a kept unreviewed edit is known): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-11--the-pending-batch-and-its-rollback-s3).*
+  Writing the limits themselves (the document's
   `## Known limits` section, or the structured record) is not a revision:
   the evidence rule does not apply to that write, and the next review
   receives the section (Decision 5 item 5). This is the default when no
@@ -405,6 +411,82 @@ The owner accepts the batch or rejects rows. Rejecting a row is a rollback:
   manifest and scope targets are reconciled with it (a path whose every
   change was rejected leaves them unless another change touched it).
 
+The batch is recorded so that whose edit is whose, and what the owner
+decided, never rest on the agent's memory:
+
+- It is begun before its first edit, with its baseline: for a deliverable in
+  a git checkout, the commit and the working tree as a tree object, the
+  workflow state directories left out; otherwise the agent's copy. Each row
+  is recorded once its edits are made, with the rows it depends on (rows
+  applied before it) and, for git, the working tree after it. The table is
+  recorded when it is shown, with the working tree then: an edit made after
+  it belongs to no row.
+- The owner's decision names the rows rejected, none accepting the batch, or
+  abandons it. A decision is recorded once; the same decision again changes
+  nothing and another is refused. An abandon of a batch whose table was not
+  shown takes every edit since the baseline.
+- For git, a rejected row's edits are what changed between the tree before
+  it and the tree after it, and the rollback takes each rejected row out,
+  latest first, by a three-way merge of each path the row changed, every
+  row rejected or not: an edit made since in another part of a file, or in
+  another file, or after the last row was recorded, is kept. Where an
+  edit's owner cannot be proved, no file is written, the batch stays
+  pending with its decision recorded, and each such path is shown, with every
+  rejected row that changed it: an edit
+  since that overlaps the row's own change (a shared hunk); a file the row
+  created or deleted that changed since; a binary file changed on both
+  sides, or one git does not text-merge (the `binary` or `-merge`
+  attribute, or a merge driver other than `text`); an entry that is not a regular file on every side, a path below a
+  directory that is a symlink included; a path a rejected row changed whose
+  staged content differs from HEAD, whether or not a write is left there; a
+  path the record cannot hold, among those a rejected row changed or, for a
+  batch rejected entirely, those it keeps; a `.gitignore` or `.gitattributes`
+  a rejected row changed, since what git sees and how it reads every other
+  path then changed with it (the rollback then plans nothing); a file the
+  rollback would delete as a rejected row's new one that last changed before
+  the batch began (its inode change time, which a rename or a copy sets) and
+  holds no bytes a rejected row deleted (a move), since a change to what git
+  ignores outside the tree uncovered it;
+  HEAD moved since the baseline (drift, as on a resume). The rollback runs
+  again once each is resolved; where the owner resolves it by restoring the
+  rejected rows by hand, keeping every other edit, the agent reports that, as
+  below. The rollback accepts the report only where it refused, never for a
+  path the record cannot hold or a staged edit, and still makes the writes it
+  can prove, unless what git ignores or how it reads a file changed, when it
+  makes none.
+  Files are compared, merged and written in the form the working tree holds
+  them: a side the batch captured is taken as git checks it out, so a file is
+  written only in a form the checkout had, and a conversion git would make
+  differently reads as a change.
+- Before its first write the rollback records its plan: the working tree it
+  read, each path as the plan read it, and the one it makes. Interrupted
+  after some of its writes, it
+  completes from that plan without asking again: a path as the plan left it
+  is done, a path as the plan read it is written, and any other is a
+  conflict. Each write checks first that its file is still as the plan read
+  it, and replaces the file whole, keeping the file's own permissions.
+- For the agent's copy, the agent restores the rejected rows, keeping every
+  other edit, and reports it; so does the agent of a git batch when the
+  repository no longer holds a tree or commit the batch recorded, since
+  whose edit is whose can no longer be proved, or after a refusal the owner
+  resolved by hand.
+- The commit manifest drops a path only when the rollback left it as HEAD
+  has it. The review ledger's refine attempt withdraws each rejected row's
+  target it did not list when the batch began, so a rejected fix never makes
+  its finding read as recurring; the ledger is read before any file is
+  written.
+- A batch rejected entirely records the paths that differ from its baseline
+  after the rollback, edits no synthesis reviewed, which make exit (b)
+  unavailable until a later pass settles (Decision 3). A batch partly kept
+  records none: its pass's refine-verify reviews the tree as it stands. The
+  pass settles only once its batch is accepted or its partial rollback is
+  done, and only on a refine-verify begun after that.
+- After the second batch rejected entirely, the record opens no further
+  pass in the run, of either kind.
+
+*Amended 2026-12-11 (the pending batch and its rollback):
+[history](history/0073-bounded-interactive-refine.md#amendment-2026-12-11--the-pending-batch-and-its-rollback-s3).*
+
 When the owner rejects every row, no pass is spent, and the run's count of
 batches rejected entirely, which is recorded durably (Decision 1 item 2),
 goes up by one; a final batch rejected entirely leaves the grant open. The
@@ -483,8 +565,6 @@ These are mechanics; the invariants above bind them.
   `deferred_at_cap` or a sibling record, and the commit body heading it uses.
 - The gate's clear flags (for example a grant of the final pass) and their
   validation, and how the clear of exit (c) moves the lifecycle's position.
-- Where a pending batch, its table and the owner's row decisions are
-  recorded so that a resume can show them again.
 - How ADR-0069's review binding treats the limits write after the last
   synthesis, so that the record of limits is not read as an unreviewed
   change.
@@ -569,3 +649,4 @@ These are mechanics; the invariants above bind them.
 The records behind this decision, in [the history file](history/0073-bounded-interactive-refine.md):
 
 - 2026-12-06, amendment: [the refine-run record and the re-critique-only pass (S2, K-2)](history/0073-bounded-interactive-refine.md#amendment-2026-12-06--the-refine-run-record-and-the-re-critique-only-pass-s2-k-2)
+- 2026-12-11, amendment: [the pending batch and its rollback (S3)](history/0073-bounded-interactive-refine.md#amendment-2026-12-11--the-pending-batch-and-its-rollback-s3)

@@ -438,6 +438,7 @@ const LOCK_SITES = {
   // ADR-0073 Decision 1 — the refine-run record: plain, inside the verb's
   // open operation.
   writeRefineRun: { calls: 1, writers: ['LANE_WRITERS.plain'] },
+  writeRefineBatch: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   setAwaitingOwner: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   directionApprove: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   directionMark: { calls: 1, writers: ['LANE_WRITERS.plain'] },
@@ -473,7 +474,7 @@ const WRITER_SUBCOMMANDS = [
   'record-refine-file', 'set-parent-writeback-marker', 'clear-parent-writeback-marker', 'set-terminal', 'awaiting-owner-set',
   'awaiting-owner-clear', 'consensus-task', 'critique-scope', 'critique-close', 'refine-record', 'finish-verb', 'verify-batch-start',
   'verify-batch-restart', 'verify-result', 'verify-batch-end', 'verify-pass', 'archive', 'detach-archive', 'stop-archive',
-  'review-attempt-supersede', 'review-accept', 'review-binding-accept', 'review-binding-record', 'refine-run',
+  'review-attempt-supersede', 'review-accept', 'review-binding-accept', 'review-binding-record', 'refine-run', 'refine-batch',
   // ADR-0074 Decision 3, item 2 — the direction records (commit_surface).
   'direction-approve', 'direction-mark',
   // ADR-0074 Decision 4, item 1 — ADR-0072 Decision 2 at the interactive cap.
@@ -517,7 +518,7 @@ const IMPORTS = {
 
 // Every mention of withFileLock in state.mjs: its definition, the calls above
 // and the comments and messages that name it.
-const WITH_FILE_LOCK_MENTIONS = 68;
+const WITH_FILE_LOCK_MENTIONS = 69;
 
 const FUNCTION_RE = /^(?:export )?(?:async )?function (\w+)/gm;
 
