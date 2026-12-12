@@ -484,3 +484,994 @@ a move whose stored bytes differ. Both are rare, listed as limits.
   subcommand refuses a flag it does not take.
 - No runbook calls it yet. Slice S11 wires the lifecycle's batch
   confirmation.
+
+## Amendment 2026-12-11 — the Known limits section and its evidence (S4, K-3)
+
+**Why.** Slice S4 of the implementing macro builds the writer of a document's
+closing `## Known limits` section (Decision 5 items 1 and 4) and settles the
+acceptance pull request's known limit K-3: a limits write after the last
+synthesis changes a file the review saw, and ADR-0069's review binding reads
+any changed byte as a different change. The ADR left it to the
+implementation: "How ADR-0069's review binding treats the limits write after
+the last synthesis, so that the record of limits is not read as an
+unreviewed change."
+
+**The owner's decisions of 2026-12-11.** The plan put three choices to the
+owner, who took the recommendation on each:
+
+- O1, K-3: a read-only evidence check for slice S8's exit (b), with
+  ADR-0069 unchanged. Rejected: wiring the carry into ADR-0069's committed
+  comparison (ADR-0069 Decisions 3 and 4 are still Proposed, and no document
+  persona has a commit surface the comparison runs on: founder and designer
+  declare `commit_surface` off), and a fresh binding made at the write (a
+  binding no reviewer made vouches for nothing).
+- O2, never reusing `K-<n>`: a counter inside the section, which travels
+  with the document. Rejected: deriving it from the section, the workflow's
+  record and the history (another workflow can issue and remove an id with
+  no trace in any of them), and from the section and the record alone (the
+  same gap).
+- O3, ledger ids: every entry is `K-<n>`; the ledger finding id, with the
+  ledger's own id, lives in the record of the write. Rejected: keeping
+  ledger ids and refusing a collision, and qualifying each with its
+  ledger's id in the section. Ledger finding ids restart with a ledger reset
+  and in a later workflow, so the same `G1-F1` could name two limits.
+
+**Decision 5 item 1.** It read:
+
+> The id is the ledger id where the document ledger holds the finding,
+> otherwise `K-<n>`, numbered in the section and never reused. The saved
+> artifact carries no discovery labels (the existing rule).
+
+It now says every entry's id is `K-<n>`, numbered by a counter the section
+carries, so no workflow reuses one in that document; the ledger finding id
+with its ledger's id is in the record of the write, and the ledger's
+deferral reason (slice S5) cites the `K-<n>` id. It adds that the section
+closes the document, that an accepted entry's decision is a resolution of its
+gate the workflow records, and that the no-labels rule covers the section's
+fields, its label and the entries already there.
+
+**Decision 5 item 4.** It adds the write protocol: recorded before the file
+is replaced, acknowledged after, completed from the record after an
+interruption once the record proves against the file, and withdrawn in a
+third state and beside a concurrent edit of the file's bytes or mode, the
+ids it issued kept issued.
+
+**Decision 5 item 5, new.** The K-3 rule: the limits write leaves the review
+binding as it is, and exit (b) reads evidence that the run's recorded writes
+are the only difference since its last settled pass was reviewed. Items 5
+and 6 became 6 and 7; Decision 3 exit (b)'s citation of the later reviews
+item follows, and names item 5 for how the limits write is told apart.
+
+**§ Left to the implementation.** The K-3 item is settled and removed.
+
+**ADR-0069 is not amended.** The bytes that count toward its binding do not
+change. A commit surface for documents, when one exists, applies the same
+carry (Decision 5 item 5).
+
+**The form.** A section reads, with the document's line ending (CRLF kept as
+CRLF):
+
+```markdown
+## Known limits (an optional label)
+
+<!-- next K-3 -->
+
+- **K-1** (MAJOR) The statement.
+  - Why it does not change the verdict: The reason.
+  - Revisit when: The condition.
+- **K-2** (CRITICAL, accepted) The statement.
+  - Effect on the verdict: The effect.
+  - Accepted at: critique-cap, owner decision of 2026-12-11T10:00:00Z
+  - Revisit when: The condition.
+```
+
+Each field is one line, with no control character, comment delimiter or
+discovery label. A CRITICAL is a limit only as an accepted entry. The writer
+reads and writes the section only in this form: a section in any other form
+(a hand edit, entries out of id order included), a CRITICAL entry not
+accepted, a heading named Known limits at another level or in other
+spacing, as a Setext heading, nested in a list item or a quote, or a second one, anything after
+the section, a duplicate id, an id at or above the counter, a bare CR and
+mixed line endings are each refused, the document left as it is. A heading
+inside a code block is text. A document whose end does not take a closing
+section (an unclosed fence that would swallow it) is refused before any
+write. The write owns the blank run between the text before the section and
+the section, so a document with no final newline or several trailing blank
+lines takes the section the same way; the text before is never changed.
+
+**The record.** The workflow's `known_limits` field, a JSON document in a
+frontmatter scalar written last among the keys, keeps per path the
+high-water mark of the ids issued and the key each entry was written under
+(`finding:<id>`, or `ledger:<ledger id>:<finding id>`), and each write as an
+operation: its id, the refine run open then, the offset where the text before
+the section ends, the sha256 of that text and of the whole file before and
+after, and the region (the text from that offset to the end) before and
+after. An entry added again under its key updates its id; a key whose entry
+was removed gets a new one. An entry written under its own finding id may
+be bound later to its ledger finding (an upsert by its `K-<n>` id with the
+`ledger:` key), and that binding is kept even when the section's bytes do
+not change; a ledger finding is never rebound to another, and two selectors
+of one request (a key and an id) never name one entry. Past 32 operations or 96 KiB, the oldest applied
+operations are dropped and counted; a pending one and the per-path marks are
+never dropped. A record this reader cannot use is never overwritten.
+
+**The evidence.** The refine run named must be the workflow's latest; its
+last settled pass's review attempt names the tree it reviewed and when that
+review began. The checkout must be the workflow's own, as the writer
+requires (the repository that holds the workflow, on its branch). Every path the
+reviewed tree and the working tree now differ in is checked: one outside the
+artifact scope, added, deleted, of another type or mode, or under a clean
+filter is not carried. A changed artifact is carried only when a chain of
+the run's applied operations, recorded since the review began and taken
+newest first in the record's order, leads from its text now back to the
+reviewed blob, each proved byte for byte (the text before the section the same, the
+regions the recorded ones, each version a document the writer reads). Each
+artifact must also hold exactly the limit set the caller expects. The
+outcomes are `carried`, `left` (an unreviewed change), `not-comparable` (a
+record, tree or object that cannot be read, a pending operation, a filter)
+and `unavailable` (no settled pass, its attempt pruned from the review record
+or local-only with no tree, no git), never assumed. A pending operation on
+any artifact in scope is `not-comparable` whether or not the file differs.
+
+**The Plan-verify review of 2026-12-11.** The Codex review of this slice's
+first plan (eight MAJOR) found the write protocol, the evidence contract and
+the id identity missing: a record-then-write guard that refuses the very
+state an interruption leaves; an evidence check over paths the caller picks,
+which lets an edit in an omitted path through; a proof that strips from the
+heading to the end, which ignores a later heading or prose; blob ids alone,
+which miss a mode or type change; no file safety beyond the workflow lock;
+ledger ids that collide after a ledger reset; and no answer for documents
+without git. All were taken in.
+
+**The code review of 2026-12-11.** The Codex review of the implementation
+(ten MAJOR, two MINOR) found: a write recorded before the review that could
+explain a hand edit restoring its text after it (now only writes since the
+review began, in order); another clone on the branch read as the workflow's
+checkout (now the writer's checkout rule); a pending write invisible when its
+file was still the reviewed one (now checked over the whole scope); a
+CRITICAL already in the section, not accepted, kept on a later write (now
+refused); a key and an id naming one entry, and an upsert of an id the same
+request removes (now refused); a ledger binding lost on a text-identical
+write (now kept); an interrupted write completed or acknowledged without its
+proof, and one stuck pending after a concurrent edit or a third state (now
+proved, and withdrawn); a concurrent mode change overwritten (now an edit);
+`## Known   limits` and host-named labels such as `[Claude Code]` missed (now
+caught); and two mutation cases whose guards no test exercised (now
+covered). Two were not fixed and are listed below: line endings git
+normalizes, and the gate resolution's exit.
+
+**Known limits.** Recorded here rather than fixed (the owner rule of
+2026-10-25):
+
+- Where git normalizes line endings (`text`, `eol`, `core.autocrlf`), the
+  reviewed tree holds the normalized form, so a change of line endings alone
+  is invisible to the evidence, as it is to ADR-0069's binding: an edit that
+  only converts line endings before a limits write can be carried.
+- An accepted entry's decision is checked for a resolution of its gate, not
+  for the exit the owner took there: a `critique-cap` resolution that granted
+  another round, or a `recurring-finding` one that chose to fix now, records
+  the same heading, and a note that copies the heading is read the same way.
+  Slice S8 builds the accepting exit and binds the entry to it.
+- A write recorded in the same second as the review began counts as made
+  after it (both times are whole seconds); such a write is already in the
+  reviewed tree, so the chain never needs it.
+- A founder deliverable held in a workflow note, not a file, has no writer:
+  this slice writes files only.
+- A section written by hand in another form is refused, never adopted; the
+  owner rewrites it in the form, or removes it.
+- The counter is an HTML comment, which the review scope's code reader counts
+  as code: a critique scoped after a limits write reads the section's change
+  as code and reviews in full. That costs a review, never a missed change.
+- The preimage check and the rename are two calls: an edit landing between
+  them is overwritten. The window is one system call.
+- An interruption between the temporary file's write and the rename leaves
+  `.<name>.<operation id>.tmp` beside the document until the operation's
+  rerun removes it; meanwhile the evidence reads it as an added file.
+- A write made with no refine run open records none and is never carried.
+- Operations dropped past the record's bound break the chain: the evidence
+  then reads `left`, never a false carry.
+- S4 binds the evidence to the run, its last settled pass and that pass's
+  attempt; the binding to the `refine-cap` resolution is slice S8's.
+
+**Implementation.** These are notes on the code, not rules:
+
+- `persona-pipeline/files/scripts/lib/known-limits.mjs` is pure: the form
+  (`analyzeDocument`, which reads top-level headings through the vendored
+  CommonMark parser, and `renderSection`), the request check, the planned
+  write (`planWrite`), the proof (`proveOperation`) and the record
+  (`decodeKnownLimits`, `encodeKnownLimits`, `recordPending`,
+  `recordApplied`, `recordWithdrawn`).
+- The state CLI writes with `known-limits-write` (a `plain` lane writer,
+  inert under an autopilot run, its request in `--request-file`), reads with
+  `known-limits-read`, and checks with `known-limits-evidence`
+  (`--expected-file`, exit 0 when carried, 2 otherwise). The document is
+  replaced through a temporary file in its directory, its mode kept, after
+  the file is found the same as it was read; it must be a regular file inside
+  the checkout of the workflow's repository on its branch, reached through no
+  symbolic link, outside the state homes, or, with no git, inside the
+  workflow's recorded root.
+- No runbook calls them yet: slice S8's `refine-cap` clear does, and slice
+  S5 cites the ids in the ledger's deferral.
+
+## Amendment 2026-12-12 — the critique of the Known limits write and its evidence (S4)
+
+**Why.** The critique of slice S4's implementation (a Codex review and three
+local reviewers, verdict concerns) found five CRITICAL and six MAJOR defects
+in the evidence and the writer recorded on 2026-12-11. Each could close a
+refine run over an unreviewed change, or leave the writer stuck or the owner's
+file and its record out of step. The refine that followed fixed all eleven
+and amended Decision 5 items 1, 4 and 5 to state the rules they now follow.
+
+**Decision 5 item 1.** It adds that the resolution an accepted entry cites is
+checked for every accepted entry the section holds after a write, not only
+the ones the request writes: a hand-written accepted entry with no recorded
+resolution blocked no later write before. It adds that a document opening
+with a byte-order mark is refused.
+
+**Decision 5 item 4.** The record of 2026-12-11 withdrew a write in a third
+state and beside a concurrent edit. It now also withdraws one whose document
+can no longer be reached (renamed, removed, unreadable, now behind a symbolic
+link): such a write blocked every later write of the workflow, whatever its
+document. It withdraws one whose file mode changed since the write was
+recorded (the record keeps the mode): the completion would have reset it. It
+withdraws one whose acknowledgement the record cannot hold, and the
+acknowledgement of a new write is sized before the file is replaced: near the
+record's bound the file was replaced with no room to acknowledge it. A
+withdrawn write's ids stay issued, as both of the earlier paths now agree
+(one of them had lowered the high-water mark), and the key bindings it made
+go back to those the record held before it (the record keeps them).
+
+**Decision 5 item 5.** It read "writes of the section recorded since that
+review began". It now says:
+
+- *A second after.* Both times are whole seconds, so a write recorded in the
+  review's own second may have come before it, and could explain a hand edit
+  restoring its text after the review. Such a write is not counted. The
+  known limit of 2026-12-11 that read this as harmless is replaced.
+- *ADR-0069's manifest.* The comparison read `diff-tree` without
+  `--ignore-submodules=none`, so a gitlink under `submodule.<name>.ignore =
+  all` moved unseen, and decoded paths as UTF-8 with replacement, so two
+  paths that are not UTF-8 could read as one. It now reads the manifest
+  ADR-0069 defines: submodules shown, the state homes left out (an expected
+  path inside one is refused), a path that is not UTF-8 not comparable.
+- *The tree compared.* Each artifact's limit set, and the resolution of each
+  accepted entry, was read from the live file after the tree was captured,
+  so an edit in between could put a set the tree compared never held. They
+  are now read from the captured tree's blob. A file whose bytes are read for
+  the chain must hash to that blob, or it is not comparable.
+- *Bytes git does not store as they are.* A byte-order mark was dropped when
+  a file was decoded for the chain, so one added after a write was carried.
+  The decoder now keeps it, and the writer refuses it. `core.filemode` false
+  takes each mode from the index, so a mode change since the review would
+  not show, and `ident` and a working-tree encoding store other bytes than
+  the file holds: each is not comparable, as a clean filter was.
+- *Accepted entries.* One in a scope path that the workflow records no
+  resolution of leaves the evidence.
+
+**Smaller fixes.** The section heading's name is matched whole (`## Known
+limits of pricing` is another heading). A field holding a line or paragraph
+separator, a C1 control, a byte-order mark or a lone surrogate is refused,
+and a ledger binding whose ids are not strings. The blank run the write owns
+is found in linear time. The state-home and `.git` segments are compared
+case-folded, as a case-insensitive file system resolves them. A withdrawal
+removes the temporary file its interrupted write left, when the directory is
+reached through no symbolic link.
+
+**The refine-verify of 2026-12-12.** The Codex verification of this refine
+found C1-F1 to C1-F7 resolved, and three CRITICAL and four MAJOR gaps in the
+rest, each reproduced; the refine's second pass fixed them:
+
+- A configuration in the environment (`GIT_CONFIG_COUNT` setting
+  `core.filemode` false) held for the capture, which keeps it, and not for
+  the evidence's own read, which drops every `GIT_*` variable: a mode change
+  was carried. An environment that sets a git configuration or attributes
+  (`GIT_CONFIG*`, `GIT_ATTR*`) now makes the evidence not comparable.
+- `check-attr` prints `filter=unset`, a filter named "unset", as it prints
+  `-filter`, and the check read `unset` as no filter. Every value but
+  `unspecified` now counts.
+- An attribute on a path outside the scope (`ident` on `notes.md`) hid an
+  edit that left its stored blob as it was, so the path never showed as
+  changed and was never checked. The attributes are now checked on every
+  path of the captured tree.
+- The acknowledgement was sized at the revision the frontmatter held, and
+  the two writes before it can add a digit: it is now sized at the revision
+  it is written at.
+- A write already in the file was withdrawn when its acknowledgement did not
+  fit, letting go of the keys of entries the section held, so a retry gave
+  the same finding a second id. It now stays pending until the record has
+  room, and is never withdrawn.
+- An interrupted write was made after its accepted entry's resolution note
+  was removed, and the same request again was answered as done. Both now
+  check the resolution.
+- A mode changed after a write was already in the file is not withdrawn:
+  the withdrawal exists so that a completion overwrites nothing, and none is
+  left to make. Decision 5 item 4 now says so.
+- A label whose entity or backslash escape decodes to a parenthesis made a
+  section read as another heading; such a label is refused, and the heading
+  name is matched whatever its label holds.
+
+The record format gained two fields an operation must carry (`mode`,
+`prior_keys`) at the same version 1: no release has written the record, so
+no workflow holds one without them.
+
+**The third verification of 2026-12-12.** A second Codex verification ended
+early on a provider content flag, with no findings; a third, worded as a
+plain code review, found three CRITICAL and three MAJOR gaps of the same
+classes, each fixed in the refine's third pass:
+
+- A filter driver named "unspecified" is printed as no filter: a configured
+  one makes the evidence not comparable.
+- With `core.symlinks` false a link is captured from the index, so a link
+  replaced by a file holding its target kept the tree: not comparable when
+  either tree holds a link.
+- An attribute rule removed between the capture and the attribute check was
+  never seen: the attributes are now read before the capture too, over the
+  reviewed tree's paths.
+- The acknowledgement's preflight did not model a handoff stamp a workflow
+  write can add, nor a revision that cannot move on: it now keeps 1 KiB of
+  room below the bound and refuses a revision with no room to move.
+- A write already in a file that could not be read for now was withdrawn, so
+  a retry gave its entry a second id: it now stays pending.
+- A heading whose label is left open read as another heading, so a write
+  added a second section: it is now this heading, refused by its form.
+
+**Known limits.** Recorded here rather than fixed (the owner rule of
+2026-10-25), in addition to those of 2026-12-11 that still hold (line
+endings git normalizes, the gate resolution's exit, a deliverable in a note,
+a hand-written section, the counter read as code, a write with no run, the
+dropped operations, the S8 binding):
+
+- The preimage check and the rename are still two calls: an edit landing in
+  that instant is overwritten. The rename also replaces the file's inode, so
+  a hard link to the document keeps the old text.
+- The masking attributes are read from the attribute files as they stand,
+  once before and once after the capture; a rule added and removed again
+  between the two reads goes unseen. A change to a tracked `.gitattributes`
+  is itself a changed path, and leaves the evidence.
+- The preflight keeps 1 KiB of room for what a workflow write adds beside
+  the record rather than modelling it byte for byte.
+- `core.ignorecase` and other settings under which git reads the working
+  tree differently are not checked: on a case-insensitive file system a
+  rename that changes only case is read as git reads it.
+- A gitlink is compared by the commit it names, as ADR-0069 compares it; a
+  submodule's own working tree is not read.
+- An explicit `-ident`, `-filter` or `-working-tree-encoding` also makes the
+  evidence not comparable: git prints `-filter` as it prints `filter=unset`.
+- The attributes are checked once over every path of the tree, which costs
+  one `check-attr` over the whole listing on a large repository.
+- A mode change git does not record (0644 to 0600) is no change to git, nor
+  to the evidence.
+
+**Implementation.** These are notes on the code, not rules:
+
+- `lib/known-limits.mjs`: each operation records `mode` and `prior_keys`;
+  `recordWithdrawn` restores the keys and keeps the high-water mark.
+- `state.mjs`: the evidence reads `manifestBetween` from
+  `lib/change-identity.mjs`, the captured blob through `ls-tree` and
+  `cat-file`, and `check-attr` for `filter`, `ident` and
+  `working-tree-encoding`; the writer's replay withdraws on any target or
+  read error, a mode change and an acknowledgement that does not fit.
+- The mutation spec `scripts/mutation-specs/known-limits.mjs` gains a case
+  for each new guard.
+
+**The second critique of 2026-12-12.** A second critique of the slice (three
+local reviewers; two Codex runs ended on a provider content flag) found two
+CRITICAL and five MAJOR gaps, each reproduced, and the refine that followed
+fixed them:
+
+- The tree now was the capture, which copies the live index and trusts its
+  stat data: with `core.trustctime` false or `core.checkStat` minimal, an
+  edit of the same size whose mtime was put back kept the old blob, and was
+  carried. The evidence now hashes every file again, from an index read from
+  the captured tree, which carries no stat data (`rehashWorkingTree` in
+  `lib/peer-snapshot.mjs`; the capture the review binding and peer
+  snapshots share is left as it is).
+- Under `core.ignoreCase`, `add -A` folded a new file named as a tracked one
+  but for case into it, and the evidence never saw the file. Forcing
+  `core.ignoreCase` false for the rehash (the first pass) also changed which
+  paths an ignore rule excludes, so an ignored `Scratch/` under `/scratch/`
+  read as an unreviewed addition. The tree is now hashed with the setting
+  and, under `core.ignoreCase`, again without it; two trees that differ are
+  not comparable. The known limit above that read `core.ignorecase` as
+  unchecked is replaced: such a checkout is either carried on equal trees
+  or not comparable, never carried over a folded file.
+- The checkout rule took any checkout of the repository on the workflow's
+  branch, so a worktree forced onto it (`git worktree add --force`) was read
+  and written as the workflow's own. It must now be the root the workflow
+  records.
+- No test read a file back other than the captured tree holds, the guard
+  that keeps a capture's unreviewed edit from being proved through the
+  file's later text: one does now.
+- An interrupted write whose section closed the file under an edit made
+  above it since was in a third state and withdrawn, letting go of the keys
+  of the entries the section held. It is now acknowledged (`written`).
+- A replay withdrew a write whose document's directory could not be read for
+  now (its permissions), as if the file were gone: the error now carries its
+  code, and the write stays pending. A replacement the file did not take (a
+  directory that refuses the temporary file) left the write pending, holding
+  back every later write; the file is as it was, so it is now withdrawn.
+- Rules in force stood only in this history: the form's refusals, the
+  record's bounds, the target's boundary and the latest-run rule. Decision 5
+  items 1, 4 and 5 now state them, and the History list names this
+  amendment.
+
+Smaller fixes: the acknowledgement of a write already in the file keeps no
+preflight room; past the frontmatter's bound the oldest applied operations
+are dropped before a write is refused; a git environment variable named in
+another case counts, as git on Windows reads it; the walk back names a
+write recorded before the review only when it was. A record edited by hand,
+its region and that region's hash in agreement, is now tested, and the
+mutation case W6 kills.
+
+**Known limits.** In addition to those above:
+
+- A guard is left untested where no test can reach it without a seam the
+  code lacks: the attributes read after the capture (a rule added in the
+  instant between the first read and the capture), and the operation-state
+  filter of the walk back (only applied operations remain once a pending one
+  stops it). Reasons the evidence gives on rare paths (`index-flags`,
+  `type-changed`, `not-text`, `operation-unproved`, `scope-path-missing`,
+  `evidence-attempt-undated`, `no-settled-pass`, `run-not-latest`) and the
+  writer's bound refusals (`record-full`, `section-full`, `ids-exhausted`)
+  are not each asserted by name.
+- Two workflows writing one document can both take the counter's next id
+  in the instant between the check and the rename.
+
+**The refine-verify of the second critique, 2026-12-12.** The Codex
+verification of the first pass found the rest resolved and four gaps, each
+reproduced, which the second pass fixed:
+
+- The written state compared the region with the blank run before the
+  section, so an interrupted write whose separator alone was edited since was
+  withdrawn: the section is now compared without it.
+- The record's own bounds (32 operations, 96 KiB) could drop the very write
+  an acknowledgement recorded, leaving its section with no record of it: the
+  write acknowledged is now kept as a pending one is, and an acknowledgement
+  that does not fit leaves it pending.
+- The case-strict rehash, as above.
+- A failure while the temporary file was written (a full disk, a size limit)
+  left it beside the document: it is now removed on any failure after it is
+  made.
+- A git directory inside the checkout under another name
+  (`--separate-git-dir`) passed the target's `.git` segment check: git's own
+  directories are now refused wherever they lie.
+- The lone-surrogate and string-only ledger-id refusals stood only in this
+  history: Decision 5 item 1 now states them.
+
+The second pass added a test and a mutation case for each.
+
+**The second pass's verification, 2026-12-12.** The Codex verification of
+the second pass found V2, V3 and V6 resolved and four residual gaps. Three
+were fixed after it, unverified by a peer until the next critique:
+
+- A blank line before the section made CRLF in an LF document mixes the
+  line endings, so the writer no longer reads the text and the replay
+  withdrew the write: a text that ends in the section the write made, at the
+  start of a line after blank lines only, is now acknowledged as written
+  (the new request is then refused on its line endings).
+- The case-strict hash ran only when `core.ignoreCase` read as true, so a
+  failed read of the setting skipped it: both hashes are now made whatever
+  the setting.
+- git's directory names were trimmed, so one ending in a space was compared
+  under another name: only the line end is cut now. A checkout whose git
+  directory's name ends in a space is refused before the writer runs (the
+  state root's worktree listing cannot read its identity), so no test
+  reaches this guard.
+
+**Known limits** (in addition to those above):
+
+- A temporary file a failed write made stays when its removal fails too (its
+  directory made read-only in between); the withdrawn write no longer names
+  it.
+- An edit between the two hashes of the working tree reads as
+  `core-ignorecase-differs`: not comparable, never carried.
+
+## Amendment 2026-12-12 — the third critique of the Known limits write (S4)
+
+**Why.** The third critique of slice S4 found two MAJOR defects and ten
+MINOR ones. The Codex review failed (the provider's content filter) and was
+settled `failed`; the critique was local only. One MAJOR recurred from the
+second critique's class (C2-F5: a withdrawal letting go of the keys a write
+in the file still uses). The owner ruled to fix it in this refine, with
+every MINOR and the suggestions, and amended Decision 5 items 1 and 4.
+
+**Decision 5 item 1.** A heading named Known limits in a near form was read
+as another heading, so a write appended a second section beside it. That
+covered a Setext heading over two lines (its line break was dropped from
+the name), a section number before the name (`7. Known limits`), a colon or
+full stop after it, and a zero-width space, joiner or soft hyphen inside it.
+Each is now this heading in another form, and refused. Words before the name
+(`Our known limits`) still make another heading. Two rules stood only in
+this history: the blank run the write owns (from the first line break of the
+run that ended the document) and the size bounds (1000 characters a field,
+80 a label, 200 entries and 16384 characters a section, 400 keys per path).
+The item now states both.
+
+**Decision 5 item 4.** Suppose a write is interrupted after the file was
+replaced, and the section is then edited by hand or the whole file's line
+endings are converted. The write is then in a third state and withdrawn. The
+withdrawal put the keys back as the write found them, so a retry of the same
+finding issued a new id beside the entry already in the file: two entries
+for one finding. The withdrawal now reads the text the file holds, and keeps
+each binding the write made whose entry line (id, severity, statement) the
+file holds exactly as the write made it, and only once. A write withdrawn
+without the file's text (its document unreachable, a write not yet in the
+file) lets go of every binding, as before.
+
+**Other fixes.**
+
+- The size check made before the file is replaced measured the frontmatter
+  without the line end after its closing `---`. It also missed the handoff
+  generation that the assembly stamps, which can gain a digit. Both are now
+  counted, as the frontmatter bound counts them.
+- The key-mismatch refusal of an update by id was untested, and so was the
+  proof's check that the section stands at the recorded cut: each now has a
+  test and a mutation case.
+- A finding key whose entry a ledger key was later bound to was refused on a
+  rerun of the first request: a key the record binds to the entry now still
+  names it.
+- git's own directories were matched case-sensitively, while the target's
+  segments are case-folded: a separate git dir reached under another case
+  passed. Both sides are now case-folded.
+- A checkout moved since the workflow was made refused every write, and the
+  message gave no way out: it now says to write from the recorded path again,
+  where a pending write is completed.
+- The refusal of something after the section is asserted by its reason,
+  `not-closing`; the shape check that names it is kept, with a comment, as
+  defence in depth under the render check.
+- The section's own size bound has a test.
+- The evidence's list of not-comparable causes now names `core.symlinks` and
+  `core-ignorecase-differs`.
+
+**Known limits** (in addition to those above):
+
+- A checkout moved after a write was recorded and left pending refuses
+  every later write until it is back at the recorded path.
+- On a case-insensitive file system, a file on disk named as its index
+  entry but for case (a rename outside git) keeps the evidence not
+  comparable until the names agree again (rename it, or `git mv` the entry).
+- The evidence hashes every file of the working tree twice (with the
+  checkout's `core.ignoreCase` and with case kept): its cost grows with the
+  repository, and nothing bounds it.
+- The attribute-name and count guards of the masking check, the symbolic
+  link scan's unreadable-tree branch and `blob-unhashable` have no test or
+  mutation case: no test reaches them without a seam the code lacks.
+
+**The refine-verify of the third critique, 2026-12-12.** The Codex
+verification found issues 1 to 12 addressed, killed each new mutation case
+at its intended assertion, and reproduced four gaps, which were fixed:
+
+- The first fix kept a fresh id's binding on the id alone. A document whose
+  K-1 had become another finding's entry (a replaced file), or one holding a
+  copy of the line in a fenced example, kept the binding, and a retry
+  overwrote the other finding. The binding is now kept only where the file
+  holds the entry line exactly as the write made it, once.
+- A new key bound by an update of an id already there (`new: false`) was
+  let go, so a retry under that key added a second entry. Such a binding is
+  now kept on the same evidence.
+- `Known limits: (memory) and performance` was refused as the section in
+  another form, blocking every write: a colon or full stop now counts only
+  where it ends the name. `1) Known limits` and a direction mark inside the
+  name were read as other headings: the number may close with `)`, and every
+  Unicode format character is removed before the name is matched.
+- The case-folded git-directory match refused a deliverable in `META` beside
+  a separate git dir `meta` on a file system that keeps case: a match but
+  for case now counts only where the directory so reached is git's own
+  (same device and inode), and one that cannot be compared is refused.
+
+Each has a test and a mutation case. The acknowledgement bound test now
+starts from a handoff left stale at generation 9, so the digit its stamp
+adds is measured.
+
+**Known limits** (in addition to those above):
+
+- A hand edit of the entry's own line (its severity or statement) after an
+  interrupted write lets go of the binding, and a retry of that finding adds
+  a second entry: the file no longer shows that the write made the entry.
+- On a case-insensitive file system, no test reaches the identity check of a
+  git directory matched but for case (the suite runs on a case-sensitive
+  one).
+
+## Amendment 2026-12-12 — the fourth critique of the Known limits write (S4)
+
+**Why.** The fourth critique of slice S4 (a Codex review and two local
+reviewers) found four MAJOR defects and seven MINOR ones. Two MAJOR recurred
+from the class the second and third critiques fixed (the evidence a
+withdrawal keeps a key binding on): the owner ruled at the
+`recurring-finding` gate to fix them now, with whole-entry evidence read
+from the closing section only, and amended Decision 5 items 1 and 4.
+
+**Decision 5 item 4.** The withdrawal looked for the entry's first line in
+the whole document, so it was wrong in both directions:
+
+- A fenced example of the entry line above the real section counted as a
+  second line for the id: the binding was let go, and a retry added K-2
+  beside K-1.
+- An accepted entry under the same id, with the same severity and
+  statement but another effect or owner decision, matched on its first
+  line: the binding was kept, and a retry overwrote that decision.
+
+The withdrawal now reads the file's closing section (the section this module
+reads, or, where a hand edit took it out of that form, the text from its one
+top-level heading on), and compares each entry whole, every line of it, with
+the entry as the write rendered it. A hand edit of any line of the entry now
+lets the binding go, where before only its first line did: the known limit
+the third critique recorded, widened to the entry's other lines.
+
+The item said every withdrawal keeps such a binding. Only the withdrawal of
+a file that is neither version and does not close on the section reads the
+file; the others (a document that cannot be reached, a mode changed, an
+accepted entry whose resolution is gone, a replacement the file did not
+take, an acknowledgement that cannot be held) let go of every binding. The
+item now says so.
+
+git's own directory was matched by spelling, case-folded with JavaScript's
+`toLowerCase`, and only a match so found was checked by identity. On a file
+system that ignores Unicode normalization, a path to the git directory
+spelled in another normalization passed; a fold that changes a string's
+length (`İ`) cut the prefix mid-name, so a legitimate file was refused. The
+check now compares each directory on the target's path with git's
+directories by device and inode, with no folding. A directory on the path
+that cannot be compared is taken for git's, and so is a git directory that
+cannot be read for now; one that does not exist holds nothing.
+
+**Decision 5 item 1.** The heading's name was misread both ways:
+
+- These were read as other headings, so a second section was appended
+  beside them:
+  - section numbers: Roman ones (`II.`, `IV.`), `(1)`, `§7`, `7 -`, `7:`, a
+    full-width digit, four digits (`1000.`) and `1.a`;
+  - a run of punctuation after the name (`...`, `…`, `!`);
+  - the words hyphenated or joined (`Known-limits`, or a zero-width space
+    with no space beside it);
+  - a combining grapheme joiner or a variation selector inside the name.
+- These were refused as the section in another form, blocking every write:
+  `3 known limits`, `10 Known limits`, `A known limits`,
+  `Known limits (memory) and performance` and
+  `7. Known limits (prototype) and next steps`.
+
+A section number is now one only when it is marked as one: punctuation after
+it, a dotted form, parentheses or a section sign. A bare number or letter is
+a word of another heading. A label in parentheses names this heading only
+when it closes at the end of the name, or is left open. The name is matched
+after compatibility normalization (NFKC), with every format and other
+default-ignorable character removed.
+
+The item now states that the 16384-character bound holds for both regions a
+write records (from where the document's text ends to its end, before and
+after the write), the blank run before the section included. A document that
+ends in a longer blank run is refused `section-full`.
+
+**Other fixes.**
+
+- Mutation F11 was killed only by its message: its test's request was also
+  refused by the later key check. A test now takes the natural path where
+  F11 is the only guard. A ledger key is bound to K-1; then an update of
+  K-2, written under a finding key, is made under that ledger key.
+- An update by id with no key, interrupted and then withdrawn, has a test:
+  the record gains no key named `null`.
+- The identity check of git's directory is tested through a stat seam
+  (`knownLimitsInGitDir`) in both branches. The third critique's history
+  said no test reaches it on a case-sensitive file system; that is no longer
+  so.
+- A test asserts that the trailing blanks of the document's last line of
+  text are kept, as item 1 states.
+
+Each fix has a test, and each guard a mutation case (F23 to F29, W32, W33;
+F9, F13, F20 to F22, W23 and W31 re-anchored).
+
+**Known limits** (in addition to those above):
+
+- A concurrent edit that writes exactly the planned entry while a
+  rename-conflict or replay withdrawal runs lets go of the binding, and a
+  retry adds a second entry: those withdrawals read no file.
+- A hand edit of any line of the entry after an interrupted write lets go of
+  the binding, and a retry of that finding adds a second entry.
+
+**The refine-verify of the fourth critique, 2026-12-12.** The Codex
+verification failed on the provider's content filter, the fourth such stop in
+this workflow, and was settled `failed`. An independent local verifier,
+reproducing in a scratch copy, found the four MAJOR and the heading fixes
+resolved, and these gaps, each fixed after it:
+
+- The new name pattern backtracked quadratically: a blank run before the
+  end was matched by two patterns in turn. The text is trimmed before the
+  match, so the pattern now ends on no blank run of its own; measured at 1 ms
+  for a 256 000-character heading.
+- Punctuation and symbols other than `:`, `.`, `!` and `?` after the name
+  (`;`, a dash, `*`, `。`) and section numbers with a letter or five digits
+  (`7a.`, `12345.`) read as other headings: any punctuation or symbol now
+  ends the name, and a number may have up to six digits and a letter.
+- Words made of Roman-numeral letters (`Mild:`, `mix.`) were read as section
+  numbers, and refused: a Roman numeral must now be a well-formed one.
+- A line of spaces after the last entry was read as a line of it, so a
+  withdrawal let go of a binding whose entry was unchanged: a line of the
+  entry is one that starts with two spaces and then text.
+- The fallback that reads a section out of the writer's form was not shown
+  to scope the entries to the section: a test now puts a fenced copy above
+  such a section.
+
+Each has a test, and a mutation case (F30 to F32; F21, F22, F24 to F26 and
+F28 re-anchored).
+
+**Known limits** (in addition to those above):
+
+- The vendored CommonMark parser itself takes quadratic time on a line with
+  a long run of spaces (about 0.4 s at 16 000 characters), for any document
+  the writer reads; the name match no longer adds to it.
+- `Known limits (a) and (b)` is read as this heading with a label that
+  closes at the end, and refused; `MIX. Known limits` is a Roman numeral.
+- A worktree made inside a bare repository's directory has every path under
+  git's directory, and every write there is refused.
+
+
+## Amendment 2026-12-12 — the fifth critique of the Known limits write (S4)
+
+**Why.** The fifth critique of slice S4 (a Codex review and two local
+reviewers) found two MAJOR defects, both introduced by the fourth refine,
+eight MINOR ones and a suggestion. The refine fixed them all; the third
+finding is of the withdrawal-evidence class, fixed under the owner's ruling
+of the fourth round (whole-entry evidence read from the closing section
+only).
+
+**Decision 5 item 1.** The name pattern read one character two ways: a
+numeral letter (`i`, `v`, `x`) also as a letter, a Roman numeral that could
+be empty, and a `)` after the label's closing parenthesis both as the tail
+and as the closing. A dotted chain of numeral letters took exponential time
+(3.6 s at 29 segments), and a run of `)` quadratic time, while the writer
+held the workflow lock. Each alternative now reads a character one way only:
+a Roman numeral is never empty, the letter branch excludes the numeral
+letters, and the tail after the closing parenthesis holds no `)`. A
+2000-segment chain now takes 1 ms, a 64 000-character run of `)` 4 ms.
+
+The heading's other forms were misread:
+
+- These were read as other headings, so a second section was appended:
+  a run of symbols before the name (`⚠️`, `🚧`), spaces inside the
+  parentheses (`( 7 )`) or before a colon (`7 :`), and a dash after a
+  section sign (`§7 —`).
+- These were refused as the section in another form, blocking every write:
+  acronyms that are Roman numerals (`CLI:`, `CD.`, `DC:`, `MIX.`), numerals
+  past XXXIX (`XL.`), and digits with a letter before a colon or a dash
+  (`3D:`).
+
+A Roman numeral is now one up to XXXIX (the letters `i`, `v`, `x`), digits
+with a letter are a section number only before `.` or `)` or in a dotted
+form, and a run of symbols may precede the name.
+
+**Decision 5 item 4.**
+
+- A pending write whose replay hit a stat error other than a missing file
+  (a directory on its path that cannot be read for now) was withdrawn: the
+  check of git's directory took such a directory for git's, and the replay
+  read that as a refusal. A retry then added K-2 beside K-1. The check now
+  throws the error, with its code, and the replay keeps the write pending, as
+  the item says for a file that cannot be read for now. A new write is
+  refused.
+- Device and inode were compared as JavaScript numbers, so two inodes above
+  2^53 could compare equal, and a file system that reports inode 0 matched
+  every directory and refused every write. They are now read as exact
+  integers (`bigint`), and an inode of 0 is no identity: such a git
+  directory is compared by spelling only.
+- Out of the writer's form, the closing section ran to the end of the file,
+  so a fenced copy of an entry in a later section counted as evidence. It now
+  ends at the next top-level heading of its level or above.
+- An entry's lines were those indented two spaces after its first line, so a
+  four-space or lazy continuation, a nested item after a blank line and a
+  second entry for the id with a leading space were not part of it. An entry
+  is now the list item a CommonMark reader takes for it, every line of it.
+- A byte-order mark put before a document that opens on the section hid the
+  heading, and an unchanged entry's binding was let go. The fallback sets the
+  mark aside.
+- When the document's heading took the section out of form, `pendingState`
+  acknowledged a write whose section sat only inside a fence left open. The
+  written state now needs the section's first line to start a top-level
+  heading in the parse.
+- The item said every other withdrawal reads no file. A replay reads the
+  document to judge it (its mode, the accepted entries' resolutions); only
+  the withdrawal of a file that is neither version reads the entries. The
+  item now says so.
+
+**Other fixes.**
+
+- The fourth round's history said each guard had a mutation case: the
+  update-by-id case without a key and the trailing-blanks case have none,
+  as tests of behavior no guard of their own holds.
+- F23's `why` named an ellipsis, which `\p{P}` matches without
+  normalization; it names a full-width section number now.
+- F11's kill is attributed to its own test: the ledger-key case is a test
+  of its own, and F11 names it in `killed_by`.
+- Tests reach the ancestor walk past the direct parent, the one-heading rule
+  of the fallback (`named.length !== 1`), the section's end, the mark, the
+  open fence, exact inodes and inode 0.
+
+The linear time of the name match is tested in a large-tier file of its own
+(`tests/persona-pipeline/test-known-limits-name-time.mjs`): each case runs in
+a child process with a 60-second bound, since a match that backtracks holds
+its thread and no timer in it fires.
+
+Each fix has a test, and each guard a mutation case (F33 to F42, W34 to W36;
+F21 to F25, F28, F30 to F32, W26, W32 and W33 re-anchored; F11 attributed).
+
+**Known limits** (in addition to those above):
+
+- A section number before `;` or `,`, or in brackets (`7;`, `7,`, `[7]`),
+  digits with a letter before a colon or a dash (`3D:`, `7a -`), a section
+  number before a symbol (`1. ⚠️ Known limits`) and a bullet or a bare
+  section sign (`• Known limits`, `§ Known limits`) make other headings, so
+  a section is written after a heading so named; an abbreviation that reads
+  as a dotted section number (`N.B.`, `e.g.`) names this heading in another
+  form, and the write is refused.
+- A file system that reports inode 0 compares git's directory by spelling
+  only, so a path into it spelled another way is let through there.
+
+**The refine-verify of the fifth critique, 2026-12-12.** The Codex
+verification (verdict concerns) and an independent local verifier found
+C5-F1, F2, F3, F7, F9 and F10 resolved, and F4, F5 and F6 partly so, with
+these gaps, each fixed after it:
+
+- An entry's id was read from its first line with one space after a `-`,
+  `*` or `+` marker, so a second entry for the id written `-  **K-1**` or
+  `1. **K-1**` was no entry: the withdrawal kept a binding, and a retry
+  overwrote one of the two. The id is now the bold `K-<n>` the parsed list
+  item opens on, however its marker is spaced or numbered.
+- A write already in the file whose text above the section was edited into
+  a form the writer no longer reads by a bare CR before the section, or by a
+  byte-order mark put before a document that opens on it, was withdrawn.
+  The item says such a write is acknowledged: the check now sets the mark
+  aside and takes a CR as a line's end.
+- That check found the start of a line with a pattern that retried a blank
+  run from each of its line breaks: quadratic time, about 4 s at 32 768
+  blank lines, under the lock. It predates this slice. The pattern held
+  exactly when the text is empty or ends in a line break (checked over every
+  string of up to seven characters from the relevant alphabet), so that is
+  now the check, in linear time.
+- `A.2a — Known limits`, a dotted section number ending in a dash, read as
+  another heading after the fifth refine (a regression of it): a dotted form
+  may now end in a colon or a dash. `ℹ️ Known limits` and `™ Known limits`
+  read as other headings, the normalization turning the pictograph into
+  letters: a run of symbols and pictographs is set aside before it.
+
+Each has a test, and a mutation case (F43 to F47; F13, F23, F28, F31 and W26
+re-anchored). The timing of the replay check is a case of the large-tier
+file.
+
+A second Codex verification (verdict concerns) confirmed those fixes and
+found more, each fixed or recorded:
+
+- An escaped id (`**K\-1**`, `**K&#45;1**`) renders as `K-1`, but the
+  parser splits it into several text nodes, so a second entry so written was
+  no entry: the id is now the text of every node in the bold, joined.
+- A zero-width character before a pictograph kept the pictograph from being
+  set aside, and the normalization turned it into a letter: what a reader
+  does not see is now removed before the prefix is set aside. The pattern's
+  own run of symbols before the name, which that step made redundant (its
+  mutation survived), is removed.
+- The item said the replay check of an edit above the section is judged in
+  linear time. Finding the start of the section's line is; the CommonMark
+  parse that confirms its heading takes the parser's own time, quadratic on a
+  long run of spaces, as every read of the document does (the fourth
+  critique's known limit). The item now says so.
+
+Each fix has a test and a mutation case (F48; F13, F23, F37 and F47 re-aimed
+at the strips as they now are).
+
+**Known limits** (in addition to those above):
+
+- A top-level list item in the section that opens on a bold id
+  (`- **K-1** is mentioned in this note.`) is read as an entry, so a
+  withdrawal lets go of the binding, and a retry adds a second entry.
+- A symbol that the normalization turns into letters, set aside before it,
+  no longer counts as those letters: `Ⓐ Known limits` and `㎏ Known limits`
+  name this heading in another form and are refused, where `A Known limits`
+  is another heading.
+
+A third Codex verification (verdict concerns) confirmed those fixes and
+found two rare, hand-made cases, each fixed:
+
+- An id formatted inside the bold (`**_K-1_**`, `**[K-1](#k-1)**`) renders
+  as `K-1` but held an emphasis or a link node, so a second entry so written
+  was no entry. The id is now the rendered text of the bold: the text and
+  code nodes inside it, joined.
+- Setting a symbol run aside before the normalization turned `Ⓐ. Known
+  limits`, which the normalization reads as a section number, into another
+  heading. The name is now this heading's when it matches with the run set
+  aside or with it in place.
+
+Each has a test and a mutation case (F49, F50; F13, F23, F47 and F48
+re-anchored).
+
+
+## Amendment 2026-12-12 — the sixth critique of the Known limits write (S4)
+
+**Why.** The sixth critique of slice S4 (a Codex review and two local
+reviewers) confirmed every fifth-round finding resolved at its root: the name
+match is linear on every adversarial shape tried (to 256 000 characters), and
+a withdrawal keeps an untouched entry's binding across tight and loose
+lists, trailing blank lines, a later section, CRLF and no final newline. It
+found one MAJOR defect (the Codex reviewer's reading; a local reviewer rated
+it MINOR, on a rare path), three MINOR ones and wording. The refine fixed the
+MAJOR, the cheap MINORs and the wording, and records the rest as known
+limits under the owner's frequent-vs-rare rule of 2026-10-25.
+
+**Decision 5 item 1.**
+
+- A decorated heading was read as another heading, so a second section was
+  appended: `⚠️ — Known limits` (a dash after the pictograph), `1️⃣ Known
+  limits` (a keycap: a digit and the enclosing mark U+20E3, which is no
+  symbol) and `Known limits ℹ️` (the normalization turned the trailing `ℹ`
+  into a letter before the suffix was matched). The run before the name now
+  takes keycaps and the marks after each symbol, and a dash or a colon after
+  the run; a run of symbols after the name is set aside before the
+  normalization too, by walking back from the end of the text (a pattern
+  anchored at the end would retry a long run from each of its characters).
+- The normalization ran twice on the same text when the first match failed,
+  and it is the platform's, quadratic on a long run of combining marks (874
+  ms at 16 000 pairs). It now runs once on each part of the name (437 ms
+  there); the item's linear-time statement now sets it aside, as item 4 does
+  the CommonMark parse.
+- The item said digits with a letter are a section number "only before `.`
+  or `)`"; they are one after a section sign and in parentheses too, and only
+  a colon or a dash alone after them makes another heading. The item now says
+  so.
+
+**Decision 5 item 4.**
+
+- The id of an entry was read only from a bold that opens the item's
+  paragraph, so a second entry whose bold sits alone in an emphasis or a link
+  (`***K-1***`, `[**K-1**](#k-1)`) was no entry, and a withdrawal kept a
+  binding while two entries held the id. Such a wrapper is now looked
+  through. A bold broken over two lines (`**K-\n1**`) renders `K- 1` and was
+  read as `K-1`; a line break inside the bold now makes no id.
+- An id in code inside the bold (`**`K-1`**`) was read, as the item says, but
+  no test held it; it now has a test and a mutation case.
+- A directory gone from the path of the document during a replay (a race)
+  is a document that can no longer be reached, and withdraws; the item now
+  says so beside the directories that cannot be compared for now.
+
+Tests and mutation cases: the decorated headings, the wrappers, the code id
+and the broken bold in `test-known-limits.mjs`; two symbol runs in the
+large-tier timing file; F51–F57 new, F23, F37, F47 and F49 re-anchored, W33
+re-aimed at the mutation its reason describes (`continue`). The lookbehind
+that keeps a Roman numeral from matching empty has no case: removing it is an
+equivalent mutation (an empty numeral stands only before `i`, `v` or `x`,
+where nothing that follows can match), as the code comment now says. The
+checks of git's directories by identity moved to a test of their own name.
+
+**Known limits** (in addition to those above):
+
+- A second entry whose id is otherwise wrapped or extended is no entry, so a
+  withdrawal keeps the binding while two entries hold the id: an inline HTML
+  bold (`<strong>K-1</strong>`), text inside the bold after the id (`**K-1:**`,
+  `**K-1 (MAJOR)**`), text before the bold (`*Note* **K-1**`), and a
+  reference link whose definition lies outside the section (the section is
+  parsed alone). Each needs a hand-made second entry after an interrupted
+  write.
+- `XLII. Known limits` and other numerals past XXXIX read as another heading
+  (the bound item 1 states).
+- No test drives a replay to the git-directory identity check with an error
+  other than a missing file; the check's own tests show it throws with its
+  code, and the replay's branch for such a code is the one the unreadable
+  document's test drives.
+- Two halves fail only in the safe direction and have no test: the fallback
+  section ends at a heading of its level "or above", and the paragraph must
+  open on the bold.
+
+A Codex verification of the refine (verdict concerns) confirmed the fixes,
+the walk's linear time and its handling of supplementary characters, marks
+and keycaps, and that the natural headings keep their reading. It found:
+
+- `Known limits ℹ️:` (punctuation after the symbol) still read as another
+  heading: the walk stopped at the colon and the normalization turned the
+  symbol into a letter. The run after the name now takes punctuation too,
+  but for a parenthesis, which closes or opens a label; the name's own
+  pattern takes any run of punctuation and symbols after it, so setting one
+  aside changes no other outcome. A test and a mutation case (F59).
+- The broken-bold case tested a soft break only; a hard break (a backslash
+  at the end of the line) now has its own test and mutation case (F58).
+- Recorded as known limits, both rare: a prose item that opens on a linked
+  bold id (`- [**K-1**](#k-1) is discussed above.`) is read as an entry,
+  like the prose item already recorded, so a withdrawal lets go of the
+  binding and a retry adds K-2; and a heading whose last letter is a symbol
+  the normalization turns into one (`Known limitⓢ`) is now read as another
+  heading, where it was refused.
