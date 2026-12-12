@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.27.0](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.26.0...plugin-founder-v0.27.0) (2026-12-12)
+
+
+### Features
+
+* **founder:** undo rejected refine rows from a recorded batch with a git rollback that proves each write ([154716d](https://github.com/each4all/agentic-plugins/commit/154716d61b5b3a7584166a0da3e19deda9086459))
+* **founder:** write a document's Known limits section by stable id without breaking its review binding ([be2372e](https://github.com/each4all/agentic-plugins/commit/be2372e4e6f83b2ab3c5dbfa387c028cc15ded53))
+
 ## [0.26.0](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.25.0...plugin-founder-v0.26.0) (2026-12-10)
 
 

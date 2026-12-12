@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.26.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.25.0...plugin-designer-v0.26.0) (2026-12-12)
+
+
+### Features
+
+* **designer:** undo rejected refine rows from a recorded batch with a git rollback that proves each write ([8db95a4](https://github.com/each4all/agentic-plugins/commit/8db95a4350f0b3b8f1a3a079983d82aa609ffe75))
+* **designer:** write a document's Known limits section by stable id without breaking its review binding ([e836966](https://github.com/each4all/agentic-plugins/commit/e836966403e5ac42d780efebcfac1bc953fdb489))
+
 ## [0.25.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.24.0...plugin-designer-v0.25.0) (2026-12-10)
 
 
