@@ -124,8 +124,8 @@ export const MUTATIONS = [
   },
   {
     id: 'W8', file: STATE, tests: [T],
-    from: "  'row-file', 'table-file', 'reject-file', 'abandon', 'restored', 'kept-unreviewed-file'];\n",
-    to: "  'row-file', 'table-file', 'abandon', 'restored', 'kept-unreviewed-file'];\n",
+    from: "  'row-file', 'table-file', 'reject-file', 'abandon', 'restored', 'kept-unreviewed-file',\n  // ADR-0073 Decision 5",
+    to: "  'row-file', 'table-file', 'abandon', 'restored', 'kept-unreviewed-file',\n  // ADR-0073 Decision 5",
     why: 'a second --reject-file silently turns the owner\'s rejection into an acceptance',
   },
   // ---- P: the review findings of 2026-12-11 (Plan-verify) --------------------

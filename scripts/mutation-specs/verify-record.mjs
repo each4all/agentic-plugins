@@ -141,8 +141,8 @@ export const MUTATIONS = [
   },
   {
     id: 'Q4', file: STATE, tests: [T_REC],
-    from: "  if (branch !== frontmatter.git_baseline?.branch) {",
-    to: '  if (false) {',
+    from: "  const branch = gitOut(top, ['branch', '--show-current'])?.trim() ?? '';\n  if (branch !== frontmatter.git_baseline?.branch) {",
+    to: "  const branch = gitOut(top, ['branch', '--show-current'])?.trim() ?? '';\n  if (false) {",
     why: "a request is bound to a checkout on another branch, so its tree is not the workflow's",
     killed_by: /refused from another repository, and from a checkout on another branch/,
   },

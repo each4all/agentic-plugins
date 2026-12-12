@@ -261,9 +261,11 @@ decision step resolves it with one of three exits:
   (how a kept unreviewed edit is known): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-11--the-pending-batch-and-its-rollback-s3).*
   Writing the limits themselves (the document's
   `## Known limits` section, or the structured record) is not a revision:
-  the evidence rule does not apply to that write, and the next review
-  receives the section (Decision 5 item 5). This is the default when no
-  blocker is open.
+  the evidence rule does not apply to that write, which Decision 5 item 5
+  tells apart from every other change, and the next review receives the
+  section (Decision 5 item 6). *Amended 2026-12-11 (the limits write told
+  apart): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-11--the-known-limits-section-and-its-evidence-s4-k-3).*
+  This is the default when no blocker is open.
 - **(c) Route.** The workflow leaves the refine run for `/<persona>:decide`
   (two or more remediation directions), `/<persona>:investigate` (a
   load-bearing claim is unverified, including a designer re-critique that
@@ -343,10 +345,79 @@ the verdict: it is fixed, not deferred.
    one-line statement, why it does not change the verdict, and the condition
    to revisit it. An *accepted* entry (Decision 2), a protected finding the
    owner accepted at another gate, states instead its actual effect on the
-   verdict and names the gate and the owner's decision that accepted it. The
-   id is the ledger id where the document ledger holds the finding, otherwise
-   `K-<n>`, numbered in the section and never reused. The saved artifact
-   carries no discovery labels (the existing rule). Where the document ledger
+   verdict and names the gate and the owner's decision that accepted it (a
+   resolution of that gate the workflow records, checked for every accepted
+   entry the section holds after a write, the ones already there included).
+   Every entry's id is
+   `K-<n>`, numbered by a counter the section carries, so an id is never
+   reused in that document by any workflow; where the document ledger holds
+   the finding, its ledger finding id, with the ledger's own id, is kept in
+   the record of the write, and the ledger's deferral reason cites the `K-<n>`
+   id. The section closes the document: nothing follows it. The saved
+   artifact carries no discovery labels (the existing rule), in the section's
+   fields, its label and the entries already there. A document that opens
+   with a byte-order mark is refused. The writer reads and writes the section
+   only in its own form, one line per field: a section in any other form (a
+   hand edit, entries out of id order included), a CRITICAL entry not
+   accepted, a heading named Known limits at another level or spacing, as a
+   Setext heading (one running over two lines included), with a run of
+   symbols, pictographs or keycaps before it (an emoji, `⚠️ Known limits`,
+   `1️⃣ Known limits`, a dash or a colon after the run included, `⚠️ —
+   Known limits`) or after it, punctuation but a parenthesis included
+   (`Known limits ℹ️`, `Known limits ℹ️:`), each run set aside
+   before the normalization below, which turns `ℹ️` into a letter; the
+   name is also matched with the run before it in place, so `Ⓐ.` still
+   marks a section number), with a section
+   number before the name (digits, a Roman numeral up to XXXIX or a letter,
+   marked as one by punctuation after it, `7.`, `1)`, `7:`, `7 :`, `7 -`,
+   `II.`; digits with a letter, `7a`, in each of these forms but before a
+   colon or a dash alone; a dotted form,
+   `A.2`, `A.2a —`; parentheses, `(1)`, `( 7 )`; or a section sign, `§7`, `§7 —`), a
+   run of punctuation or symbols ending it (`:`, `.`,
+   `...`, `!`, `;`, a dash), its two words joined or hyphenated, or a character a reader does not
+   see in it (a Unicode format or other default-ignorable character: a
+   zero-width space or joiner, a soft hyphen, a direction mark, a variation
+   selector), the name compared after compatibility normalization (a
+   full-width digit is a digit), nested in a list item or a quote, or a
+   second one,
+   anything after the section, a duplicate id, an id at or above the counter,
+   a field holding a control or separator character, a byte-order mark, a
+   lone surrogate, a comment delimiter or a discovery label, a ledger binding
+   whose ids are not strings, a label whose entity or backslash escape decodes to a
+   parenthesis, a bare CR and mixed line endings are each refused, the
+   document left as it is, and a document whose end does not take a closing
+   section (an unclosed fence) is refused before any write. The section is
+   written after the document's text with one blank line between them; the
+   write owns the run of blank lines that ended the document, from its first
+   line break, and keeps blank runs inside the text and trailing spaces on its
+   last line. A bare number or letter before the name (`3 known limits`,
+   `A known limits`), a word that is no such numeral (`Mild: known
+   limits`, a numeral past XXXIX, `XL.`, and an acronym, `CLI:`, `CD.`,
+   `MIX.`), digits with a letter before a colon or a dash (`3D: Known
+   limits`), seven digits or more, a section number before `;`, `,` or in
+   brackets (`7;`, `[7]`), words after its punctuation (`Known limits: memory and speed`)
+   and a label in parentheses that does not close at the end of the name
+   (`Known limits (memory) and performance`) make another heading, which the section is written after. The
+   name is matched in time linear in the heading, the compatibility
+   normalization before it aside (the platform's, not linear on a long run
+   of combining marks, run once on each part of the name). A
+   field holds at most 1000 characters, a label 80, the section 200 entries,
+   each of the two regions a write records (the text from where the
+   document's text ends to its end, before and after the write, the blank
+   run before the section included) 16384 characters, so a document ending
+   in a longer blank run is refused too, and the record 400 keys per path;
+   past them the write is refused. *Amended 2026-12-11 (the
+   ids, the form): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-11--the-known-limits-section-and-its-evidence-s4-k-3).*
+   *Amended 2026-12-12 (accepted entries already in the section, the
+   byte-order mark, the refusals stated here): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-critique-of-the-known-limits-write-and-its-evidence-s4).*
+   *Amended 2026-12-12 (the heading's other forms, the blank run the write
+   owns, the size bounds): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-third-critique-of-the-known-limits-write-s4).*
+   *Amended 2026-12-12 (the heading's other forms and other headings, the
+   regions' bound): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-fourth-critique-of-the-known-limits-write-s4).*
+   *Amended 2026-12-12 (the heading's other forms and other headings, the
+   match in linear time): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-fifth-critique-of-the-known-limits-write-s4).*
+   *Amended 2026-12-12 (symbols after the name, keycaps and a dash after
+   the symbols before it, the normalization's time): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-sixth-critique-of-the-known-limits-write-s4).* Where the document ledger
    exists it records each limit as deferred, severity kept, its reason citing
    the `refine-cap` resolution, so the limit no longer counts as open; this is
    a ledger writer of its own, beside a critique's close and the autopilot
@@ -376,14 +447,126 @@ the verdict: it is fixed, not deferred.
 4. **Durability.** Limits are written (the artifact's section, or the
    structured record) before the gate clear that makes the deliverable's
    completion runnable. A rewrite after an interruption updates the entry with
-   the same id and adds no duplicate.
-5. **Later reviews.** Critique and refine-verify receive the list. A finding
+   the same id and adds no duplicate. The document written is a regular file
+   in the workflow's own checkout (the root it records, on its branch; with
+   no git, inside that root), reached through no symbolic link, outside git's
+   directory (whatever its name, under `--separate-git-dir`, and however its
+   path is spelled: a directory on the path that is git's by device and
+   inode is git's, compared as exact integers, and a git directory whose
+   file system reports no inode is compared by spelling only; a directory
+   that cannot be compared stops the write, which a replay of a recorded
+   write keeps pending) and
+   the state homes; the writer is inert under an autopilot run.
+   A write of the section is recorded
+   before the file is replaced and acknowledged after, so an interrupted write
+   is completed from its record, once the record proves against the file. A
+   file that is neither the text the write was made from nor the text it
+   writes, nor closes on the section it writes, a concurrent edit of the file
+   (its bytes or its mode), a document
+   that can no longer be reached (renamed, removed or unreadable), and, for a
+   write not yet in the file, a mode changed since it was recorded, an
+   accepted entry whose resolution the workflow no longer records, a
+   replacement the file did not take (its directory refusing the temporary
+   file) and an
+   acknowledgement the record cannot hold withdraw the write: the file is
+   left as it stands, the ids the write issued stay issued, and the key
+   bindings it made are let go. A write withdrawn because its file is
+   neither version and does not close on the section it writes keeps a binding it made (to an id it issued fresh, or a
+   new key bound to an entry already there) whose whole entry, the list item
+   a CommonMark reader takes for it (one opening on the bold id, however its
+   marker is spaced or numbered, the id escaped or formatted inside the
+   bold, or the bold alone inside an emphasis or a link; a bold broken over
+   two lines renders no id) with every line of it, the file's
+   closing section holds exactly as the write made it and once (an edit
+   elsewhere in the section or above it since, the whole file's line endings
+   changed); a copy of the entry outside the section is no evidence either
+   way. Out of the writer's form, the closing section runs from its one
+   top-level heading to the next top-level heading of its level or above, a
+   byte-order mark before the document set aside. Every other withdrawal
+   lets go of every binding it made, whatever the file holds (a replay reads
+   the document to judge it, the accepted entries' resolutions included, but
+   only this withdrawal compares the entries with the ones the write made), and
+   so does a hand edit of the entry's own lines: a retry then adds a second
+   entry for that finding, a known limit. A write already in the file, the section it
+   wrote closing the file whatever edit was made above it since (the blank
+   run before it included), is
+   acknowledged, or, while the record has no room for that, stays pending;
+   it is never withdrawn, nor is one whose file or directory cannot be read
+   for now (its permissions, a directory on its path that cannot be
+   compared with git's; one gone from its path meanwhile is a document that
+   can no longer be reached). An edit above the section that leaves a text the
+   writer no longer reads (mixed line endings, a bare CR, a byte-order mark
+   put before it) is such an edit: the start of the section's line is found
+   in time linear in the text, and the CommonMark parse that confirms its
+   heading takes the parser's own time, quadratic on a long run of spaces,
+   as every read of the document does; a text that ends in the section only inside a block left open (an
+   unclosed fence) does not close on it. The record of the writes (the workflow's
+   `known_limits` field) keeps per path the high-water mark of the ids issued
+   and the key each entry was written under, and each write as an operation;
+   past 32 operations, 96 KiB or the room the frontmatter's bound leaves, the
+   oldest applied operations are dropped and counted, never a pending one nor
+   the per-path marks, and a record this reader cannot use is never
+   overwritten. The acknowledgement of a new write is sized before the file is
+   replaced, at the revision it will be written at and with room kept below
+   the bound, so a write the record could not acknowledge is refused before
+   it; a write already in the file needs no such room. The write being
+   acknowledged is never the one dropped to fit the record. A temporary file
+   a failed write made is removed. *Amended 2026-12-11 (the write protocol):
+   [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-11--the-known-limits-section-and-its-evidence-s4-k-3).*
+   *Amended 2026-12-12 (what withdraws a write, the acknowledgement's size,
+   the target and the record stated here):
+   [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-critique-of-the-known-limits-write-and-its-evidence-s4).*
+   *Amended 2026-12-12 (the bindings a withdrawal keeps):
+   [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-third-critique-of-the-known-limits-write-s4).*
+   *Amended 2026-12-12 (the whole entry in the closing section as the
+   evidence, the withdrawals that read no file, git's directory by identity):
+   [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-fourth-critique-of-the-known-limits-write-s4).*
+   *Amended 2026-12-12 (the entry as a list item, the section's end, a
+   directory that cannot be compared kept pending, the other withdrawals):
+   [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-fifth-critique-of-the-known-limits-write-s4).*
+   *Amended 2026-12-12 (the entry's id inside an emphasis or a link, a bold
+   over two lines, a directory gone from the path):
+   [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-sixth-critique-of-the-known-limits-write-s4).*
+5. **Review binding (K-3).** A limits write made after the last synthesis
+   leaves ADR-0069's review binding as it is. Before exit (b) closes a
+   refine run with limits, the evidence that the only difference between the
+   tree the run's last settled pass was reviewed on and the tree now, in the
+   workflow's own checkout (the root it records), is that run's writes of the
+   section recorded
+   in a second after the review's registration began, in their order, is
+   read, proved byte for byte for each path, over every path the two trees
+   differ in as ADR-0069's manifest reads them (submodules shown, the state
+   homes left out), and the full limit set each artifact must hold, read from
+   the tree compared, not the live file. The run named must be the workflow's
+   latest. The tree now is the working tree hashed again file by file, from
+   an index that carries no stat data, so the stat data git trusts hides no
+   change; it is hashed with the checkout's `core.ignoreCase` and with case
+   kept, and two trees that differ (a file folded into
+   another by case, an ignore rule matched but for case) are not comparable,
+   as is a file read back other than that tree holds. A write recorded and not yet made on
+   an artifact, a path that is not UTF-8, `core.filemode` false,
+   `core.symlinks` false with a symbolic link in either tree, a git
+   configuration or attributes override in the environment, and an attribute
+   on any path of either tree, read before and after the capture, under which
+   git stores other bytes than the file holds (a clean filter, a filter driver
+   named "unspecified" included, `ident`, a working-tree encoding, whatever
+   its value but unspecified) make the evidence not comparable; an accepted entry the workflow records no resolution of leaves
+   it. An adjacent content edit, an edit before the write, a
+   hand edit inside the section, an edit in another file and a change of a
+   file's mode or type each leave that evidence, and exit (b) is then
+   unavailable. Where the evidence cannot be read (its review attempt pruned or
+   local-only with no tree, no git) it is unavailable, never assumed. A commit
+   surface for documents, when one exists, applies the same carry. *Amended
+   2026-12-11 (K-3): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-11--the-known-limits-section-and-its-evidence-s4-k-3).*
+   *Amended 2026-12-12 (the manifest, the second, the captured limit set,
+   masking settings, the latest run, the tree hashed again): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-critique-of-the-known-limits-write-and-its-evidence-s4).*
+6. **Later reviews.** Critique and refine-verify receive the list. A finding
    that restates an entry is not new. One that shows the entry's verdict
    judgment was wrong is reported as reopening that entry, the review records
    the reopening against the id, and a reopened limit is judged again as a
    blocker or deferrable. A limit sent to a peer passes the same privacy gate
    as the artifact it belongs to (the founder's genericization included).
-6. A known limit opens no gate of its own, as in ADR-0072 Decision 2 item 3.
+7. A known limit opens no gate of its own, as in ADR-0072 Decision 2 item 3.
 
 ### 6. One confirmation per pass inside a lifecycle
 
@@ -565,9 +748,6 @@ These are mechanics; the invariants above bind them.
   `deferred_at_cap` or a sibling record, and the commit body heading it uses.
 - The gate's clear flags (for example a grant of the final pass) and their
   validation, and how the clear of exit (c) moves the lifecycle's position.
-- How ADR-0069's review binding treats the limits write after the last
-  synthesis, so that the record of limits is not read as an unreviewed
-  change.
 - How the commit surface (the Phase 7 driver and `/engineer:commit`) reads
   that the last refine run ended incomplete, and the form of the owner's
   decision that lets it commit anyway.
@@ -650,3 +830,8 @@ The records behind this decision, in [the history file](history/0073-bounded-int
 
 - 2026-12-06, amendment: [the refine-run record and the re-critique-only pass (S2, K-2)](history/0073-bounded-interactive-refine.md#amendment-2026-12-06--the-refine-run-record-and-the-re-critique-only-pass-s2-k-2)
 - 2026-12-11, amendment: [the pending batch and its rollback (S3)](history/0073-bounded-interactive-refine.md#amendment-2026-12-11--the-pending-batch-and-its-rollback-s3)
+- 2026-12-11, amendment: [the Known limits section and its evidence (S4, K-3)](history/0073-bounded-interactive-refine.md#amendment-2026-12-11--the-known-limits-section-and-its-evidence-s4-k-3)
+- 2026-12-12, amendment: [the critique of the Known limits write and its evidence (S4)](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-critique-of-the-known-limits-write-and-its-evidence-s4)
+- 2026-12-12, amendment: [the third critique of the Known limits write (S4)](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-third-critique-of-the-known-limits-write-s4)
+- 2026-12-12, amendment: [the fourth critique of the Known limits write (S4)](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-fourth-critique-of-the-known-limits-write-s4)
+- 2026-12-12, amendment: [the fifth critique of the Known limits write (S4)](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-fifth-critique-of-the-known-limits-write-s4)

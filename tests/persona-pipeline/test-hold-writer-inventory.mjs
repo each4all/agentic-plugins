@@ -439,6 +439,8 @@ const LOCK_SITES = {
   // open operation.
   writeRefineRun: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   writeRefineBatch: { calls: 1, writers: ['LANE_WRITERS.plain'] },
+  // ADR-0073 Decision 5 — a document's Known limits section and its record.
+  writeKnownLimits: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   setAwaitingOwner: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   directionApprove: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   directionMark: { calls: 1, writers: ['LANE_WRITERS.plain'] },
@@ -481,12 +483,17 @@ const WRITER_SUBCOMMANDS = [
   'critique-cap-dispose',
   // ADR-0074 Decision 4, item 3 — the continued-step budget and its claim.
   'continue-claim',
+  // ADR-0073 Decision 5 — one write of a document's Known limits section.
+  'known-limits-write',
 ];
 const READER_SUBCOMMANDS = [
   'find-active', 'resolve-workflow', 'list-workflows', 'dispatch-selection', 'read', 'review-status', 'ensemble-verdict',
   'consensus-proposal', 'autopilot-preflight', 'critique-cap-check', 'critique-outcome-check', 'critique-outcome', 'verify-request-check', 'next-step-detail-check', 'verify-results', 'verify-capability', 'hold-capability', 'content-digest',
   'diagnose-redundancy', 'check-clean-baseline', 'state-root', 'shared-creation', 'review-attempts', 'review-gate', 'review-compare-landed',
   'refine-run-status',
+  // ADR-0073 Decision 5 — the known-limits record and section, and the K-3
+  // evidence: each reads, and writes nothing.
+  'known-limits-read', 'known-limits-evidence',
   // ADR-0059 Decisions 9 and 10 — the runbook directories: each makes,
   // releases or lists a directory under TMPDIR and writes no workflow.
   'tmpdir-make', 'tmpdir-release', 'tmpdir-list',
@@ -518,7 +525,7 @@ const IMPORTS = {
 
 // Every mention of withFileLock in state.mjs: its definition, the calls above
 // and the comments and messages that name it.
-const WITH_FILE_LOCK_MENTIONS = 69;
+const WITH_FILE_LOCK_MENTIONS = 70;
 
 const FUNCTION_RE = /^(?:export )?(?:async )?function (\w+)/gm;
 
