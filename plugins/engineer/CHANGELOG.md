@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.47.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.46.0...plugin-engineer-v0.47.0) (2026-12-12)
+
+
+### Features
+
+* **engineer:** undo rejected refine rows from a recorded batch with a git rollback that proves each write ([aecaba7](https://github.com/each4all/agentic-plugins/commit/aecaba7a6dce50472a1805ca7fee5c16579a06a8))
+* **engineer:** write a document's Known limits section by stable id without breaking its review binding ([4b355d4](https://github.com/each4all/agentic-plugins/commit/4b355d40a47ce6bf36be2fa45355c926c5d85135))
+
 ## [0.46.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.45.0...plugin-engineer-v0.46.0) (2026-12-10)
 
 
