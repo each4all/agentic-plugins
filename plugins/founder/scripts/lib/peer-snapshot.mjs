@@ -383,6 +383,29 @@ export async function recaptureSnapshotTree(snapshot, { env = process.env } = {}
   }
 }
 
+// ADR-0073 Decision 5, item 5 (K-3) — the working tree of the checkout `top`
+// as a capture would hold it, with every file hashed: the capture again over
+// an index read from `tree` (a capture of `top`), whose entries carry no stat
+// data, so no file is taken as unchanged from its size and times
+// (`core.trustctime` false, `core.checkStat` minimal or a restored mtime
+// would let an edit through the live index's copy). With `keepCase`,
+// `core.ignoreCase` is false for it, so a file whose name differs from a
+// tracked one only in case is added beside it, never folded into it, and an
+// ignore rule matches in case alone; the caller compares the two hashes.
+export async function rehashWorkingTree({ top, tree, env = process.env, keepCase = false } = {}) {
+  const parent = await mkdtemp(join(snapshotBase(top), 'review-rehash-'));
+  const index = join(parent, 'index.rehash');
+  const strict = [...(keepCase ? ['-c', 'core.ignoreCase=false'] : []), '-c', 'core.trustctime=true', '-c', 'core.checkStat=default'];
+  try {
+    await gitOk(top, ['read-tree', tree], 'worktree-unreadable', { env, indexFile: index });
+    await gitOk(top, [...strict, 'add', '-A', '--', ...SNAPSHOT_ADD_PATHSPECS], 'worktree-unreadable', { env, indexFile: index });
+    await gitOk(top, [...strict, ...SNAPSHOT_RM_ARGS], 'worktree-unreadable', { env, indexFile: index });
+    return (await gitOk(top, ['write-tree'], 'worktree-unreadable', { env, indexFile: index })).trim();
+  } finally {
+    await rm(parent, { recursive: true, force: true });
+  }
+}
+
 // The supervisor's fingerprint with what places it among the processes
 // (processLineage): its `starttime` (on Linux the fingerprint's own), the
 // `clock` it was read in and its `ancestors`, by which treeOccupancy places a
