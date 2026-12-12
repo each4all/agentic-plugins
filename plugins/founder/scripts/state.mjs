@@ -64,7 +64,7 @@ import {
 } from 'node:fs/promises';
 import { closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname, basename, isAbsolute, resolve as resolvePath } from 'node:path';
+import { join, dirname, basename, isAbsolute, resolve as resolvePath, sep as pathSep } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { hrtime, pid } from 'node:process';
 // ADR-0018 §sub-2 — `currentGitBranch` shells out to `git branch
@@ -79,7 +79,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { assertSafePath } from './validate-commit.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
 import { capabilityOn, commandPrefix, loadPersona, personaName, personaOrRefuse, stateDirRel } from './lib/persona.mjs';
-import { captureWorkingTree } from './lib/peer-snapshot.mjs';
+import { captureWorkingTree, rehashWorkingTree } from './lib/peer-snapshot.mjs';
 import {
   CRITIQUE_OUTCOME_KEY,
   CRITIQUE_FINDINGS_MAX_BYTES,
@@ -122,7 +122,7 @@ import {
   reviewGate,
   reviewRecordRepairText,
 } from './lib/review-attempts.mjs';
-import { carryBudget, compareCommitted, compareLanded, otherChangeAttempts, projectedTree } from './lib/change-identity.mjs';
+import { carryBudget, compareCommitted, compareLanded, isExcludedFromManifest, manifestBetween, otherChangeAttempts, projectedTree } from './lib/change-identity.mjs';
 import {
   BATCH_PATHS_MAX,
   REFINE_RUNS_KEY,
@@ -135,6 +135,7 @@ import {
   endRun as endRefineRun,
   finishRollback,
   isBatchRowId,
+  isNoRunAttempt,
   isRepoPath,
   openPass as openRefinePass,
   presentBatch,
@@ -145,6 +146,26 @@ import {
   settlePass as settleRefinePass,
   startRun as startRefineRun,
 } from './lib/refine-runs.mjs';
+import {
+  KNOWN_LIMITS_KEY,
+  KnownLimitsError,
+  analyzeDocument as analyzeKnownLimitsDocument,
+  checkRequest as checkKnownLimitsRequest,
+  decodeKnownLimits,
+  documentEntries as documentKnownLimitEntries,
+  encodeKnownLimits,
+  isKnownLimitId,
+  newOpId as newKnownLimitsOpId,
+  pendingState as pendingStateOf,
+  pendingTarget as pendingTargetOf,
+  planWrite as planKnownLimitsWrite,
+  projectKnownLimits,
+  proveOperation as proveKnownLimitsOperation,
+  recordApplied as recordKnownLimitsApplied,
+  recordPending as recordKnownLimitsPending,
+  recordWithdrawn as recordKnownLimitsWithdrawn,
+  sha256 as knownLimitsSha,
+} from './lib/known-limits.mjs';
 import {
   applyWrites, hasObject, keptPaths, changedBefore, movedPaths, planRollback, rowsByPath, resumePlan, sameAsCommit, stagedAmong, planTrees, stepPaths,
 } from './lib/refine-rollback.mjs';
@@ -3376,6 +3397,12 @@ function frontmatterKeyOrder() {
   // scalars, last of all, for the same carrier reason. Every persona reads
   // them; the documents stay text here, decoded on demand.
   order.push(...PERSONA_CONTINUATION_KEYS);
+  // ADR-0073 Decision 5 (implementation note of 2026-12-11) — the record of
+  // each write to a document's closing Known limits section: the JSON text of
+  // one document in a double-quoted scalar, last of all, for the same carrier
+  // reason (lib/known-limits.mjs). Text here, decoded on demand: one this
+  // reader cannot use is never overwritten, and the workflow stays readable.
+  order.push(KNOWN_LIMITS_KEY);
   keyOrderCache = Object.freeze(order);
   return keyOrderCache;
 }
@@ -7792,6 +7819,938 @@ export function readListFile(path, flag, valid, what) {
   return [...new Set(items)];
 }
 
+// ---------------------------------------------------------------------------
+// ADR-0073 Decision 5, items 1, 4 and 5 (implementation note of 2026-12-11) —
+// the closing Known limits section of a document deliverable: its writer, its
+// reader and the read-only evidence slice S8's refine-cap clear reads
+// (lib/known-limits.mjs holds the section's form and the record's rules).
+
+// The checkout a document is written in: the workflow's own recorded
+// repo_root, the top of a git checkout of the workflow's repository (one git
+// common dir) on the workflow's branch, or, with no git, that root alone.
+function knownLimitsRoot(repoRoot, workflowPath, frontmatter) {
+  if (typeof repoRoot !== 'string' || repoRoot === '') throw new Error('--repo-root is needed: the checkout the document is in');
+  let real;
+  try {
+    real = realpathSync(repoRoot);
+  } catch (err) {
+    throw new Error(`--repo-root ${repoRoot} cannot be resolved (${err.code ?? err.message})`);
+  }
+  const top = gitOut(real, ['rev-parse', '--show-toplevel'])?.trim();
+  if (top) {
+    let realTop;
+    try { realTop = realpathSync(top); } catch { realTop = top; }
+    if (realTop !== real) throw new Error(`--repo-root ${repoRoot} is not the top of its checkout (${realTop})`);
+    // Only the line end is cut from git's answer: a directory's name may end
+    // in a space.
+    const common = (dir) => {
+      const out = gitOut(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir'])?.replace(/\r?\n$/, '');
+      if (!out) return null;
+      try { return realpathSync(out); } catch { return out; }
+    };
+    const mine = common(real);
+    const theirs = common(dirname(workflowPath));
+    if (mine === null || theirs === null || mine !== theirs) {
+      throw new Error(`the checkout ${real} is not a checkout of the repository that holds ${workflowPath}: a document is written from the workflow's own checkout`);
+    }
+    const branch = currentBranch(real);
+    if (branch !== frontmatter.git_baseline?.branch) {
+      throw new Error(`the checkout ${real} is on ${JSON.stringify(branch ?? '')}, not the workflow's branch ${JSON.stringify(frontmatter.git_baseline?.branch ?? '')}`);
+    }
+    // The checkout the workflow recorded itself in, not merely one on its
+    // branch: a worktree forced onto the branch (`git worktree add --force`)
+    // shares the repository and the branch, and tells nothing of this one.
+    let recorded = null;
+    try { recorded = realpathSync(frontmatter.repo_root); } catch { /* compared below */ }
+    if (recorded !== real) {
+      throw new Error(`the checkout ${real} is not the workflow's own checkout (${frontmatter.repo_root}): a document is written from the checkout the workflow records; a checkout moved since is written from again once it is back at that path (a write left pending there is completed then)`);
+    }
+    // git's own directories, wherever they lie (`--separate-git-dir` can put
+    // one inside the checkout under any name): no document is written there.
+    const gitDirs = [mine];
+    const own = gitOut(real, ['rev-parse', '--absolute-git-dir'])?.replace(/\r?\n$/, '');
+    if (own) {
+      try { gitDirs.push(realpathSync(own)); } catch { gitDirs.push(own); }
+    }
+    return { top: real, git: true, gitDirs };
+  }
+  let recorded = null;
+  try { recorded = realpathSync(frontmatter.repo_root); } catch { /* compared below */ }
+  if (recorded !== real) throw new Error(`${real} is no git checkout and not the workflow's recorded repo_root (${frontmatter.repo_root}): a document outside git is written in the workflow's own root`);
+  return { top: real, git: false };
+}
+
+// The document file: a regular file inside the root, reached through no
+// symbolic link, outside the state homes and git's own directory.
+function knownLimitsTarget(root, path) {
+  if (!isRepoPath(path)) throw new Error(`${JSON.stringify(path)} is not a repository-relative path`);
+  // Compared case-folded: on a case-insensitive file system `.GIT` is `.git`.
+  const segs = path.toLowerCase().split('/');
+  if (segs[0] === '.git' || segs[0] === '.agentic-plugins' || (segs[0] === '.claude' && /^agentic-/.test(segs[1] ?? ''))) {
+    throw new Error(`${path} is in git's directory or a state home, not a deliverable`);
+  }
+  const abs = join(root.top, path);
+  // An error carries its code (`readCode`): a replay withdraws a write only
+  // where the document is gone (ENOENT, ENOTDIR) or positively no file it
+  // made, never where it cannot be read for now (EACCES on a directory, EIO).
+  let st;
+  try {
+    st = lstatSync(abs);
+  } catch (err) {
+    throw Object.assign(new Error(`${path} cannot be read (${err.code ?? err.message}): the document must exist before its limits are written`), { readCode: err.code ?? null });
+  }
+  if (!st.isFile()) throw new Error(`${path} is not a regular file (a symbolic link, a directory or a special file)`);
+  let real;
+  try { real = realpathSync(abs); } catch (err) { throw Object.assign(new Error(`${path} cannot be resolved (${err.code ?? err.message})`), { readCode: err.code ?? null }); }
+  if (real !== abs) throw new Error(`${path} is reached through a symbolic link (it resolves to ${real})`);
+  if (knownLimitsInGitDir(real, root.gitDirs ?? [])) {
+    throw new Error(`${path} is in git's directory or a state home, not a deliverable`);
+  }
+  return { abs, path, mode: st.mode & 0o7777, ino: st.ino, dev: st.dev };
+}
+
+/**
+ * Whether the file at `real` (a resolved path) lies in one of git's
+ * directories `gitDirs`: as spelled, or where a directory on its path is one
+ * of them by identity (the same device and inode). The identity, not the
+ * spelling, decides: on a case- or normalization-insensitive file system a
+ * separate git dir `meta` is reached as `META` (or in another Unicode
+ * normalization) too, while on one that keeps them it is another directory.
+ * A git dir that does not exist holds nothing, and one whose file system
+ * reports no inode (0) can be compared by spelling only. A directory on the
+ * path, or a git dir, that cannot be compared for now (EACCES, EIO) throws
+ * with its code (`readCode`), as the document's own read does: a write is
+ * refused, and an interrupted one stays pending, never withdrawn. Inodes are
+ * compared whole (`bigint`): a number above 2^53 would round. `stat` is a
+ * seam for a test.
+ */
+export function knownLimitsInGitDir(real, gitDirs, stat = statSync) {
+  if (gitDirs.some((d) => real === d || real.startsWith(d + pathSep))) return true;
+  const uncomparable = (p, err) => Object.assign(
+    new Error(`${p} cannot be compared with git's directories (${err?.code ?? err?.message})`),
+    { readCode: typeof err?.code === 'string' ? err.code : 'EUNKNOWN' },
+  );
+  const own = [];
+  for (const d of gitDirs) {
+    let s;
+    try {
+      s = stat(d, { bigint: true });
+    } catch (err) {
+      if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') continue;
+      throw uncomparable(d, err);
+    }
+    if (BigInt(s.ino) !== 0n) own.push(`${s.dev}:${s.ino}`);
+  }
+  if (own.length === 0) return false;
+  for (let dir = dirname(real); ; dir = dirname(dir)) {
+    let s;
+    try {
+      s = stat(dir, { bigint: true });
+    } catch (err) {
+      throw uncomparable(dir, err);
+    }
+    if (own.includes(`${s.dev}:${s.ino}`)) return true;
+    if (dirname(dir) === dir) return false;
+  }
+}
+
+// `ignoreBOM`: a leading U+FEFF stays in the text, so the text is the file's
+// bytes exactly (lib/known-limits.mjs refuses a document that opens with one).
+const KNOWN_LIMITS_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+function decodeDocumentText(bytes, path) {
+  try {
+    return KNOWN_LIMITS_UTF8.decode(bytes);
+  } catch (err) {
+    throw new Error(`${path} is not UTF-8 text (${err.code ?? err.message})`);
+  }
+}
+
+function readDocumentText(abs, path) {
+  let bytes;
+  try {
+    bytes = readFileSync(abs);
+  } catch (err) {
+    throw Object.assign(new Error(`${path} cannot be read (${err.code ?? err.message})`), { readCode: err.code ?? null });
+  }
+  return decodeDocumentText(bytes, path);
+}
+
+// The temporary file a write of `opId` replaces `target` from.
+const knownLimitsTmp = (abs, opId) => join(dirname(abs), `.${basename(abs)}.${opId}.tmp`);
+
+class KnownLimitsConcurrentEdit extends Error {}
+
+// Replace the document with `after` in one rename, its mode kept, once the
+// file is still `before` (the same file, the same bytes, the same mode): an
+// edit made before that check is never overwritten. One made in the instant
+// between the check and the rename is (no lock the writer takes binds an
+// editor), and the rename gives the path a new inode, so a hard link to the
+// old one keeps the old text.
+async function replaceDocument(target, before, after, opId, hooks = {}) {
+  const tmp = knownLimitsTmp(target.abs, opId);
+  await unlink(tmp).catch((err) => { if (err?.code !== 'ENOENT') throw err; });
+  const fh = await open(tmp, 'wx', target.mode);
+  // From here on the temporary file is this write's: any failure removes it,
+  // one while it is written (a full disk, a size limit) included.
+  try {
+    try {
+      if (hooks.afterTmpOpen) await hooks.afterTmpOpen();
+      await fh.writeFile(after, 'utf8');
+      await fh.chmod(target.mode);
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+    if (hooks.beforeRename) await hooks.beforeRename();
+    let st;
+    try { st = lstatSync(target.abs); } catch { st = null; }
+    if (st === null || !st.isFile() || st.ino !== target.ino || st.dev !== target.dev || (st.mode & 0o7777) !== target.mode
+      || !readFileSync(target.abs).equals(Buffer.from(before, 'utf8'))) {
+      throw new KnownLimitsConcurrentEdit(`${target.path} changed after it was read (an edit beside this write)`);
+    }
+    await rename(tmp, target.abs);
+  } catch (err) {
+    await unlink(tmp).catch(() => {});
+    throw err;
+  }
+}
+
+// The frontmatter a known-limits write leaves stays within what an entry
+// brief reads, less a claim's room (assertDetailFrontmatterBound's bound).
+class KnownLimitsBoundError extends Error {}
+
+// The room a preflight keeps below the bound for what the workflow write
+// itself adds beside the record (the revision's digits, a stamp of the
+// handoff), which it does not model byte for byte.
+const KNOWN_LIMITS_PREFLIGHT_ROOM = 1024;
+// Measured as the file will hold it (assertDetailFrontmatterBound's measure):
+// the handoff generation stamped as assembleWorkflowFile stamps it, and the
+// line end after the closing `---`.
+function assertKnownLimitsBound(frontmatter, room = 0) {
+  const fm = structuredClone(frontmatter);
+  stampHandoff(fm);
+  const bytes = Buffer.byteLength(serializeFrontmatter(fm), 'utf8') + 1;
+  const bound = FRONTMATTER_READ_MAX_BYTES - DOCUMENT_MAX_BYTES - room;
+  if (bytes > bound) throw new KnownLimitsBoundError(`the known-limits record would carry the frontmatter past ${bound} bytes (an entry brief reads ${FRONTMATTER_READ_MAX_BYTES}, less a claim's room)`);
+}
+
+// The accepted entries of `entries` whose owner resolution this workflow does
+// not record (a `### Owner gate resolved: <gate> at <time>` note in `body`).
+function unresolvedAccepted(entries, body) {
+  const lines = new Set(body.split('\n').map((l) => l.replace(/\r$/, '')));
+  return entries.filter((e) => e.accepted === true && !lines.has(`### Owner gate resolved: ${e.gate} at ${e.decision}`));
+}
+
+// Remove the temporary file a write of `opId` left beside `path`, when the
+// directory it would be in is reached through no symbolic link.
+async function dropKnownLimitsTmp(root, path, opId) {
+  const abs = join(root.top, path);
+  try {
+    if (realpathSync(dirname(abs)) !== dirname(abs)) return;
+  } catch {
+    return;
+  }
+  await unlink(knownLimitsTmp(abs, opId)).catch(() => {});
+}
+
+/**
+ * ADR-0073 Decision 5, items 1 and 4 — one write of a document's closing
+ * Known limits section (`request`, lib/known-limits.mjs checkRequest: entries
+ * upserted by id or by key, ids removed, a label). The operation is recorded
+ * pending, the file replaced, then the operation acknowledged; the record of
+ * the acknowledgement is sized before the file is touched. A pending
+ * operation an interruption left is completed first, from its record: from
+ * the text it was made from, in the mode it was made in, it is applied; at the
+ * text it writes it is acknowledged; otherwise (a third text, another mode, a
+ * document it cannot reach, an acknowledgement past the record's bound) it is
+ * withdrawn, the file left as it stands. A withdrawn write's ids stay issued
+ * and the keys it bound are let go. The same request again, with the file as
+ * that write left it, changes nothing; an entry added again under its key
+ * updates its id, so no rerun adds a duplicate. Every accepted entry the
+ * section would hold names a resolution of its gate this workflow recorded
+ * (`### Owner gate resolved: <gate> at <time>`). Under an autopilot run it is
+ * inert: known limits are written at refine's interactive budget (ADR-0073
+ * Decision 1, item 6).
+ */
+export async function writeKnownLimits({ workflowPath, repoRoot, path, request, host = undefined, env = process.env, now = new Date(), hooks = {} }) {
+  if (!isRepoPath(path)) throw new Error(`known-limits-write: --path ${JSON.stringify(path)} is not a repository-relative path; nothing was written`);
+  let req;
+  try {
+    req = checkKnownLimitsRequest(request);
+  } catch (err) {
+    if (err instanceof KnownLimitsError) throw new Error(`known-limits-write: ${err.message}; nothing was written`);
+    throw err;
+  }
+  const writerHost = validHost(host === undefined ? (env.AGENTIC_HOST || 'claude') : host);
+  if (autopilotMode({ env, host: writerHost }).active) {
+    return { inert: true, reason: `an autopilot run (AGENTIC_AUTOPILOT=${env.AGENTIC_AUTOPILOT}): known limits are written at refine's interactive budget (ADR-0073 Decisions 1 and 5); nothing was written` };
+  }
+  const requestSha = createHash('sha256').update(JSON.stringify({ path, request: req })).digest('hex');
+  return withFileLock(workflowPath, async (ownership) => {
+    const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+    const decoded = decodeKnownLimits(frontmatter[KNOWN_LIMITS_KEY]);
+    if (decoded.state !== 'ok' && decoded.state !== 'absent') {
+      throw new Error(`known-limits-write: the known-limits record cannot be read (${decoded.diagnostic}), and is never overwritten; nothing was written`);
+    }
+    let doc = decoded.doc;
+    const nowIso = isoUtc(now);
+    const replayed = [];
+    const stop = (message) => new Error(`known-limits-write: ${message}${replayed.length > 0 ? ` (the interrupted operation ${replayed[0].id} on ${replayed[0].path} was completed first)` : '; nothing was written'}`);
+    // The frontmatter with `next` as its record, checked against its bound as
+    // it will be written `writes` workflow writes from now: each moves the
+    // revision on by one, which can add a digit. A preflight (made before the
+    // file is replaced) keeps room below the bound for the rest of what a
+    // workflow write adds. Past the bound, the oldest applied operations are
+    // dropped from the record, as past its own bounds (never a pending one,
+    // nor `keep`, the one a write is about to acknowledge), until it fits.
+    const fitted = (next, writes = 1, preflight = false, keep = null) => {
+      const revision = projectRevision(frontmatter) + writes;
+      if (!Number.isSafeInteger(revision)) throw new KnownLimitsBoundError(`the workflow's revision cannot move on ${writes} more time(s)`);
+      let rec = next;
+      for (;;) {
+        const fm = { ...frontmatter, [KNOWN_LIMITS_KEY]: encodeKnownLimits(rec, { keep }), updated_at: nowIso };
+        try {
+          assertKnownLimitsBound({ ...fm, [REVISION_KEY]: revision }, preflight ? KNOWN_LIMITS_PREFLIGHT_ROOM : 0);
+          return fm;
+        } catch (err) {
+          if (!(err instanceof KnownLimitsBoundError)) throw err;
+          const i = rec.ops.findIndex((o) => o.state === 'applied' && o.id !== keep);
+          if (i < 0) throw err;
+          rec = structuredClone(rec);
+          rec.ops.splice(i, 1);
+          rec.dropped = (rec.dropped ?? 0) + 1;
+        }
+      }
+    };
+    // The accepted entries of a document text whose owner resolution this
+    // workflow does not record (none for a text the module cannot read: its
+    // writer refuses it on its own).
+    const unresolvedIn = (text) => {
+      let entries;
+      try {
+        entries = documentKnownLimitEntries(text);
+      } catch {
+        return [];
+      }
+      return unresolvedAccepted(entries, body);
+    };
+    const persist = async (next, keep = null) => {
+      const fm = fitted(next, 1, false, keep);
+      await writeWorkflow(workflowPath, fm, body, ownership);
+      Object.assign(frontmatter, fm);
+      doc = decodeKnownLimits(frontmatter[KNOWN_LIMITS_KEY]).doc;
+    };
+    let root;
+    try {
+      root = knownLimitsRoot(repoRoot, workflowPath, frontmatter);
+    } catch (err) {
+      throw stop(err.message);
+    }
+    // An operation an interruption left pending is completed before anything
+    // else: from its record, never from the request.
+    const pending = doc.ops.find((o) => o.state === 'pending');
+    if (pending !== undefined) {
+      // Withdrawn, the record keeps the path's issued count (its ids stay
+      // issued, so none is reused), lets go of the keys it bound (but for one
+      // whose whole entry the file's closing section holds as the write made
+      // it) and forgets the operation: the file is as it stands.
+      // `current`, the text the file holds now: only the withdrawal of a file
+      // in the third state passes it; every other one lets go of every binding
+      // (lib/known-limits.mjs recordWithdrawn).
+      const withdraw = async (why, current = null) => {
+        await dropKnownLimitsTmp(root, pending.path, pending.id);
+        try {
+          await persist(recordKnownLimitsWithdrawn(doc, { opId: pending.id, current }));
+        } catch (err) {
+          return stop(`the interrupted operation ${pending.id} on ${pending.path} could not be withdrawn (${err.message})`);
+        }
+        return new Error(`known-limits-write: the operation ${pending.id} on ${pending.path} was interrupted, and ${why}: it is withdrawn (its ids stay issued) and the file left as it stands; this request was not written, write again`);
+      };
+      let t;
+      let cur;
+      try {
+        t = knownLimitsTarget(root, pending.path);
+        cur = readDocumentText(t.abs, pending.path);
+      } catch (err) {
+        // A file there that cannot be read for now (its permissions) may hold
+        // the write: withdrawn, its keys would be let go while the section
+        // holds its entries. Gone, not a regular file, reached through a link
+        // or not text it is no file the write made.
+        if (typeof err.readCode === 'string' && !['ENOENT', 'ENOTDIR'].includes(err.readCode)) {
+          throw stop(`the interrupted operation ${pending.id} on ${pending.path} cannot be completed while its document cannot be read (${err.message}); make it readable, then write again: the record is left pending`);
+        }
+        throw await withdraw(`its document cannot be reached now (${err.message})`);
+      }
+      // `written`: the file closes on the section the write made, with an edit
+      // above it since; the write is in the file, so it is acknowledged, not
+      // withdrawn (its keys stay bound to the entries the section holds).
+      const where = pendingStateOf(pending, cur);
+      if (where === 'third') {
+        throw await withdraw('the file is now neither the text it was made from nor the text it writes, nor closes on the section it writes (an edit since?)', cur);
+      }
+      if (where === 'before' && t.mode !== pending.mode) {
+        throw await withdraw(`the file's mode changed since it was recorded (${pending.mode.toString(8)} to ${t.mode.toString(8)})`);
+      }
+      let target_ = cur;
+      if (where !== 'written') {
+        try {
+          target_ = where === 'before' ? pendingTargetOf(pending, cur) : cur;
+          const prev = where === 'before' ? cur : cur.slice(0, pending.cut) + pending.from_region;
+          const why = proveKnownLimitsOperation(prev, target_, pending);
+          if (why !== null) throw new Error(why);
+        } catch (err) {
+          throw stop(`the interrupted operation ${pending.id} on ${pending.path} does not prove against its record (${err.message}); the record is left as it is`);
+        }
+      }
+      // Not yet made, it is made only while every accepted entry it writes
+      // still cites a resolution the workflow records.
+      if (where === 'before') {
+        const unresolved = unresolvedIn(target_);
+        if (unresolved.length > 0) {
+          throw await withdraw(`${unresolved[0].id} is accepted at the owner's resolution of ${unresolved[0].gate} at ${unresolved[0].decision}, which this workflow no longer records`);
+        }
+      }
+      // The room a preflight keeps is for a file not yet replaced: one the
+      // write already reached is acknowledged by this one workflow write.
+      let acknowledged;
+      try {
+        acknowledged = recordKnownLimitsApplied(doc, { opId: pending.id, now: nowIso });
+        fitted(acknowledged, 1, where === 'before', pending.id);
+      } catch (err) {
+        if (!(err instanceof KnownLimitsBoundError || err instanceof KnownLimitsError)) throw err;
+        // Made already, the write is in the file: withdrawn, its keys would
+        // be let go while the section holds its entries. It stays pending
+        // until the record has room.
+        if (where !== 'before') {
+          throw stop(`the interrupted operation ${pending.id} on ${pending.path} is in the file, but its acknowledgement cannot be recorded (${err.message}); make room in the workflow's frontmatter, then write again: the record is left pending`);
+        }
+        throw await withdraw(`its acknowledgement cannot be recorded (${err.message})`);
+      }
+      if (where === 'before') {
+        try {
+          await replaceDocument(t, cur, target_, pending.id, hooks);
+        } catch (err) {
+          // The file is as it was (the rename is the last step, and a failed
+          // one moves nothing): a write that cannot be made now is withdrawn,
+          // so it holds back no other write.
+          throw await withdraw(err instanceof KnownLimitsConcurrentEdit ? err.message : `it could not be completed (${err.message})`);
+        }
+      }
+      await persist(acknowledged, pending.id);
+      replayed.push({ id: pending.id, path: pending.path, from: where });
+    }
+    const view = (extra) => ({ path, replayed, ...extra });
+    let target;
+    let before;
+    try {
+      target = knownLimitsTarget(root, path);
+      before = readDocumentText(target.abs, path);
+    } catch (err) {
+      throw stop(err.message);
+    }
+    // The same request again, the file as its write left it: done already,
+    // while every accepted entry there still cites a recorded resolution.
+    const last = [...doc.ops].reverse().find((o) => o.path === path);
+    if (last !== undefined && last.request_sha256 === requestSha && last.state === 'applied' && knownLimitsSha(before) === last.to_sha256
+      && unresolvedIn(before).length === 0) {
+      return view({ changed: false, already: true, op: last.id, assigned: last.assigned, removed: last.removed });
+    }
+    const mark = doc.paths[path];
+    let plan;
+    try {
+      plan = planKnownLimitsWrite(before, req, mark ?? { issued: 0, keys: {} });
+    } catch (err) {
+      if (err instanceof KnownLimitsError) throw stop(err.message);
+      throw err;
+    }
+    // Every accepted entry the section would hold, the ones it holds already
+    // included, cites the owner's recorded resolution of its gate.
+    const unresolved = unresolvedAccepted(plan.entries, body);
+    if (unresolved.length > 0) {
+      const e = unresolved[0];
+      throw stop(`${e.id} is accepted at the owner's resolution of ${e.gate} at ${e.decision}, which this workflow does not record (a "### Owner gate resolved: ${e.gate} at ${e.decision}" note): record it, or remove the entry`);
+    }
+    if (plan.unchanged) {
+      // The bytes stay, but a key bound to an id (a ledger finding to its
+      // K-<n>) is kept: a later upsert by that key alone finds the entry.
+      const nextMark = { issued: plan.issued, keys: plan.keys };
+      if (JSON.stringify(nextMark) !== JSON.stringify(mark ?? { issued: 0, keys: {} })) {
+        try {
+          await persist({ ...doc, paths: { ...doc.paths, [path]: nextMark } });
+        } catch (err) {
+          if (err instanceof KnownLimitsError || err instanceof KnownLimitsBoundError) throw stop(err.message);
+          throw err;
+        }
+      }
+      return view({ changed: false, already: false, assigned: plan.assigned, removed: plan.removed });
+    }
+    // The refine run the write is made in: the open one, when there is one.
+    const runs = decodeRefineRuns(frontmatter[REFINE_RUNS_KEY]);
+    const lastRun = runs.state === 'ok' ? runs.doc.runs.at(-1) : undefined;
+    const run = lastRun?.state === 'open' ? lastRun.id : null;
+    const opId = newKnownLimitsOpId(nowIso, randomBytes(3).toString('hex'));
+    try {
+      const recorded = recordKnownLimitsPending(doc, { opId, path, run, requestSha, plan, before, mode: target.mode, now: nowIso });
+      // The acknowledgement must fit as the pending record does, or the file
+      // would be replaced with no way to record it.
+      fitted(recordKnownLimitsApplied(recorded, { opId, now: nowIso }), 2, true, opId);
+      await persist(recorded);
+    } catch (err) {
+      if (err instanceof KnownLimitsError || err instanceof KnownLimitsBoundError) throw stop(err.message);
+      throw err;
+    }
+    if (hooks.afterRecord) await hooks.afterRecord();
+    try {
+      await replaceDocument(target, before, plan.target, opId, hooks);
+    } catch (err) {
+      // The file is as it was (the rename is the last step, and a failed one
+      // moves nothing): the write is withdrawn, so it holds back no other.
+      try {
+        await persist(recordKnownLimitsWithdrawn(doc, { opId }));
+      } catch (inner) {
+        throw stop(`${target.path} was left as it was (${err.message}), but the write ${opId} could not be withdrawn (${inner.message}): it stays pending, and the next write completes it from the file as it was`);
+      }
+      throw stop(err instanceof KnownLimitsConcurrentEdit
+        ? `${err.message}: the write is withdrawn (its ids stay issued) and the file left as the edit made it`
+        : `${target.path} could not be replaced (${err.message}): the write is withdrawn (its ids stay issued) and the file left as it was`);
+    }
+    if (hooks.afterFileWrite) await hooks.afterFileWrite();
+    try {
+      await persist(recordKnownLimitsApplied(doc, { opId, now: nowIso }), opId);
+    } catch (err) {
+      throw new Error(`known-limits-write: ${path} was written, but the write's acknowledgement could not be recorded (${err.message}); the operation ${opId} stays pending, and the next write completes it`);
+    }
+    return view({
+      changed: true, op: opId, run, assigned: plan.assigned, removed: plan.removed, counter: plan.counter,
+      entries: plan.entries.map((e) => e.id),
+    });
+  }, { env, host: writerHost, writer: LANE_WRITERS.plain });
+}
+
+/**
+ * Read-only: the known-limits record as a reader sees it, and with `repoRoot`
+ * and `path`, the section the document holds now.
+ */
+export async function readKnownLimits({ workflowPath, repoRoot = undefined, path = undefined }) {
+  const { frontmatter } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+  const out = projectKnownLimits(frontmatter[KNOWN_LIMITS_KEY]);
+  if (path === undefined) return out;
+  try {
+    const root = knownLimitsRoot(repoRoot, workflowPath, frontmatter);
+    const t = knownLimitsTarget(root, path);
+    const shape = analyzeKnownLimitsDocument(readDocumentText(t.abs, path));
+    return { ...out, document: { path, section: shape.section === null ? null : { label: shape.section.label, counter: shape.section.counter, entries: shape.section.entries } } };
+  } catch (err) {
+    return { ...out, document: { path, error: err.message } };
+  }
+}
+
+// git's object id for `bytes` as the blob `path` would hold (its clean
+// filter and line-ending conversion applied, as a capture adds it), or null.
+function hashAsBlob(top, path, bytes) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+  try {
+    return execFileSync('git', ['--no-replace-objects', '--literal-pathspecs', '-C', top, 'hash-object', '--path', path, '--stdin'], { input: bytes, env, stdio: ['pipe', 'pipe', 'ignore'], maxBuffer: 1024 * 1024 }).toString('utf8').trim();
+  } catch {
+    return null;
+  }
+}
+
+// git's output as bytes, or null: an object's content, or a listing whose
+// paths are read as bytes, never decoded where an invalid one would become
+// U+FFFD.
+function gitBytes(cwd, args, maxBuffer = 4 * 1024 * 1024, input = undefined) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+  try {
+    return execFileSync('git', ['--no-replace-objects', '--literal-pathspecs', '-C', cwd, ...args], { env, input, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'], maxBuffer });
+  } catch {
+    return null;
+  }
+}
+
+// The attributes under which the bytes git stores for a path are not the
+// bytes in the file, beyond the line endings ADR-0069's binding already
+// ignores: a clean filter, `ident` (which collapses `$Id: ... $`) and a
+// working-tree encoding. An edit such an attribute hides leaves the stored
+// blob as it was, so it never shows as a changed path: every path of `tree`
+// is checked, not only the changed ones. Any value but `unspecified` counts
+// (`unset` too: `filter=unset` names a filter called "unset", and git
+// prints it as it prints `-filter`). Null when none applies,
+// `{ attr, path }` for the first path one applies to, `{ attr: 'unreadable' }`
+// when git cannot say.
+const KNOWN_LIMITS_MASKING_ATTRS = ['filter', 'ident', 'working-tree-encoding'];
+function maskedPath(top, tree) {
+  // A filter driver named "unspecified" is printed as no filter at all.
+  const driver = gitStatus(top, ['config', '--name-only', '--get-regexp', '^filter\\.unspecified\\.']);
+  if (driver === null) return { attr: 'unreadable', path: null };
+  if (driver === 0) return { attr: 'filter', path: '(a filter driver named "unspecified")' };
+  const list = gitBytes(top, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', tree], 256 * 1024 * 1024);
+  if (list === null) return { attr: 'unreadable', path: null };
+  let paths = 0;
+  for (const b of list) if (b === 0) paths++;
+  if (paths === 0) return null;
+  const out = gitBytes(top, ['check-attr', '--stdin', '-z', ...KNOWN_LIMITS_MASKING_ATTRS], 1024 * 1024 * 1024, list);
+  if (out === null) return { attr: 'unreadable', path: null };
+  const fields = out.toString('latin1').split('\0');
+  let seen = 0;
+  for (let i = 0; i + 2 < fields.length; i += 3) {
+    if (!KNOWN_LIMITS_MASKING_ATTRS.includes(fields[i + 1])) return { attr: 'unreadable', path: null };
+    seen++;
+    if (fields[i + 2] !== 'unspecified') return { attr: fields[i + 1], path: Buffer.from(fields[i], 'latin1').toString('utf8') };
+  }
+  // Each line names an attribute asked for, so a short answer is the only
+  // way past the loop with less: counted, so a truncated listing never reads
+  // as no rule.
+  return seen === paths * KNOWN_LIMITS_MASKING_ATTRS.length ? null : { attr: 'unreadable', path: null };
+}
+
+// git's exit status for `args` (0, or 1 for "none found"), or null when it
+// could not say (any other status, or no git).
+function gitStatus(cwd, args) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+  try {
+    execFileSync('git', ['--no-replace-objects', '-C', cwd, ...args], { env, stdio: 'ignore' });
+    return 0;
+  } catch (err) {
+    return err.status === 1 ? 1 : null;
+  }
+}
+
+// Whether `tree` holds a symbolic link anywhere, or null when it cannot be read.
+function treeHasSymlink(top, tree) {
+  const out = gitBytes(top, ['ls-tree', '-r', '-z', '--full-tree', tree], 256 * 1024 * 1024);
+  if (out === null) return null;
+  for (let at = 0; at < out.length;) {
+    const endAt = out.indexOf(0, at);
+    if (endAt === -1) return null;
+    if (out.subarray(at, at + 7).toString('latin1') === '120000 ') return true;
+    at = endAt + 1;
+  }
+  return false;
+}
+
+// Environment variables under which git reads a configuration or attributes
+// this process's own git calls (which drop every GIT_* variable) would not,
+// while the capture of the working tree keeps them: `core.filemode` or a
+// filter set there would hold for one reading and not the other. Matched
+// without regard to case, as git on Windows reads its environment.
+const knownLimitsGitOverride = (env) => Object.keys(env).find((k) => /^GIT_(?:CONFIG|ATTR)/i.test(k)) ?? null;
+
+// The blob `path` holds in `tree`: `{ blob, mode }`, `{ missing: true }` when
+// the tree holds no regular file there, or null when git cannot say.
+function treeBlob(top, tree, path) {
+  const out = gitBytes(top, ['ls-tree', '-z', '--full-tree', tree, '--', path]);
+  if (out === null) return null;
+  const want = Buffer.from(path, 'utf8');
+  for (let at = 0; at < out.length;) {
+    const endAt = out.indexOf(0, at);
+    if (endAt === -1) return null;
+    const line = out.subarray(at, endAt);
+    at = endAt + 1;
+    const tab = line.indexOf(0x09);
+    if (tab === -1) return null;
+    if (!line.subarray(tab + 1).equals(want)) continue;
+    const m = /^(\d{6}) (\w+) ([0-9a-f]+)$/.exec(line.subarray(0, tab).toString('latin1'));
+    if (m === null) return null;
+    if (m[2] !== 'blob' || (m[1] !== '100644' && m[1] !== '100755')) return { missing: true };
+    return { blob: m[3], mode: m[1] };
+  }
+  return { missing: true };
+}
+
+// Whole seconds since the epoch of an ISO UTC time, or NaN.
+const knownLimitsSecond = (iso) => Math.floor(Date.parse(iso) / 1000);
+
+export const KNOWN_LIMITS_EVIDENCE_OUTCOMES = Object.freeze(['carried', 'left', 'not-comparable', 'unavailable']);
+
+/**
+ * ADR-0073 Decision 5, item 5 (K-3; implementation note of
+ * 2026-12-11) — read-only: whether the only difference between the tree the
+ * refine run's last settled pass was reviewed on and the working tree now is
+ * the recorded Known limits writes, proved byte for byte. `expected` is
+ * `{ limits: { "<path>": ["K-<n>", ...] } }`: the whole artifact scope, each
+ * path with the full limit set it must hold. Every path the trees differ in
+ * is checked, not only the scope's (ADR-0069's manifest: submodules shown,
+ * state homes left out, a path that is not UTF-8 refused): one outside the
+ * scope, added, deleted, of another type or mode, or changed by anything but
+ * a chain of this run's applied operations recorded in a second after the
+ * review's registration, back to the reviewed blob, is `left` (an unreviewed
+ * change). Each scope path's limit set, and the owner resolution of each
+ * accepted entry in it, is read from the captured tree, never from the live
+ * file. Outcomes, worst first: `unavailable` (no settled pass, its evidence
+ * attempt pruned from the review record or local-only with no tree, no git),
+ * `not-comparable` (a record, tree, object or path that cannot be read, a
+ * pending operation, `core.filemode` false, `core.symlinks` false with a
+ * symbolic link in either tree, the working tree hashed with and without
+ * `core.ignoreCase` giving two trees, a git configuration or attributes
+ * override in the environment, an attribute on any path of the tree under
+ * which git stores other bytes than the file's: a clean filter, `ident`, a
+ * working-tree encoding), `left`, `carried`. ADR-0069's review binding is unchanged: this
+ * is the evidence the refine-cap clear (S8) reads before exit (b), and a
+ * commit surface for documents, when one exists, must apply the same carry.
+ */
+export async function knownLimitsEvidence({ workflowPath, repoRoot, runId, expected, hooks = {} }) {
+  if (expected === null || typeof expected !== 'object' || Array.isArray(expected) || Object.keys(expected).some((k) => k !== 'limits')
+    || expected.limits === null || typeof expected.limits !== 'object' || Array.isArray(expected.limits) || Object.keys(expected.limits).length === 0) {
+    throw new Error('known-limits-evidence: the expected file is not {"limits": {"<path>": ["K-<n>", ...]}} naming at least one path');
+  }
+  for (const [p, ids] of Object.entries(expected.limits)) {
+    if (!isRepoPath(p) || !Array.isArray(ids) || !ids.every(isKnownLimitId) || new Set(ids).size !== ids.length) {
+      throw new Error(`known-limits-evidence: the expected limits of ${JSON.stringify(p)} are not a repository-relative path with a list of distinct K-<n> ids`);
+    }
+    // A path the manifest leaves out (a state home) would hide every change
+    // to it: it is no deliverable.
+    if (isExcludedFromManifest(p) || /^\.git(?:\/|$)/i.test(p)) {
+      throw new Error(`known-limits-evidence: ${JSON.stringify(p)} is in git's directory or a state home, not a deliverable`);
+    }
+  }
+  if (typeof runId !== 'string' || runId === '') throw new Error('known-limits-evidence needs --run-id, the refine run whose last settled pass is the evidence');
+  const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+  const out = { outcome: null, run: runId, pass: null, attempt: null, reviewed_tree: null, current_tree: null, reasons: [], paths: [], limits: {} };
+  const RANK = { carried: 0, left: 1, 'not-comparable': 2, unavailable: 3 };
+  const end = (outcome, reason) => {
+    if (reason !== undefined) out.reasons.push(reason);
+    out.outcome = outcome;
+    return out;
+  };
+  const record = decodeKnownLimits(frontmatter[KNOWN_LIMITS_KEY]);
+  if (record.state !== 'ok' && record.state !== 'absent') return end('not-comparable', `record-unreadable:${record.diagnostic}`);
+  const runs = decodeRefineRuns(frontmatter[REFINE_RUNS_KEY]);
+  if (runs.state === 'absent') return end('unavailable', 'no-refine-run');
+  if (runs.state !== 'ok') return end('not-comparable', `refine-runs-unreadable:${runs.diagnostic}`);
+  const run = runs.doc.runs.at(-1);
+  if (run?.id !== runId) return end('unavailable', runs.doc.runs.some((r) => r.id === runId) ? 'run-not-latest' : 'no-such-run');
+  const settled = run.passes.filter((p) => p.state === 'settled').sort((a, b) => a.number - b.number);
+  const pass = settled.at(-1);
+  if (pass === undefined) return end('unavailable', 'no-settled-pass');
+  out.pass = pass.id;
+  out.attempt = pass.attempt?.id ?? null;
+  const attempts = decodeReviewAttempts(frontmatter[REVIEW_ATTEMPTS_KEY]);
+  if (attempts.state === 'later-version' || attempts.state === 'unreadable') return end('not-comparable', `review-attempts-unreadable:${attempts.diagnostic}`);
+  const attempt = (attempts.doc?.attempts ?? []).find((a) => a?.id === out.attempt);
+  if (attempt === undefined) return end('unavailable', 'evidence-attempt-pruned');
+  if (isNoRunAttempt(attempt)) return end('unavailable', 'evidence-local-only');
+  const reviewed = attempt.tree?.worktree_tree ?? null;
+  if (reviewed === null) return end('unavailable', `evidence-no-tree:${attempt.tree_reason ?? 'none'}`);
+  out.reviewed_tree = reviewed;
+  // Writes recorded in a second after the review began are the only ones that
+  // can explain a difference from the tree it reviewed: both times are read
+  // to the second, so a write in the review's own second may have come before
+  // it, and is not counted.
+  const cutoff = typeof attempt.registered_at === 'string' ? knownLimitsSecond(attempt.registered_at) : NaN;
+  if (!Number.isFinite(cutoff)) return end('not-comparable', 'evidence-attempt-undated');
+  // The workflow's own checkout, as the writer requires it: another clone on
+  // the same branch can hold the reviewed tree and tell nothing of this one.
+  let root;
+  try {
+    root = knownLimitsRoot(repoRoot, workflowPath, frontmatter);
+  } catch (err) {
+    return end('not-comparable', `checkout-not-the-workflow's:${err.message}`);
+  }
+  if (!root.git) return end('unavailable', 'no-git');
+  const override = knownLimitsGitOverride(process.env);
+  if (override !== null) return end('not-comparable', `git-environment:${override}`);
+  // The reads below fail on a missing tree too; this names the cause first.
+  if (gitOut(root.top, ['cat-file', '-t', reviewed])?.trim() !== 'tree') return end('not-comparable', 'reviewed-tree-missing');
+  const maskedEnd = (m) => end('not-comparable', m.attr === 'unreadable' ? 'attributes-unreadable' : `${m.attr}-attribute:${m.path}`);
+  // The attributes are read before the capture, over the reviewed tree's
+  // paths, and after it, over the captured tree's: a rule that masked a path
+  // at the capture must have been added and removed between the two reads.
+  const maskedBefore = maskedPath(root.top, reviewed);
+  if (maskedBefore !== null) return maskedEnd(maskedBefore);
+  const checkout = await workflowCheckout(root.top, frontmatter);
+  if (!checkout.ok) return end(checkout.reason === 'not-a-git-checkout' ? 'unavailable' : 'not-comparable', checkout.reason === 'not-a-git-checkout' ? 'no-git' : checkout.reason);
+  const top = checkout.top;
+  // Every file hashed again, from an index with no stat data
+  // (lib/peer-snapshot.mjs rehashWorkingTree): the capture copies the live
+  // index, whose stat data git trusts, so an edit of the same size with its
+  // times put back could be missing from its tree.
+  // The tree is hashed twice, with the checkout's core.ignoreCase and with
+  // case kept: under that setting a new file named as a tracked one but for
+  // case is folded into it by the first, and an ignore rule matched but for
+  // case excludes a path only from the first. Two trees that differ cannot
+  // tell which is meant. Both are read whatever the setting, so no failed
+  // read of it skips the second.
+  let current;
+  let strict;
+  try {
+    current = await rehashWorkingTree({ top, tree: checkout.tree });
+    strict = await rehashWorkingTree({ top, tree: checkout.tree, keepCase: true });
+  } catch (err) {
+    return end('not-comparable', `checkout-unreadable:${err?.reason ?? err?.code ?? 'error'}`);
+  }
+  out.current_tree = current;
+  // A known limit: a file on disk named as its index entry but for case keeps
+  // the evidence not comparable until the two names agree again (rename the
+  // file, or `git mv` the entry); a case-insensitive checkout reaches it only
+  // through a rename outside git.
+  if (strict !== current) return end('not-comparable', 'core-ignorecase-differs');
+  if (hooks.afterCapture) await hooks.afterCapture();
+  // With core.filemode false, a capture takes each mode from the index, not
+  // the file: a mode change since the review would not show. With
+  // core.symlinks false, a symbolic link in either tree is captured from the
+  // index too: a link replaced by a file holding its target would not show.
+  if (gitOut(top, ['config', '--type=bool', 'core.filemode'])?.trim() === 'false') return end('not-comparable', 'core-filemode-false');
+  if (gitOut(top, ['config', '--type=bool', 'core.symlinks'])?.trim() === 'false') {
+    const links = [reviewed, current].map((tree) => treeHasSymlink(top, tree));
+    // Both trees were read already (the reviewed one above, the current one
+    // written by the rehash): a failure here is unexpected, and named.
+    if (links.includes(null)) return end('not-comparable', 'tree-unreadable');
+    if (links.includes(true)) return end('not-comparable', 'core-symlinks-false');
+  }
+  const masked = maskedPath(top, current);
+  if (masked !== null) return maskedEnd(masked);
+  const manifest = manifestBetween(top, reviewed, current);
+  if (manifest.entries === null) return end('not-comparable', manifest.reason === 'path-not-utf8' ? 'path-not-utf8' : 'diff-unreadable');
+  const changes = [];
+  for (const line of manifest.entries) {
+    const tab = line.indexOf('\t');
+    const m = /^(\d{6}) (\d{6}) ([0-9a-f]+) ([0-9a-f]+) ([A-Z])\d*$/.exec(tab === -1 ? '' : line.slice(0, tab));
+    if (m === null) return end('not-comparable', 'diff-unreadable');
+    changes.push({ oldMode: m[1], newMode: m[2], oldBlob: m[3], newBlob: m[4], status: m[5], path: line.slice(tab + 1) });
+  }
+  const scope = new Set(Object.keys(expected.limits));
+  let worst = 'carried';
+  const note = (entry) => {
+    out.paths.push(entry);
+    if (RANK[entry.outcome] > RANK[worst]) worst = entry.outcome;
+  };
+  // The full limit set each scope path holds in the captured tree, and the
+  // owner resolution of each accepted entry there.
+  for (const p of scope) {
+    const want = [...expected.limits[p]].sort();
+    const fail = (outcome, reason) => {
+      out.limits[p] = { expected: want, found: null, match: false };
+      note({ path: p, outcome, reason });
+    };
+    const at = treeBlob(top, current, p);
+    if (at === null) {
+      fail('not-comparable', 'tree-unreadable');
+      continue;
+    }
+    if (at.missing) {
+      fail('left', 'scope-path-missing');
+      continue;
+    }
+    const bytes = gitBytes(top, ['cat-file', 'blob', at.blob], 64 * 1024 * 1024);
+    if (bytes === null) {
+      fail('not-comparable', 'blob-unreadable');
+      continue;
+    }
+    let entries;
+    try {
+      entries = documentKnownLimitEntries(decodeDocumentText(bytes, p));
+    } catch (err) {
+      fail('not-comparable', `section-unreadable:${err.message}`);
+      continue;
+    }
+    const found = entries.map((e) => e.id).sort();
+    const match = found.length === want.length && found.every((id, i) => id === want[i]);
+    out.limits[p] = { expected: want, found, match };
+    if (!match) note({ path: p, outcome: 'left', reason: 'limit-set-mismatch' });
+    const unresolved = unresolvedAccepted(entries, body);
+    if (unresolved.length > 0) note({ path: p, outcome: 'left', reason: `accepted-without-resolution:${unresolved.map((e) => e.id).join(',')}` });
+  }
+  const ops = record.doc.ops;
+  // A write still pending on an artifact may or may not have reached it,
+  // whether or not the file differs from the tree reviewed.
+  for (const p of scope) {
+    if (ops.some((o) => o.path === p && o.state === 'pending')) note({ path: p, outcome: 'not-comparable', reason: 'operation-pending' });
+  }
+  for (const c of changes) {
+    const entry = { path: c.path, outcome: 'left', reason: null, operations: [] };
+    if (!scope.has(c.path)) entry.reason = 'outside-scope';
+    else if (c.status !== 'M') entry.reason = { A: 'added', D: 'deleted', T: 'type-changed' }[c.status] ?? `status-${c.status}`;
+    else if (c.oldMode !== c.newMode) entry.reason = 'mode-changed';
+    else if (c.oldMode !== '100644' && c.oldMode !== '100755') entry.reason = 'not-a-regular-file';
+    if (entry.reason !== null) {
+      note(entry);
+      continue;
+    }
+    if (ops.some((o) => o.path === c.path && o.state === 'pending')) continue;
+    let bytes;
+    let current;
+    try {
+      bytes = readFileSync(join(top, c.path));
+      current = decodeDocumentText(bytes, c.path);
+    } catch {
+      note({ ...entry, outcome: 'not-comparable', reason: 'not-text' });
+      continue;
+    }
+    if (hashAsBlob(top, c.path, bytes) !== c.newBlob) {
+      note({ ...entry, outcome: 'not-comparable', reason: 'changed-during-read' });
+      continue;
+    }
+    // Back from the text now to the reviewed blob, one recorded operation of
+    // this run at a time, each proved byte for byte.
+    // Only applied operations: a pending one on this path stopped the walk
+    // above, and a withdrawn one leaves the record.
+    const afterReview = (o) => knownLimitsSecond(o.recorded_at) > cutoff;
+    const mine = ops.map((o, index) => ({ o, index }))
+      .filter(({ o }) => o.path === c.path && o.state === 'applied' && o.run === runId && afterReview(o))
+      .reverse();
+    let text = current;
+    let below = Infinity;
+    let proved = false;
+    for (let step = 0; step <= mine.length; step++) {
+      const blob = hashAsBlob(top, c.path, Buffer.from(text, 'utf8'));
+      if (blob === null) {
+        entry.outcome = 'not-comparable';
+        entry.reason = 'blob-unhashable';
+        break;
+      }
+      if (step > 0 && blob === c.oldBlob) {
+        proved = true;
+        break;
+      }
+      const sha = knownLimitsSha(text);
+      const found = mine.find(({ o, index }) => index < below && o.to_sha256 === sha);
+      if (found === undefined) {
+        const other = ops.some((o) => o.path === c.path && o.to_sha256 === sha && o.run !== runId);
+        const early = ops.some((o) => o.path === c.path && o.to_sha256 === sha && o.run === runId && !afterReview(o));
+        entry.reason = other ? 'operation-of-another-run' : early ? 'operation-before-the-review'
+          : (record.doc.dropped ? 'unrecorded-change-or-dropped-operation' : 'unrecorded-change');
+        break;
+      }
+      const op = found.o;
+      below = found.index;
+      const prev = text.slice(0, op.cut) + op.from_region;
+      const why = proveKnownLimitsOperation(prev, text, op);
+      if (why !== null) {
+        entry.reason = `operation-unproved:${why}`;
+        break;
+      }
+      entry.operations.unshift(op.id);
+      text = prev;
+    }
+    if (proved) {
+      entry.outcome = 'carried';
+      entry.reason = null;
+    } else if (entry.reason === null) {
+      entry.reason = 'unrecorded-change';
+    }
+    note(entry);
+  }
+  return end(worst);
+}
+
+/** A JSON file a subcommand reads whole, at most 256 KiB. */
+export function readJsonFile(path, flag) {
+  let text;
+  try {
+    if (statSync(path).size > 262144) throw Object.assign(new Error('larger than 262144 bytes'), { code: 'too large' });
+    text = readFileSync(path, 'utf8');
+  } catch (err) {
+    throw new Error(`${flag}: cannot read ${path} (${err.code ?? err.message}); nothing was written`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    throw new Error(`${flag}: ${path} is not JSON (${err.message}); nothing was written`);
+  }
+}
+
 /** Read-only: what the review ledger says, or `{ ledger: false }`. */
 export async function readReviewStatus({ workflowPath }) {
   const { frontmatter, paths, entries } = await reviewContext(workflowPath, 'review-status');
@@ -12164,7 +13123,12 @@ const ONCE_FILE_FLAGS = ['direction-file', 'shown-file', 'context-file', 'next-s
   // ADR-0073 Decision 6 (implementation note of 2026-12-11): a batch's row,
   // table, decision and rollback report, each given once (a second
   // --reject-file would otherwise turn a rejection into an acceptance unseen).
-  'row-file', 'table-file', 'reject-file', 'abandon', 'restored', 'kept-unreviewed-file'];
+  'row-file', 'table-file', 'reject-file', 'abandon', 'restored', 'kept-unreviewed-file',
+  // ADR-0073 Decision 5 (implementation note of 2026-12-11): a known-limits
+  // write's request and an evidence check's expected limits, each given once.
+  // The rule is per flag name, so --request-file is given once wherever it is
+  // read (critique-cap-check and verify-request-check take it too).
+  'request-file', 'expected-file'];
 
 // Every --<name>-file is read into --<name> before a subcommand runs, so a bad
 // file refuses before anything is written, and a required flag is met by
@@ -12733,6 +13697,27 @@ function cliPrintHelp() {
       '    or takes --restored true for an agent-copy baseline, and for a git',
       '    rollback that refused once the rows are restored by hand. A rerun completes',
       '    from the record. Prints JSON; inert under an autopilot run.',
+      '',
+      '  known-limits-write --workflow-path <path> --repo-root <checkout> --path <document>',
+      '                     --request-file <path> [--host <host>]',
+      '    ADR-0073 Decision 5 — one write of the document\'s closing Known limits',
+      '    section: {"upsert": [entry], "remove": ["K-<n>"], "label": "<label>"} in',
+      '    --request-file. An entry adds a limit under its key (finding:<id>, or a',
+      '    ledger finding {"id", "finding"}) or updates one by id; ids K-<n> are',
+      '    never reused. Recorded pending, written, then acknowledged; an',
+      '    interrupted write is completed first from its record. Prints JSON;',
+      '    inert under an autopilot run.',
+      '',
+      '  known-limits-read --workflow-path <path> [--repo-root <checkout> --path <document>]',
+      '    Read-only. The known-limits record, and the section the document holds.',
+      '',
+      '  known-limits-evidence --workflow-path <path> --repo-root <checkout> --run-id <id>',
+      '                        --expected-file <path>',
+      '    Read-only (K-3). Whether the only change since the refine run\'s last',
+      '    settled pass was reviewed is its recorded Known limits writes, proved',
+      '    byte for byte, with {"limits": {"<path>": ["K-<n>", ...]}} the whole',
+      '    artifact scope and its expected limits. Prints JSON {outcome: carried |',
+      '    left | not-comparable | unavailable, ...}; exit 0 when carried, else 2.',
       '',
       '  refine-run-status --workflow-path <path>',
       '    Read-only (ADR-0073 Decision 1). The refine-run record as JSON {state,',
@@ -13624,6 +14609,46 @@ async function cliRun(subcommand, flags) {
         cliRequire(flags, ['workflow-path']);
         process.stdout.write(`${JSON.stringify(await readRefineRuns({ workflowPath: flags['workflow-path'] }))}\n`);
         return 0;
+      }
+
+      // ADR-0073 Decision 5, items 1, 4 and 5 — a document's closing Known
+      // limits section: one write, its record and section read, and the
+      // read-only evidence that the limits writes are the only change since
+      // the refine run's last settled pass was reviewed.
+      case 'known-limits-write': {
+        cliTmpdirOnly(flags, ['workflow-path', 'repo-root', 'path', 'request-file', 'host']);
+        cliRequire(flags, ['workflow-path', 'repo-root', 'path', 'request-file']);
+        if (flags.host !== undefined) validateHost(flags.host);
+        const out = await writeKnownLimits({
+          workflowPath: flags['workflow-path'],
+          repoRoot: flags['repo-root'],
+          path: flags.path,
+          request: readJsonFile(flags['request-file'], '--request-file'),
+          host: flags.host,
+        });
+        process.stdout.write(`${JSON.stringify(out)}\n`);
+        return 0;
+      }
+
+      case 'known-limits-read': {
+        cliTmpdirOnly(flags, ['workflow-path', 'repo-root', 'path']);
+        cliRequire(flags, ['workflow-path']);
+        if ((flags.path === undefined) !== (flags['repo-root'] === undefined)) throw new Error('known-limits-read: --path and --repo-root go together');
+        process.stdout.write(`${JSON.stringify(await readKnownLimits({ workflowPath: flags['workflow-path'], repoRoot: flags['repo-root'], path: flags.path }))}\n`);
+        return 0;
+      }
+
+      case 'known-limits-evidence': {
+        cliTmpdirOnly(flags, ['workflow-path', 'repo-root', 'run-id', 'expected-file']);
+        cliRequire(flags, ['workflow-path', 'repo-root', 'run-id', 'expected-file']);
+        const out = await knownLimitsEvidence({
+          workflowPath: flags['workflow-path'],
+          repoRoot: flags['repo-root'],
+          runId: flags['run-id'],
+          expected: readJsonFile(flags['expected-file'], '--expected-file'),
+        });
+        process.stdout.write(`${JSON.stringify(out)}\n`);
+        return out.outcome === 'carried' ? 0 : 2;
       }
 
       case 'review-status': {
