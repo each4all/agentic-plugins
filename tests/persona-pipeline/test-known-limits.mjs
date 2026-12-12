@@ -878,11 +878,13 @@ describe(`${persona}: the K-3 evidence on a checkout`, () => {
     git(sub, 'add', '-A');
     git(sub, 'commit', '-q', '-m', 'a');
     writeFileSync(c.file('.gitmodules'), '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n');
-    git(c.repoRoot, 'add', '.gitmodules', 'sub');
+    // Since git 2.54, `git add <submodule>` skips a submodule set to
+    // ignore=all unless forced; -f stages it on every version.
+    git(c.repoRoot, 'add', '-f', '.gitmodules', 'sub');
     await reviewed(c);
     writeFileSync(join(sub, 'a'), 'b\n');
     git(sub, 'commit', '-q', '-am', 'b');
-    git(c.repoRoot, 'add', 'sub');
+    git(c.repoRoot, 'add', '-f', 'sub');
     await c.write({ upsert: [E1] });
     const moved = await evidence(c);
     strictEqual(moved.outcome, 'left');
