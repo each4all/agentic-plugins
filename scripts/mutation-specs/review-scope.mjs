@@ -81,12 +81,12 @@ export const MUTATIONS = [
   },
   {
     id: 'D2', tests: T,
-    prepare: every(LIB, "      for (let n = h.ns; n < h.ns + h.nc; n++) if (after.has(n)) return { document: false, reason: `code-changed:${c.path}` };", ''),
+    prepare: every(LIB, "    for (let n = h.ns; n < h.ns + h.nc; n++) if (after.has(n)) return 'code-changed';", ''),
     why: 'a fenced block added to a runbook reads as prose',
   },
   {
     id: 'D3', tests: T,
-    prepare: every(LIB, "      for (let n = h.os; n < h.os + h.oc; n++) if (before.has(n)) return { document: false, reason: `code-changed:${c.path}` };", ''),
+    prepare: every(LIB, "    for (let n = h.os; n < h.os + h.oc; n++) if (before.has(n)) return 'code-changed';", ''),
     why: 'a fenced block removed from a runbook reads as prose',
   },
   // ── C: the close's disposition ────────────────────────────────────────────
@@ -174,7 +174,7 @@ export const MUTATIONS = [
   },
   {
     id: 'D4', tests: T,
-    prepare: every(LIB, '  for (const n of commonmarkCodeLines(text)) code.add(n);\n', ''),
+    prepare: every(LIB, '  for (const n of commonmarkCodeLines(text, { exempt })) code.add(n);\n', ''),
     why: 'without CommonMark, an unclosed final fence and a fence pairing reader 1 cannot see read as prose',
   },
   // ── D: the union that reads executable Markdown (the owner's M3 ruling) ──
@@ -233,8 +233,65 @@ export const MUTATIONS = [
   // the prose edit that pulls an unchanged command into a fence.
   {
     id: 'D16', tests: T,
-    prepare: every(LIB, "    if (JSON.stringify(codeBlockSequence(oldText)) !== JSON.stringify(codeBlockSequence(newText))) return { document: false, reason: `code-blocks-changed:${c.path}` };\n", ''),
+    prepare: every(LIB, "  if (!sequenceKept) return 'code-blocks-changed';\n", ''),
     why: 'dropping a list marker pulls an unchanged command into a fence while every changed line is prose, and a scoped critique converges past a MAJOR at the command',
+  },
+  // ADR-0063, amendment of 2026-12-13 (the Known limits counter): the Known limits
+  // counter is the one HTML block read as prose, and only in the writer's form.
+  {
+    id: 'D17', tests: T,
+    prepare: every(LIB, '  return start === exempt && end === exempt;\n', '  return true;\n'),
+    why: 'every HTML block of a document with a closing section in form is exempt, so a comment or tag added above the section reads as prose',
+  },
+  {
+    id: 'D18', tests: T,
+    prepare: every(LIB, "  } catch {\n    return null;\n  }\n  if (shape.section === null) return null;\n", "  } catch {\n    const at = text.indexOf('<!-- next K-');\n    return at < 0 ? null : text.slice(0, at).split('\\n').length;\n  }\n  if (shape.section === null) return null;\n"),
+    why: 'a counter-shaped comment is exempt where no section in the writer\'s form holds it, so the same comment added elsewhere reads as prose',
+  },
+  {
+    id: 'D19', tests: T,
+    prepare: every(LIB, '  const newCounter = newLossless ? knownLimitsCounterLine(newText) : null;\n', '  const newCounter = oldCounter ?? (newLossless ? knownLimitsCounterLine(newText) : null);\n'),
+    why: 'one side\'s exemption covers the other, so a counter line edited out of the form on the new side reads as prose and the change passes as a document',
+  },
+  {
+    id: 'D20', tests: T,
+    prepare: every(LIB, '  const oldCounter = oldLossless ? knownLimitsCounterLine(oldText) : null;\n  const newCounter = newLossless ? knownLimitsCounterLine(newText) : null;\n', '  const oldCounter = knownLimitsCounterLine(oldText);\n  const newCounter = knownLimitsCounterLine(newText);\n'),
+    why: 'a counter in a text that is not UTF-8, which the Known limits writer never reads, is exempt, and the change passes as a document',
+  },
+  {
+    id: 'D21', tests: T,
+    prepare: every(LIB, "    if (!event.entering || !CODE_NODE_TYPES.has(event.node.type) || isExempt(event.node, exempt)) continue;\n    blocks.push(", "    if (!event.entering || !CODE_NODE_TYPES.has(event.node.type) || (exempt !== null && event.node.type === 'html_block')) continue;\n    blocks.push("),
+    why: 'the sequence read with the counter left out drops every HTML block, so a blank line that turns paragraph text into an HTML block beside a limits write passes as a document',
+  },
+  {
+    id: 'D22', tests: T,
+    prepare: every(LIB, '  const oldCounter = oldLossless ? knownLimitsCounterLine(oldText) : null;\n', '  const oldCounter = knownLimitsCounterLine(oldText);\n'),
+    why: 'an old side that is not UTF-8 gets the exemption, so its counter removed or replaced passes as a document',
+  },
+  {
+    id: 'D23', tests: T,
+    prepare: every(LIB, '  const oldCounter = oldLossless ? knownLimitsCounterLine(oldText) : null;\n', '  const oldCounter = newLossless ? knownLimitsCounterLine(newText) : null;\n'),
+    why: 'the old side is exempt where the new side\'s counter sits, so a counter line out of the form brought back into it passes as a document',
+  },
+  {
+    id: 'D24', tests: T,
+    prepare: every(LIB, '  const code = possibleCodeLines(text);\n', '  const code = exempt === null ? possibleCodeLines(text) : new Set();\n'),
+    why: 'reader 1 is skipped for a document whose counter is exempt, so a change inside its fence range reads as prose',
+  },
+  {
+    id: 'D25', tests: T,
+    prepare: every(LIB, '      oldLossless: before?.lossless ?? true, newLossless: after?.lossless ?? true,\n', '      oldLossless: true, newLossless: after?.lossless ?? true,\n'),
+    why: 'classifyDeliverable stops forwarding the baseline blob\'s decoding, so a counter removed from a section whose baseline is not UTF-8 passes as a document',
+  },
+  {
+    id: 'D26', tests: T,
+    prepare: every(LIB, '      oldLossless: before?.lossless ?? true, newLossless: after?.lossless ?? true,\n', '      oldLossless: false, newLossless: after?.lossless ?? true,\n'),
+    why: 'every baseline is read as not UTF-8, so a counter advancing from a valid baseline section reads as code and the ledger is moved aside',
+  },
+  {
+    id: 'D27', tests: T,
+    prepare: every(LIB, '      && same(codeBlockSequence(oldText, { exempt: oldCounter }), codeBlockSequence(newText, { exempt: newCounter })));\n', '      && same([], codeBlockSequence(newText, { exempt: newCounter })));\n'),
+    why: 'the old side\'s blocks are dropped from the second reading, so an HTML block that disappears beside a counter advance passes as a document',
   },
   {
     id: 'R5', tests: T,

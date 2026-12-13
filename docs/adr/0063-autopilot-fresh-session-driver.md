@@ -831,8 +831,24 @@ every path is a regular Markdown file ending in `.md` or `.markdown`
 (`.mdx` carries code), no changed line, on either side, blank lines
 included, is or may be code, and no path's code is changed by its prose: the
 sequence of CommonMark code blocks and HTML blocks in the old text, each
-block's kind, info string and content, is the one in the new text. A line is
-code when either of two readers says so:
+block's kind, info string and content, is the one in the new text. One
+HTML block is not code: the counter line (`<!-- next K-<n> -->`) of a
+document's closing `## Known limits` section, on a side whose text is
+UTF-8 without loss and whose section
+[ADR-0073](0073-bounded-interactive-refine.md)'s writer reads in its own
+form, judged on each side for itself. That side's reader 2 leaves the
+counter out, and the sequences agree when they agree as read with every
+block or with each side's own counter left out. The same comment anywhere
+else, any other HTML block, and a section in any other form stay code, and
+reader 1 reads the text as before. A counter deleted by hand from a section
+in the form, or replaced by prose, is therefore a prose change (the old
+side's counter is no code and the new side has none), unless reader 1 reads
+a changed line as code on its own. Each side is judged on
+the text the classifier reads, the one Git captured, after any
+normalization of line endings or encoding the repository's attributes ask
+for, not on the checked-out file. *Amended 2026-12-13 (the Known limits
+counter): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-13--the-known-limits-counter-adr-0073).*
+A line is code when either of two readers says so:
 
 - *Reader 1*, a stateless over-reading with no fence pairing and no
   container tracking: every line from the file's first fence-like line (one
@@ -1940,3 +1956,4 @@ The records behind this decision, in [the history file](history/0063-autopilot-f
 - 2026-11-14, superseded text: [the Status section before the ADR-0070 migration](history/0063-autopilot-fresh-session-driver.md#superseded-text-2026-11-14--the-status-section-before-the-adr-0070-migration)
 - 2026-12-04, amendment: [confidence below HIGH and the critique cap (ADR-0072)](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072)
 - 2026-12-05, amendment: [the `refine-cap` gate (ADR-0073)](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-05--the-refine-cap-gate-adr-0073)
+- 2026-12-13, amendment: [the Known limits counter (ADR-0073)](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-13--the-known-limits-counter-adr-0073)

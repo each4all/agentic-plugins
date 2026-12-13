@@ -1475,3 +1475,44 @@ and keycaps, and that the natural headings keep their reading. It found:
   binding and a retry adds K-2; and a heading whose last letter is a symbol
   the normalization turns into one (`Known limitⓢ`) is now read as another
   heading, where it was refused.
+
+## Observation 2026-12-13 — the Known limits counter and the review ledger (S4b)
+
+**Why.** The amendment of 2026-12-11 listed this known limit: "The counter
+is an HTML comment, which the review scope's code reader counts as code: a
+critique scoped after a limits write reads the section's change as code and
+reviews in full. That costs a review, never a missed change." It understated
+the effect. The classifier compares the whole change since the workflow's
+baseline, so every critique after the first limits write found
+`code-changed`, recorded nothing and moved the review ledger aside: the
+ledger-bound finding behind each limit was lost, and the ledger deferral of
+slice S5 could never be read. The Plan-verify review of S5 reproduced it in
+all three personas, and the macro added slice S4b to fix it before S5.
+
+**What changed.** ADR-0063 *What is a document* (amendment of 2026-12-13)
+now exempts the counter line of a closing section this writer reads in its
+own form, in a text that is UTF-8 without loss, on each side for itself; the
+same comment elsewhere, any other HTML block and a section in any other form
+stay code. A critique after a limits write whose other lines are prose keeps
+the document's ledger, its id and its findings. The
+decisions of this ADR are unchanged: no Decision text said the counter was
+code.
+
+**Known limits.**
+
+- A ledger already moved aside by a critique after a limits write is not
+  recovered automatically: it stays beside the reviews as
+  `<workflow id>.json.superseded-<time>`, and the next critique starts a new
+  ledger, whose finding ids restart. The limits already in the section keep
+  their ids; their record keys name the old ledger and bind to nothing in
+  the new one.
+- Only the counter is exempt. A limits write whose lines the review scope's
+  reader 1 reads as code still moves the ledger aside. For example, after a
+  document that ends in an indented code block, the blank line the write
+  puts before the section is that block's neighbour, which reader 1 counts
+  as code; and three backticks or tildes in the label or an entry's field
+  put the lines between them in reader 1's fence range. This errs toward a
+  full review, as intended.
+- A counter deleted by hand, or replaced by prose, is now a prose change,
+  where it was code, unless reader 1 reads a changed line as code on its own
+  (ADR-0063, amendment of 2026-12-13).

@@ -2131,3 +2131,71 @@ shapes (its Decisions 3, 4, 5 and 6, amended the same day).
   `fingerprintProblem` checks each fingerprint kind's identity fields
   (critique of 2026-12-06, C1-F1 to C1-F3).
 - No writer emits any of the keys yet.
+
+## Amendment 2026-12-13 — the Known limits counter (ADR-0073)
+
+**Why.** ADR-0073's writer of a document's closing `## Known limits`
+section (slice S4) keeps the section's id counter as an HTML comment,
+`<!-- next K-<n> -->`. Reader 2 read every HTML block as code, and the
+classifier compares the whole change since the workflow's baseline, so
+every critique after the first limits write found `code-changed`, recorded
+nothing, and moved the review ledger aside. The limit's finding was then in
+no ledger, and no later critique could judge it. It was reproduced end to
+end in all three personas during the Plan-verify of ADR-0073's slice S5.
+
+**What changed.** *What is a document* gained the exemption. It read:
+
+> … the sequence of CommonMark code blocks and HTML blocks in the old text,
+> each block's kind, info string and content, is the one in the new text. A
+> line is code when either of two readers says so:
+
+It now says that one HTML block is not code: the counter line of a closing
+section the writer reads in its own form, in a text that decodes as UTF-8
+without loss (the writer reads strict UTF-8 only), judged on each side for
+itself.
+The sequences agree when they agree as read with every block, or with each
+side's own counter left out, so a hand edit that takes a section out of the
+form with its counter unchanged is judged as it was before. The same
+comment elsewhere, any other HTML block, and a section in any other form
+stay code, and reader 1 is unchanged. A counter deleted by hand, or
+replaced by prose, is a prose change, where before it was code: the old
+side's counter is exempt and the new side holds no code, unless reader 1
+reads a changed line as code on its own. Each side is judged
+on the text Git captured, which the classifier reads.
+
+**Implementation.** These are notes on the code, not rules:
+
+- `persona-pipeline/files/scripts/lib/review-scope.mjs`:
+  `knownLimitsCounterLine` returns the counter's line when
+  `lib/known-limits.mjs` `analyzeDocument` reads the section (any refusal
+  gives none). `codeBlockRanges`, `codeBlockSequence`, `commonmarkCodeLines`
+  and `codeLines` take `{ exempt }`, which leaves out only a one-line HTML
+  block at that line. `codeChange` is the per-path check `classifyDeliverable`
+  runs; `blobContent` reads each side's bytes and says whether they decode as
+  strict UTF-8, and a side that does not gets no exemption. A text with no
+  `<!-- next K-` in it skips the section's parse.
+- Tests: `tests/persona-pipeline/_review-scope-suite.mjs` (a limits write,
+  then a critique that records in the same ledger; a counter advancing from a
+  baseline section, and an HTML block lost beside it; a baseline that is not
+  UTF-8; the exemption's cases). Mutation cases D17 to D27 in
+  `scripts/mutation-specs/review-scope.mjs`, with D15 and D16.
+- Eligibility is judged on each side's blob, the text the classifier already
+  reads; the checked-out file is not read.
+
+**Known limits.**
+
+- A ledger a critique already moved aside after a limits write is not
+  recovered: it stays `<workflow id>.json.superseded-<time>` beside the
+  state home's reviews, and the next critique starts a new ledger.
+- Only the counter is exempt; reader 1 is not. A limits write whose lines
+  reader 1 reads as code still makes the document code and moves the ledger
+  aside. For example, after a document that ends in an indented code block,
+  the blank line the write puts before the section is that block's
+  neighbour, which reader 1 counts; and three backticks or tildes in the
+  section's label or an entry's field put the lines between them in reader
+  1's fence range. This errs toward a full review, as intended.
+- Git's normalization (`text eol=lf`, `working-tree-encoding`) can make a
+  section the writer refuses in the checkout, such as one with mixed line
+  endings, read in the writer's form in the captured blob, so its counter is
+  exempt there. The classifier reads only the blob, and the counter alone is
+  exempt, so nothing but that comment is read as prose.

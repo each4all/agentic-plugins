@@ -835,3 +835,4 @@ The records behind this decision, in [the history file](history/0073-bounded-int
 - 2026-12-12, amendment: [the third critique of the Known limits write (S4)](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-third-critique-of-the-known-limits-write-s4)
 - 2026-12-12, amendment: [the fourth critique of the Known limits write (S4)](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-fourth-critique-of-the-known-limits-write-s4)
 - 2026-12-12, amendment: [the fifth critique of the Known limits write (S4)](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-fifth-critique-of-the-known-limits-write-s4)
+- 2026-12-13, observation: [the Known limits counter and the review ledger (S4b)](history/0073-bounded-interactive-refine.md#observation-2026-12-13--the-known-limits-counter-and-the-review-ledger-s4b)

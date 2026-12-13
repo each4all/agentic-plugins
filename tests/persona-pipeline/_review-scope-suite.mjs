@@ -961,6 +961,88 @@ export async function reviewScopeSuite(persona) {
       });
     });
 
+    // ADR-0063, amendment of 2026-12-13 (the Known limits counter; ADR-0073's
+    // observation of that date): the closing Known limits section's counter
+    // is an HTML block, which the classifier read as code, so the critique
+    // after a limits write moved the ledger aside and the limit's finding was
+    // lost.
+    it('a Known limits write keeps the document and its ledger: the next critique records in the same ledger', async () => {
+      await fixture(async (ctx) => {
+        const first = await ctx.scope();
+        strictEqual(first.recorded, true);
+        await ctx.close(first.generation, [{ id: 'NEW', severity: 'MAJOR', location: `${DOC_PATH}:5`, text: 'decision is ambiguous' }]);
+        const ledgerId = ctx.ledger;
+        const written = await inCheckout(ctx.top, () => state.writeKnownLimits({
+          workflowPath: ctx.wf, repoRoot: ctx.top, path: DOC_PATH,
+          request: { upsert: [{ ledger: { id: ledgerId, finding: 'G1-F1' }, severity: 'MAJOR', statement: 'The decision is ambiguous.', why: 'It does not change the recommendation.', revisit: 'When the decision is revised.' }] },
+        }));
+        deepStrictEqual(written.assigned.map((a) => a.id), ['K-1']);
+        ok(readFileSync(join(ctx.top, DOC_PATH), 'utf8').includes('<!-- next K-2 -->'));
+        const second = await ctx.scope();
+        strictEqual(second.recorded, true, second.reason);
+        strictEqual(second.document, true, second.document_reason);
+        strictEqual(second.ledger_moved_aside, undefined);
+        strictEqual(ctx.ledger, ledgerId, 'the same ledger, not a new one');
+        strictEqual(second.generation, 2);
+        ok(second.findings.some((f) => f.id === 'G1-F1' && f.severity === 'MAJOR' && f.disposition === 'open'), 'the original finding is still there');
+        const closed = await ctx.close(second.generation, [{ id: 'G1-F1', verdict: 'unresolved' }]);
+        deepStrictEqual(closed.carry, ['G1-F1']);
+        strictEqual((await ctx.status()).ledger, true);
+      });
+    });
+
+    // A baseline that already holds the section in the writer's form, read from
+    // its blob: the counter advancing with a new entry is prose, and a counter
+    // advance does not hide an HTML block that disappears beside it (a blank
+    // line removed before a lone tag turns the block into paragraph text).
+    it('a counter advancing from a baseline section in the writer\'s form is prose; an HTML block lost beside it is not', async () => {
+      const KL = await import(pathToFileURL(P.path('scripts/lib/known-limits.mjs')).href);
+      const entry = (n) => ({ id: `K-${n}`, severity: 'MAJOR', accepted: false, statement: `Limit ${n}.`, why: 'No verdict change.', revisit: 'Later.' });
+      const section = (counter, entries) => KL.renderSection({ label: null, counter, entries }, '\n');
+      const base = `${DOC}\nLead paragraph.\n\n<x-note>\n\n${section(2, [entry(1)])}`;
+      await fixture(async (ctx) => {
+        write(ctx.top, DOC_PATH, `${DOC}\nLead paragraph.\n\n<x-note>\n\n${section(3, [entry(1), entry(2)])}`);
+        const scope = await ctx.scope();
+        strictEqual(scope.document, true, scope.document_reason);
+      }, { extra: { [DOC_PATH]: base } });
+      await fixture(async (ctx) => {
+        write(ctx.top, DOC_PATH, `${DOC}\nLead paragraph.\n<x-note>\n\n${section(3, [entry(1), entry(2)])}`);
+        const scope = await ctx.scope();
+        strictEqual(scope.document, false);
+        strictEqual(scope.document_reason, `code-blocks-changed:${DOC_PATH}`);
+      }, { extra: { [DOC_PATH]: base } });
+    });
+
+    // The writer reads a document as strict UTF-8 only: a counter in a text git
+    // decodes with replacement characters is no section it could have written,
+    // so nothing is exempt and the counter stays code.
+    it('a Known limits section in a text that is not UTF-8 exempts nothing: its counter is code', async () => {
+      await fixture(async (ctx) => {
+        writeFileSync(join(ctx.top, DOC_PATH), Buffer.concat([
+          Buffer.from(`${DOC}\n## Known limits (x`), Buffer.from([0xff]), Buffer.from(')\n\n<!-- next K-1 -->\n'),
+        ]));
+        const scope = await ctx.scope();
+        strictEqual(scope.recorded, false);
+        strictEqual(scope.document, false);
+        strictEqual(scope.reason, `code-changed:${DOC_PATH}`);
+      });
+    });
+
+    // The old side too: classifyDeliverable forwards the baseline blob's own
+    // decoding, so a counter removed from a section whose baseline text is not
+    // UTF-8 stays code, though the new text is valid UTF-8.
+    it('a counter removed from a section whose baseline text is not UTF-8 stays code', async () => {
+      await fixture(async (ctx) => {
+        write(ctx.top, DOC_PATH, `${DOC}\n## Known limits (x)\n`);
+        const scope = await ctx.scope();
+        strictEqual(scope.recorded, false);
+        strictEqual(scope.document, false);
+        strictEqual(scope.reason, `code-changed:${DOC_PATH}`);
+      }, { extra: { [DOC_PATH]: Buffer.concat([
+        Buffer.from(`${DOC}\n## Known limits (x`), Buffer.from([0xff]), Buffer.from(')\n\n<!-- next K-1 -->\n'),
+      ]) } });
+    });
+
     it('HEAD moved, a path added since the last critique, an edit after the refine record: full', async () => {
       await fixture(async (ctx) => {
         await fullThenRefine(ctx);
@@ -1466,6 +1548,93 @@ export async function reviewScopeSuite(persona) {
       const listed = '- Run this:\n\n  ```sh\n  echo safe\nrm -rf ~/work\n```\n';
       deepStrictEqual(lib.codeBlockSequence(listed), [['code_block', 'sh', 'echo safe\n'], ['code_block', '', '']]);
       deepStrictEqual(lib.codeBlockSequence(listed.slice(2)), [['code_block', 'sh', 'echo safe\nrm -rf ~/work\n']], 'without the list marker the command is in the fence');
+    });
+
+    // ADR-0063, amendment of 2026-12-13 (the Known limits counter): the counter of a
+    // closing Known limits section in the writer's form is the one HTML block
+    // read as prose, on each side for itself; everything else is as before.
+    it('a Known limits counter in the writer\'s form is no code; the same comment elsewhere and any other form are', async () => {
+      const KL = await import(pathToFileURL(P.path('scripts/lib/known-limits.mjs')).href);
+      const entry = (n) => ({ id: `K-${n}`, severity: 'MAJOR', accepted: false, statement: `Limit ${n}.`, why: 'No verdict change.', revisit: 'Later.' });
+      const BODY = 'Intro.\n\nProse.\n';
+      // The body, a blank line, then the section from line 5: heading, blank,
+      // counter at line 7, blank, three lines per entry.
+      const withSection = (counter, entries, { label = null, eol = '\n' } = {}) => `${BODY}\n${KL.renderSection({ label, counter, entries }, '\n')}`.replaceAll('\n', eol);
+      const change = (a, b, hunks) => lib.codeChange(a, b, hunks);
+      const one = withSection(2, [entry(1)]);
+      strictEqual(lib.knownLimitsCounterLine(one), 7);
+      strictEqual(lib.knownLimitsCounterLine(BODY), null, 'no section');
+      strictEqual(lib.knownLimitsCounterLine(null), null);
+      ok(lib.codeLines(one).has(7), 'read without the exemption, the counter is code');
+      strictEqual(lib.codeLines(one, { exempt: 7 }).has(7), false);
+      // First insertion: lines 4-11 added after line 3.
+      strictEqual(change(BODY, one, [{ os: 3, oc: 0, ns: 4, nc: 8 }]), null, 'first insertion');
+      // The counter advances and an entry is added.
+      const two = withSection(3, [entry(1), entry(2)]);
+      strictEqual(change(one, two, [{ os: 7, oc: 1, ns: 7, nc: 1 }, { os: 11, oc: 0, ns: 12, nc: 3 }]), null, 'counter advance');
+      strictEqual(change(BODY, withSection(2, [entry(1)], { label: '한계' }), [{ os: 3, oc: 0, ns: 4, nc: 8 }]), null, 'a localized label');
+      strictEqual(change(BODY.replaceAll('\n', '\r\n'), withSection(2, [entry(1)], { eol: '\r\n' }), [{ os: 3, oc: 0, ns: 4, nc: 8 }]), null, 'CRLF');
+      // The last entry removed: the section keeps its counter.
+      const empty = withSection(2, []);
+      strictEqual(lib.knownLimitsCounterLine(empty), 7);
+      strictEqual(change(one, empty, [{ os: 8, oc: 4, ns: 7, nc: 0 }]), null, 'an empty section keeping its counter');
+      // The same comment as prose's neighbour elsewhere stays code.
+      strictEqual(change(BODY, 'Intro.\n\n<!-- next K-2 -->\n\nProse.\n', [{ os: 2, oc: 0, ns: 3, nc: 2 }]), 'code-changed', 'the same comment outside a section');
+      strictEqual(change(one, one.replace('Intro.\n', 'Intro.\n\n<!-- next K-2 -->\n'), [{ os: 1, oc: 0, ns: 2, nc: 2 }]), 'code-changed', 'a second counter above a section in form');
+      // A section not in the writer's form exempts nothing.
+      const htmlInSection = one.replace('<!-- next K-2 -->\n', '<!-- next K-2 -->\n\n<div>x</div>\n');
+      strictEqual(lib.knownLimitsCounterLine(htmlInSection), null);
+      strictEqual(change(BODY, htmlInSection, [{ os: 3, oc: 0, ns: 4, nc: 10 }]), 'code-changed', 'another HTML block in the section');
+      const h3 = one.replace('## Known limits', '### Known limits');
+      strictEqual(lib.knownLimitsCounterLine(h3), null);
+      strictEqual(change(BODY, h3, [{ os: 3, oc: 0, ns: 4, nc: 8 }]), 'code-changed', 'a heading at another level');
+      const twice = `${BODY}\n${KL.renderSection({ label: null, counter: 2, entries: [] })}\n${KL.renderSection({ label: null, counter: 2, entries: [] })}`;
+      strictEqual(lib.knownLimitsCounterLine(twice), null);
+      strictEqual(change(BODY, twice, [{ os: 3, oc: 0, ns: 4, nc: 8 }]), 'code-changed', 'a second section');
+      // A counter changed on a side whose section is not in the form is code.
+      const brokenCounter = one.replace('<!-- next K-2 -->', '<!-- next K-2 --><script>x</script>');
+      strictEqual(change(one, brokenCounter, [{ os: 7, oc: 1, ns: 7, nc: 1 }]), 'code-changed', 'a counter line edited out of the form');
+      // A prose edit that takes the section out of the form, its counter
+      // unchanged, is judged as it was before the exemption: prose.
+      const handEdited = one.replace('  - Revisit when: Later.\n', '  - Revisit when: Later.\n  - Owner: me.\n');
+      strictEqual(lib.knownLimitsCounterLine(handEdited), null);
+      strictEqual(change(one, handEdited, [{ os: 11, oc: 0, ns: 12, nc: 1 }]), null, 'a prose edit out of the form, counter unchanged');
+      // An HTML block that changes while every changed line is prose: the
+      // sequence rule still holds with the exemption on.
+      strictEqual(change(`${BODY}\n<pre>\nx\n</pre>\n`, `${BODY}\n<pre>\ny\n</pre>\n`, []), 'code-blocks-changed');
+      // The M1 witness beside a counter insertion: dropping the list marker
+      // pulls the unchanged command into the fence while every changed line
+      // is prose, and the counter's exemption does not let that through.
+      const listed = '- Run this:\n\n  ```sh\n  echo safe\nrm -rf ~/work\n```\n';
+      const pulled = `${listed.slice(2)}\n${KL.renderSection({ label: null, counter: 1, entries: [] })}`;
+      strictEqual(lib.knownLimitsCounterLine(pulled), 10);
+      strictEqual(change(listed, pulled, [{ os: 1, oc: 1, ns: 1, nc: 1 }, { os: 6, oc: 0, ns: 7, nc: 4 }]), 'code-blocks-changed', 'a fence pulled over a command beside a counter insertion');
+      // A blank line, the one changed line beside the section's insertion,
+      // turns paragraph text into an HTML block: the sequence with each
+      // side's counter left out still differs.
+      const inline = 'Intro.\n<code>\nrm -rf ~/work\n</code>\n';
+      const split = `${inline.replace('Intro.\n', 'Intro.\n\n')}\n${KL.renderSection({ label: null, counter: 1, entries: [] })}`;
+      strictEqual(lib.knownLimitsCounterLine(split), 9);
+      strictEqual(change(inline, split, [{ os: 1, oc: 0, ns: 2, nc: 1 }, { os: 4, oc: 0, ns: 6, nc: 4 }]), 'code-blocks-changed', 'prose turned into an HTML block beside a counter insertion');
+      // Each side's eligibility is its own, in the other direction too: an old
+      // side out of the form, or not UTF-8, exempts nothing on that side.
+      strictEqual(change(brokenCounter, one, [{ os: 7, oc: 1, ns: 7, nc: 1 }]), 'code-changed', 'a counter line brought back into the form');
+      const counterless = one.replace('<!-- next K-2 -->\n\n', '');
+      strictEqual(lib.codeChange(one, counterless, [{ os: 7, oc: 2, ns: 6, nc: 0 }], { oldLossless: false }), 'code-changed', 'a counter removed from a text that is not UTF-8');
+      strictEqual(lib.codeChange(one, one.replace('<!-- next K-2 -->', 'next K-2'), [{ os: 7, oc: 1, ns: 7, nc: 1 }], { oldLossless: false }), 'code-changed', 'a counter replaced in a text that is not UTF-8');
+      // The counter deleted by hand, or replaced by prose, from a section in
+      // the form: the old side's counter is no code and the new side has
+      // none, so the change is prose (ADR-0063, amendment of 2026-12-13).
+      strictEqual(lib.knownLimitsCounterLine(counterless), null);
+      strictEqual(change(one, counterless, [{ os: 7, oc: 2, ns: 6, nc: 0 }]), null, 'a counter deleted by hand');
+      strictEqual(change(one, one.replace('<!-- next K-2 -->', 'next K-2'), [{ os: 7, oc: 1, ns: 7, nc: 1 }]), null, 'a counter replaced by prose');
+      // Reader 1 still reads a document whose counter is exempt: three tildes
+      // in the label and in an entry's field put the counter in its fence
+      // range, so a counter advance alone is code.
+      const tildes = (counter) => `${BODY}\n${KL.renderSection({ label: 'Limits ~~~', counter, entries: [{ ...entry(1), revisit: 'when ~~~ appears.' }] })}`;
+      strictEqual(lib.knownLimitsCounterLine(tildes(2)), 7);
+      ok(lib.possibleCodeLines(tildes(2)).has(7), 'reader 1 reads the counter as code');
+      strictEqual(change(tildes(2), tildes(3), [{ os: 7, oc: 1, ns: 7, nc: 1 }]), 'code-changed', 'a counter advance inside reader 1\'s fence range');
     });
 
     // The owner's shapes (M3, recurring finding): the line each changes, and
