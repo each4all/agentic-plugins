@@ -47,6 +47,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 
+import { analyzeDocument } from './known-limits.mjs';
 import { scrubGitSelectors } from './peer-snapshot.mjs';
 
 export const REVIEW_LEDGER_SCHEMA = 'review-ledger-1';
@@ -161,11 +162,34 @@ export function artifactChanges(top, base, tree) {
  * so `git gc` can prune it, and a lost file is not an absent one.
  */
 export function blobText(top, treeish, path) {
+  return blobContent(top, treeish, path)?.text ?? null;
+}
+
+const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+/**
+ * A blob's text and whether it decodes as UTF-8 without loss (`lossless`),
+ * or null when the tree holds no such path. The text is git's lossy UTF-8
+ * reading either way (blobText); the Known limits writer reads strict UTF-8
+ * only, so a lossy text is no document it could have written.
+ */
+export function blobContent(top, treeish, path) {
   const entry = git(top, ['ls-tree', '-z', '--full-tree', treeish, '--', path]);
   if (entry === '') return null;
   const m = /^[0-7]{6} blob ([0-9a-f]+)\t/.exec(entry);
   if (!m) throw new ReviewScopeError(`${treeish}:${path} is not a file`);
-  return git(top, ['cat-file', 'blob', m[1]]);
+  const bytes = execFileSync('git', ['--literal-pathspecs', '-c', 'core.hooksPath=/dev/null', '-C', top, 'cat-file', 'blob', m[1]], {
+    env: gitEnv(),
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  let lossless = true;
+  try {
+    STRICT_UTF8.decode(bytes);
+  } catch {
+    lossless = false;
+  }
+  return { text: bytes.toString('utf8'), lossless };
 }
 
 /** The -U0 hunks of one path between two tree-ishes: `{ os, oc, ns, nc }`. */
@@ -210,17 +234,52 @@ const CODE_NODE_TYPES = new Set(['code_block', 'html_block']);
  * at a bare CR, which git does not, so its line numbers would not be git's: a
  * text holding one is read as one code block, the whole text.
  */
-export function codeBlockRanges(text) {
+export function codeBlockRanges(text, { exempt = null } = {}) {
   const ranges = [];
   if (text === null || text === '') return ranges;
   if (/\r(?!\n)/.test(text)) return [{ start: 1, end: Math.max(1, lines(text).length) }];
   const walker = parseCommonMark(text).walker();
   for (let event = walker.next(); event !== null; event = walker.next()) {
-    if (!event.entering || !CODE_NODE_TYPES.has(event.node.type)) continue;
+    if (!event.entering || !CODE_NODE_TYPES.has(event.node.type) || isExempt(event.node, exempt)) continue;
     const [[start], [end]] = event.node.sourcepos;
     ranges.push({ start, end });
   }
   return ranges;
+}
+
+/**
+ * ADR-0063, amendment of 2026-12-13 (the Known limits counter) — the line of the
+ * counter (`<!-- next K-<n> -->`) of a document's closing Known limits
+ * section, when lib/known-limits.mjs reads that section in the writer's own
+ * form, else null. That one HTML block is the writer's bookkeeping, not code:
+ * read as code, it made every critique after a limits write classify the
+ * document as code and move its review ledger aside. Only the node at this
+ * line, a one-line HTML block, is exempt (`isExempt`); a section in any other
+ * form (a refusal of analyzeDocument, whatever its cause), the same comment
+ * anywhere else, and every other HTML block stay code. Reader 1 is not
+ * consulted here and reads the text as it always does.
+ */
+export function knownLimitsCounterLine(text) {
+  if (typeof text !== 'string' || text === '') return null;
+  // No counter, no section in the writer's form: the parse is skipped.
+  if (!text.includes('<!-- next K-')) return null;
+  let shape;
+  try {
+    shape = analyzeDocument(text);
+  } catch {
+    return null;
+  }
+  if (shape.section === null) return null;
+  // The heading's line, then a blank line, then the counter (renderSection).
+  return text.slice(0, shape.section.start).split('\n').length + 2;
+}
+
+// Whether a CommonMark node is the exempt counter: the one-line HTML block at
+// `exempt`, the line knownLimitsCounterLine found in the same text.
+function isExempt(node, exempt) {
+  if (exempt === null || exempt === undefined || node.type !== 'html_block') return false;
+  const [[start], [end]] = node.sourcepos;
+  return start === exempt && end === exempt;
 }
 
 /**
@@ -231,21 +290,21 @@ export function codeBlockRanges(text) {
  * pulls an unindented command into the fence below it), and such a change is
  * code (the owner's ruling on M1, 2026-10-15).
  */
-export function codeBlockSequence(text) {
+export function codeBlockSequence(text, { exempt = null } = {}) {
   const blocks = [];
   if (text === null || text === '') return blocks;
   const walker = parseCommonMark(text).walker();
   for (let event = walker.next(); event !== null; event = walker.next()) {
-    if (!event.entering || !CODE_NODE_TYPES.has(event.node.type)) continue;
+    if (!event.entering || !CODE_NODE_TYPES.has(event.node.type) || isExempt(event.node, exempt)) continue;
     blocks.push([event.node.type, event.node.info ?? '', event.node.literal ?? '']);
   }
   return blocks;
 }
 
 /** Reader 2: every line a CommonMark code block or HTML block spans. */
-export function commonmarkCodeLines(text) {
+export function commonmarkCodeLines(text, { exempt = null } = {}) {
   const code = new Set();
-  for (const { start, end } of codeBlockRanges(text)) for (let n = start; n <= end; n++) code.add(n);
+  for (const { start, end } of codeBlockRanges(text, { exempt })) for (let n = start; n <= end; n++) code.add(n);
   return code;
 }
 
@@ -323,9 +382,9 @@ export function possibleCodeLines(text) {
  * which reader 1 cannot without pairing; reader 1 covers what CommonMark
  * reads as text but an agent may run. A line either calls code is code.
  */
-export function codeLines(text) {
+export function codeLines(text, { exempt = null } = {}) {
   const code = possibleCodeLines(text);
-  for (const n of commonmarkCodeLines(text)) code.add(n);
+  for (const n of commonmarkCodeLines(text, { exempt })) code.add(n);
   return code;
 }
 
@@ -386,17 +445,44 @@ export function classifyDeliverable(top, base, tree, changes) {
     if (!REGULAR_FILE_MODES.has(c.oldMode) || !REGULAR_FILE_MODES.has(c.newMode)) return { document: false, reason: `not-a-regular-file:${c.path}` };
     const found = hunks(top, base, tree, c.path);
     if (found.length === 0) return { document: false, reason: `no-text-change:${c.path}` };
-    const oldText = blobText(top, base, c.path);
-    const newText = blobText(top, tree, c.path);
-    const before = codeLines(oldText);
-    const after = codeLines(newText);
-    for (const h of found) {
-      for (let n = h.os; n < h.os + h.oc; n++) if (before.has(n)) return { document: false, reason: `code-changed:${c.path}` };
-      for (let n = h.ns; n < h.ns + h.nc; n++) if (after.has(n)) return { document: false, reason: `code-changed:${c.path}` };
-    }
-    if (JSON.stringify(codeBlockSequence(oldText)) !== JSON.stringify(codeBlockSequence(newText))) return { document: false, reason: `code-blocks-changed:${c.path}` };
+    const before = blobContent(top, base, c.path);
+    const after = blobContent(top, tree, c.path);
+    const code = codeChange(before?.text ?? null, after?.text ?? null, found, {
+      oldLossless: before?.lossless ?? true, newLossless: after?.lossless ?? true,
+    });
+    if (code !== null) return { document: false, reason: `${code}:${c.path}` };
   }
   return { document: true, reason: 'document' };
+}
+
+/**
+ * Whether a change of one Markdown text, its -U0 `hunks`, changes code:
+ * `code-changed` when a changed line on either side is or may be code,
+ * `code-blocks-changed` when the sequence of code and HTML blocks differs,
+ * else null. Each side's Known limits counter is exempt only when that side's
+ * section is in the writer's form (knownLimitsCounterLine) and whose text
+ * decoded as UTF-8 without loss (`oldLossless`, `newLossless`: the writer
+ * reads strict UTF-8 only). The sequences are equal when they are equal as
+ * read before that exemption existed, or with each side's own counter left
+ * out: a hand edit that takes a section out of the form, its counter
+ * unchanged, is judged as it was before.
+ */
+export function codeChange(oldText, newText, hunks, { oldLossless = true, newLossless = true } = {}) {
+  const oldCounter = oldLossless ? knownLimitsCounterLine(oldText) : null;
+  const newCounter = newLossless ? knownLimitsCounterLine(newText) : null;
+  const before = codeLines(oldText, { exempt: oldCounter });
+  const after = codeLines(newText, { exempt: newCounter });
+  for (const h of hunks) {
+    for (let n = h.os; n < h.os + h.oc; n++) if (before.has(n)) return 'code-changed';
+    for (let n = h.ns; n < h.ns + h.nc; n++) if (after.has(n)) return 'code-changed';
+  }
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  // With no counter exempt on either side the second reading is the first.
+  const sequenceKept = same(codeBlockSequence(oldText), codeBlockSequence(newText))
+    || ((oldCounter !== null || newCounter !== null)
+      && same(codeBlockSequence(oldText, { exempt: oldCounter }), codeBlockSequence(newText, { exempt: newCounter })));
+  if (!sequenceKept) return 'code-blocks-changed';
+  return null;
 }
 
 /**
