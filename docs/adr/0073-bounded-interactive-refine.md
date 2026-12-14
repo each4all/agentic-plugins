@@ -285,7 +285,35 @@ decision step resolves it with one of three exits:
   below; or to closing the workflow. An incomplete refine run is not
   committable by default: the commit surface refuses a workflow whose last
   refine run ended incomplete until a later refine run completes, or the
-  owner says otherwise in a decision recorded on the workflow.
+  owner says otherwise in a decision recorded on the workflow. The surface
+  judges the last refine run that ended. It refuses too while any refine run
+  has a pass open (its edits unreviewed, or its batch pending), whatever run
+  ended before it, and no decision of the owner's lifts that; it refuses as
+  well when the record of runs, the owner's decision or the code limits
+  record cannot be read. While a commit it admitted is in progress, no
+  refine run or pass opens, no run ends and no limit is written; that is
+  read from the workflow's phase, so it holds only while nothing else
+  rewrites the phase during the commit. A refine's resume or a verb's
+  finish run in another process on the same workflow moves it on, after
+  which a pass can open whose edits the commit takes unreviewed, or a limit
+  be written that its body does not list: two processes on one workflow at
+  once, which the interactive flow does not do, a known limit of this
+  decision. It refuses a new commit only, never a recovery
+  of commits already made or a close without one: so commits made by hand
+  with the workflow's trailer after an incomplete run are recovered, and
+  their bodies list no limits, a known limit of this decision. A workflow
+  file that cannot be read (a record's key given twice among them) is no
+  hold: nothing reads it, a recovery included, until it is repaired. It
+  refuses before the commit's first write, under the workflow's lock; a
+  refusal commits and stages nothing and leaves the workflow as it was,
+  though the review comparison before it may add unreachable objects to
+  git's store and, given a landing branch, fetch it (its remote-tracking
+  ref and `FETCH_HEAD`). The owner's decision is a record bound to the incomplete run
+  and its end time, written with a note in the workflow body by the owner
+  alone, and refused under an autopilot run; an autopilot run that meets
+  the refusal stops for the owner.
+  *Amended 2026-12-13 (what the commit surface judges, and the owner's
+  decision): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-13--the-code-limits-record-and-the-commit-hold-s6).*
 
 After the final pass settles, refine judges again. When the completion
 predicate holds, with the deferrable findings written to Known limits, the
@@ -485,7 +513,16 @@ the verdict: it is fixed, not deferred.
    the Stop hook does not archive it before `/engineer:commit`, which needs
    an active workflow, reads the record. A pull request opened by hand
    carries the list only when its author copies the commit body, a known
-   limit of this decision.
+   limit of this decision. The record is a workflow record of its own, apart
+   from the critique outcome, bounded at 64 entries and 24 KiB and rendered
+   in full; an entry keeps its id once given, and a removed one is not
+   reused. Its section in the commit body has its own heading, `Known limits
+   deferred at the refine cap (ADR-0073):`, after the critique cap's and
+   never merged with it by finding id. An entry the owner accepts at the gate
+   is recorded by the gate's clear in its own write. A record this reader
+   cannot read refuses the commit and keeps the workflow open.
+   *Amended 2026-12-13 (the record, its bounds and its heading):
+   [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-13--the-code-limits-record-and-the-commit-hold-s6).*
 3. **Designer post-code revisions**: the designer has no commit surface. Its
    limits go to the refine note's `### Known limits (deferred)` and to the
    handoff text the owner carries to whoever commits the code.
@@ -761,6 +798,16 @@ autopilot the ceremony passes automatically, as today (ADR-0063 D4).
    different versions over one state directory may meet a gate its older
    reader rejects; the release notes say so, and a pending `refine-cap` is
    cleared before a downgrade.
+   The same holds for the code limits record and the commit hold (Decision
+   5 item 2, Decision 3 exit (c)): a release that does not know them
+   carries the records unread, so its Phase 7 driver commits a held
+   workflow and drops the limits from the body. The release that adds the
+   readers wires no writer into a runbook; it is installed on both hosts
+   before any later release wires one (the refine runbook's limits write
+   and note, the gate clears' accepted entries), and that later release
+   requires, as its minimum engineer version, the one carrying the readers.
+   *Amended 2026-12-13 (the readers of the code limits record and the
+   commit hold first): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-13--the-code-limits-record-and-the-commit-hold-s6).*
 
 ### 8. Scope
 
@@ -801,13 +848,8 @@ implements this decision:
 
 These are mechanics; the invariants above bind them.
 
-- The structured record of code limits: an extension of the critique outcome's
-  `deferred_at_cap` or a sibling record, and the commit body heading it uses.
 - The gate's clear flags (for example a grant of the final pass) and their
   validation, and how the clear of exit (c) moves the lifecycle's position.
-- How the commit surface (the Phase 7 driver and `/engineer:commit`) reads
-  that the last refine run ended incomplete, and the form of the owner's
-  decision that lets it commit anyway.
 - How the refine phase of `/<persona>:start` reaches the ledger carry and the
   batch confirmation, since `refine-scope-record` reaches `commands/refine.md`
   only.
@@ -896,5 +938,7 @@ The records behind this decision, in [the history file](history/0073-bounded-int
 - 2026-12-12, amendment: [the third critique of the Known limits write (S4)](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-third-critique-of-the-known-limits-write-s4)
 - 2026-12-12, amendment: [the fourth critique of the Known limits write (S4)](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-fourth-critique-of-the-known-limits-write-s4)
 - 2026-12-12, amendment: [the fifth critique of the Known limits write (S4)](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-fifth-critique-of-the-known-limits-write-s4)
+- 2026-12-12, amendment: [the sixth critique of the Known limits write (S4)](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-sixth-critique-of-the-known-limits-write-s4)
 - 2026-12-13, observation: [the Known limits counter and the review ledger (S4b)](history/0073-bounded-interactive-refine.md#observation-2026-12-13--the-known-limits-counter-and-the-review-ledger-s4b)
 - 2026-12-13, amendment: [the refine-cap limit in the review ledger (S5)](history/0073-bounded-interactive-refine.md#amendment-2026-12-13--the-refine-cap-limit-in-the-review-ledger-s5)
+- 2026-12-13, amendment: [the code limits record and the commit hold (S6)](history/0073-bounded-interactive-refine.md#amendment-2026-12-13--the-code-limits-record-and-the-commit-hold-s6)

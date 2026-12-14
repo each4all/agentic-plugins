@@ -1,4 +1,6 @@
-First read the plan; it writes nothing:
+First read the plan; it commits and stages nothing and leaves the workflow
+as it was, though its review comparison may fetch the landing branch (its
+remote-tracking ref and `FETCH_HEAD`) and add unreachable objects:
 
 ```bash
 ROOT_OVERRIDE="$(printenv {{root_env}} || true)"
@@ -149,7 +151,15 @@ review-accept` and `review-binding-accept` are the owner's, and refused under
 autopilot) and never reruns the review; report
 the attempt and its outcome the refusal names in the step's report, with
 `outcome` `needs_owner` and `awaiting_owner` null (the gate is the driver's to
-report, and never stored), and stop.
+report, and never stored), and stop. A refusal with exit 12 (`refine-held`)
+says the workflow's last refine run ended incomplete, a refine run has a
+pass open, or a record the hold reads cannot be read (ADR-0073 Decision 3,
+exit (c)), and nothing was committed or staged and the workflow was not
+written: the step never decides it (`state.mjs
+refine-commit-allow` is the owner's, and refused under autopilot) and never
+starts a refine run to clear it; report the run the refusal names in the
+step's report, with `outcome` `needs_owner` and `awaiting_owner` null, and
+stop.
 Never push or open a pull request afterwards: waiting
 for the landing is the owner's routine step, which the driver reads from
 state, and it is not an owner gate.

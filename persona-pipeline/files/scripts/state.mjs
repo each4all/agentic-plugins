@@ -129,6 +129,7 @@ import {
   completedSynthesis,
   decideBatch,
   decodeRefineRuns,
+  decodeRefineRunsStrict,
   endRun as endRefineRun,
   finishRollback,
   isBatchRowId,
@@ -142,7 +143,23 @@ import {
   rollbackSteps,
   settlePass as settleRefinePass,
   startRun as startRefineRun,
+  REFINE_COMMIT_OVERRIDE_KEY,
+  applyRefineCommitOverride,
+  isRefineRunId,
+  refineCommitHold,
 } from './lib/refine-runs.mjs';
+import {
+  CODE_LIMITS_KEY,
+  CodeLimitsError,
+  activeCodeLimits,
+  applyCodeLimitsWrite,
+  checkCodeLimitsRequest,
+  parseCodeLimitsRequest,
+  codeLimitLines,
+  decodeCodeLimits,
+  REFINE_LIMITS_HEADING,
+  renderCodeLimitsNote,
+} from './lib/code-limits.mjs';
 import {
   KNOWN_LIMITS_KEY,
   KnownLimitsError,
@@ -3428,6 +3445,13 @@ function frontmatterKeyOrder() {
   // reason (lib/known-limits.mjs). Text here, decoded on demand: one this
   // reader cannot use is never overwritten, and the workflow stays readable.
   order.push(KNOWN_LIMITS_KEY);
+  // ADR-0073 Decision 5, item 2 and Decision 3, exit (c) (implementation note
+  // of 2026-12-13) — the engineer's code limits record and the owner's
+  // decision to commit after an incomplete refine run: JSON documents in
+  // double-quoted scalars, last of all, for the same carrier reason
+  // (lib/code-limits.mjs, lib/refine-runs.mjs). commit_surface's alone: the
+  // founder and the designer carry them unread.
+  if (capabilityOn('commit_surface')) order.push(CODE_LIMITS_KEY, REFINE_COMMIT_OVERRIDE_KEY);
   keyOrderCache = Object.freeze(order);
   return keyOrderCache;
 }
@@ -3881,6 +3905,12 @@ export function parseWorkflowFile(text, { validate = true } = {}) {
     if (CONTINUATION_KEY_SET.has(key) && Object.hasOwn(fm, key)) {
       throw new Error(`Frontmatter key ${key} appears twice (ADR-0074 Decision 7, item 2)`);
     }
+    // ADR-0073 Decision 3 (implementation note of 2026-12-13) — so is a
+    // record the commit hold reads: a second refine-run record, code limits
+    // record or commit override would hide the first (an incomplete run).
+    if (HOLD_RECORD_KEYS.has(key) && Object.hasOwn(fm, key)) {
+      throw new Error(`Frontmatter key ${key} appears twice (ADR-0073 Decision 3)`);
+    }
     fm[key] = parseScalar(rest);
     i += 1;
   }
@@ -4137,6 +4167,7 @@ function validateSchema14Fields(fm) {
 // still read. A document is text here; a malformed or newer one projects
 // unreadable (lib/continuation-records.mjs) and the workflow still reads.
 const CONTINUATION_KEY_SET = new Set(PERSONA_CONTINUATION_KEYS);
+const HOLD_RECORD_KEYS = new Set([REFINE_RUNS_KEY, CODE_LIMITS_KEY, REFINE_COMMIT_OVERRIDE_KEY]);
 function validateContinuationFields(fm) {
   if (NEXT_STEP_SESSION_KEY in fm) validateNextStepSession(fm[NEXT_STEP_SESSION_KEY]);
   if (REVISION_KEY in fm) validateRevision(fm[REVISION_KEY]);
@@ -5042,6 +5073,12 @@ export async function appendPhase({
   // finish-verb's: the checkout the critique's known limits are judged in
   // (assertCapFindings, ADR-0073 Decision 5 item 1).
   knownLimitsRepoRoot,
+  // ADR-0073 Decision 3, exit (c) (implementation note of 2026-12-13) — the
+  // autopilot commit's staging-set gate, its first write: a new commit's
+  // admission (refineCommitAdmission) judged again under this write's lock,
+  // so a hold recorded after the early check refuses it (RefineHeldError),
+  // writing nothing.
+  admitRefine = false,
   // The step's environment: under an autopilot run, every write of a
   // workflow is held to the attempt mark (withFileLock, ADR-0068 Decision 5).
   env = process.env,
@@ -5086,6 +5123,10 @@ export async function appendPhase({
     const text = await readFile(workflowPath, 'utf8');
     const { frontmatter, body } = parseWorkflowFile(text);
     assertFirstWriteBasis(frontmatter, body, expected, workflowPath);
+    if (admitRefine) {
+      const refusal = refineCommitAdmission(frontmatter, { workflowPath });
+      if (refusal !== null) throw new RefineHeldError(refusal);
+    }
     if (requireOpen && frontmatter.terminal_marker === true && lifecycleEnded(frontmatter)) {
       throw new Error(
         `append: this workflow's lifecycle has ended (terminal_marker is set, current_phase ` +
@@ -6788,6 +6829,11 @@ export async function setTerminal({
   // when it does, the write records the next step and leaves the workflow
   // open, and no terminal handoff is emitted.
   holdAware = false,
+  // ADR-0073 Decision 5, item 2 (implementation note of 2026-12-13) —
+  // finish-verb's too: decide, holding the lock, whether a standalone refine
+  // that completes with known limits keeps its workflow open for the commit
+  // (limitsKeepOpenOf), as a hold does.
+  limitsAware = false,
   // ADR-0068 Decision 2 (N4) — the command's operation directory: this
   // write, the command's last, closes the operation it names.
   operationDir,
@@ -6846,8 +6892,10 @@ export async function setTerminal({
     const closeReasonRead = readCloseReason ? freshCloseReason(frontmatter, body) : undefined;
     const nowIso = isoUtc(now);
     operation.inLock(frontmatter);
+    const limitsHeld = limitsAware ? limitsKeepOpenOf(frontmatter, nextStep) : null;
     const held = holdAware ? holdKeepsOpenOf(workflowPath, frontmatter) : null;
-    if (held === null) {
+    const keptOpen = held ?? limitsHeld;
+    if (keptOpen === null) {
       frontmatter.current_phase = terminalPhase;
       frontmatter.terminal_marker = terminalMarker;
     } else if (frontmatter.terminal_marker === true) {
@@ -6870,7 +6918,7 @@ export async function setTerminal({
     // itself is built in the final serialization (workflowText).
     const detail = await nextStepDetailFlags(frontmatter, detailPlan, { host, checkout: adviceCheckout, now });
     await writeWorkflow(workflowPath, frontmatter, body, ownership, { nextStep: nextStepWrite !== null, detail });
-    return { frontmatter, workflowPath, held, basisChecked: expected !== null, closeReason: closeReasonRead };
+    return { frontmatter, workflowPath, held: keptOpen, basisChecked: expected !== null, closeReason: closeReasonRead };
   }, { env, host, writer: writerOf(operation) }));
   // ADR-0031 amendment (decisions 1, 2, 3, 6) / ADR-0043 §2 — fire the
   // activation sidecar AFTER the terminal mutation succeeded AND the file lock
@@ -7489,6 +7537,18 @@ export async function writeRefineRun({
     const listed = review.doc?.attempts ?? [];
     const unusable = (what) => new RefineRunError(`the review attempts cannot be read (${review.diagnostic}): ${what}; nothing was written`, 'review-unreadable');
     const raw = frontmatter[REFINE_RUNS_KEY];
+    // ADR-0073 Decision 3, exit (c) (implementation note of 2026-12-13) — a
+    // commit admitted under its lock (beginCommit set phase-7-commit) is not
+    // raced by a new refine run or pass, whose edits would land unreviewed,
+    // nor by a run's end, which would complete limits the commit's body no
+    // longer reads. A refine after a commit that failed begins with its
+    // Phase 0 write, which moves the phase on.
+    if ((action === 'start' || action === 'pass-open') && frontmatter.current_phase === 'phase-7-commit') {
+      throw new RefineRunError(`a commit of this workflow is in progress (current_phase phase-7-commit): a refine run or pass opens after it ends, or after a refine's Phase 0; nothing was written`, 'commit-in-progress');
+    }
+    if (action === 'end' && frontmatter.current_phase === 'phase-7-commit') {
+      throw new RefineRunError(`a commit of this workflow is in progress (current_phase phase-7-commit): the refine run ends after it ends, or after a refine's Phase 0; nothing was written`, 'commit-in-progress');
+    }
     let out;
     try {
       if (action === 'start') {
@@ -7591,8 +7651,11 @@ export async function writeRefineBatch({
     const raw = frontmatter[REFINE_RUNS_KEY];
     const fail = (message, code) => new RefineRunError(message, code);
     // The open pass's batch as recorded (its baseline decides what is
-    // captured); a record this reader cannot use is refused by the edit below.
-    const decoded = decodeRefineRuns(raw);
+    // captured). A record this reader cannot use, or one that is not its
+    // encoder's text, is refused here, before any file is touched (a resumed
+    // rollback writes the checkout before its record's edit).
+    const decoded = decodeRefineRunsStrict(raw);
+    if (decoded.state === 'unreadable') throw fail(`the refine-run record cannot be read (${decoded.diagnostic}); nothing was written`, 'unreadable');
     const lastRun = decoded.doc?.runs.at(-1);
     const namedPass = lastRun?.state === 'open' ? lastRun.passes.find((p) => p.id === passId) : undefined;
     const batch = namedPass?.batch;
@@ -8057,6 +8120,10 @@ const KNOWN_LIMITS_PREFLIGHT_ROOM = 1024;
 // line end after the closing `---`.
 function assertKnownLimitsBound(frontmatter, room = 0) {
   const fm = structuredClone(frontmatter);
+  // structuredClone drops Symbol keys: the keys a later release added, which
+  // the write carries back, are measured too (ADR-0073, implementation note
+  // of 2026-12-13).
+  if (frontmatter[FORWARD_COMPAT_UNKNOWNS] !== undefined) fm[FORWARD_COMPAT_UNKNOWNS] = structuredClone(frontmatter[FORWARD_COMPAT_UNKNOWNS]);
   stampHandoff(fm);
   const bytes = Buffer.byteLength(serializeFrontmatter(fm), 'utf8') + 1;
   const bound = FRONTMATTER_READ_MAX_BYTES - DOCUMENT_MAX_BYTES - room;
@@ -8205,6 +8272,13 @@ async function reviewLedgerOrNull(workflowPath, frontmatter) {
 async function writeKnownLimitsHeld(ownership, { workflowPath, repoRoot, path = null, req = null, requestSha = null, now = new Date(), hooks = {}, opId: givenOpId = null, guard = null, limitRemoval = null }) {
   {
     const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+    // The run a write is bound to is read before any document is touched: a
+    // record that is not its encoder's text is no "no run", so the write
+    // would be bound to none (only an absent record is).
+    const runRecord = decodeRefineRunsStrict(frontmatter[REFINE_RUNS_KEY]);
+    if (runRecord.state !== 'ok' && runRecord.state !== 'absent') {
+      throw new Error(`known-limits-write: the refine-run record cannot be read (${runRecord.diagnostic}), so the run this write is bound to is unknown; nothing was written`);
+    }
     const decoded = decodeKnownLimits(frontmatter[KNOWN_LIMITS_KEY]);
     if (decoded.state !== 'ok' && decoded.state !== 'absent') {
       throw new Error(`known-limits-write: the known-limits record cannot be read (${decoded.diagnostic}), and is never overwritten; nothing was written`);
@@ -8422,7 +8496,9 @@ async function writeKnownLimitsHeld(ownership, { workflowPath, repoRoot, path = 
       if (problem !== null) throw stop(`decision ${limitDecision} no longer stands (${problem})`);
     }
     // The refine run the write is made in: the open one, when there is one.
-    const runs = decodeRefineRuns(frontmatter[REFINE_RUNS_KEY]);
+    // Read as the commit's admission reads it (only the encoder's text);
+    // one that cannot be read was refused above.
+    const runs = runRecord;
     const lastRun = runs.state === 'ok' ? runs.doc.runs.at(-1) : undefined;
     const run = lastRun?.state === 'open' ? lastRun.id : null;
     const opId = givenOpId ?? newKnownLimitsOpId(nowIso, randomBytes(3).toString('hex'));
@@ -9139,6 +9215,196 @@ export async function readKnownLimits({ workflowPath, repoRoot = undefined, path
   }
 }
 
+// ---------------------------------------------------------------------------
+// ADR-0073 Decision 5, item 2 and Decision 3, exit (c) (implementation note
+// of 2026-12-13) — the engineer's code limits record (lib/code-limits.mjs)
+// and the commit hold (lib/refine-runs.mjs refineCommitHold). Engineer's
+// alone (commit_surface): the founder writes its limits to the document's
+// section, the designer to its note and handoff text.
+
+// The run a code limits write is made in: the workflow's latest refine run,
+// open, the one `runId` names (D5.4: limits are written before the clear that
+// makes the run's completion runnable).
+function codeLimitsRun(frontmatter, runId) {
+  const runs = decodeRefineRunsStrict(frontmatter[REFINE_RUNS_KEY]);
+  if (runs.state !== 'ok') throw new Error(`the refine-run record ${runs.state === 'absent' ? 'is absent: start a refine run first' : `cannot be read (${runs.diagnostic})`}; nothing was written`);
+  const last = runs.doc.runs.at(-1);
+  if (last?.id !== runId) throw new Error(`refine run ${runId} is not the workflow's latest refine run${last ? ` (${last.id} is)` : ''}; nothing was written`);
+  if (last.state !== 'open') throw new Error(`refine run ${runId} ended ${last.state}: its limits are written while it is open, before the clear that completes it (ADR-0073 Decision 5, item 4); nothing was written`);
+}
+
+// The frontmatter with `raw` as the code limits record, held to the bound an
+// entry brief reads (assertKnownLimitsBound's), or a refusal.
+function withCodeLimits(frontmatter, raw, nowIso) {
+  const fm = { ...frontmatter, [CODE_LIMITS_KEY]: raw, updated_at: nowIso };
+  try {
+    assertKnownLimitsBound({ ...fm, [REVISION_KEY]: projectRevision(frontmatter) + 1 }, KNOWN_LIMITS_PREFLIGHT_ROOM);
+  } catch (err) {
+    if (err instanceof KnownLimitsBoundError) throw new Error(`code-limits-write: ${err.message.replace('known-limits', 'code limits')}; nothing was written`);
+    throw err;
+  }
+  return fm;
+}
+
+/**
+ * ADR-0073 Decision 5, item 2 — one write of the code limits record: deferred
+ * entries upserted by their finding key, ids removed, in the refine run
+ * `runId`, the workflow's latest and open. An accepted entry is never written
+ * here: only the clear of the gate that accepted it writes one, in its own
+ * write (lib/code-limits.mjs applyCodeLimitsWrite with `acceptedBy`). The
+ * same request again changes nothing. A record this reader cannot use is
+ * never overwritten. Under an autopilot run it is inert, on either host.
+ */
+export async function writeCodeLimits({ workflowPath, runId, request, env = process.env, now = new Date() }) {
+  requireCapability('commit_surface', 'code-limits-write');
+  if (isAutopilotRun(env)) {
+    return { inert: true, reason: `an autopilot run (AGENTIC_AUTOPILOT=${env.AGENTIC_AUTOPILOT}): known limits are written at refine's interactive budget (ADR-0073 Decisions 1 and 5); nothing was written` };
+  }
+  if (!isRefineRunId(runId)) throw new Error(`code-limits-write: ${JSON.stringify(runId)} is not a refine-run id; nothing was written`);
+  try {
+    checkCodeLimitsRequest(request);
+  } catch (err) {
+    if (err instanceof CodeLimitsError) throw new Error(`code-limits-write: ${err.message}; nothing was written`);
+    throw err;
+  }
+  return withFileLock(workflowPath, async (ownership) => {
+    const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+    // A commit admitted under its lock lists the limits it read then: one
+    // written while it runs would be in the record but not in its body.
+    if (frontmatter.current_phase === 'phase-7-commit') {
+      throw new Error('code-limits-write: a commit of this workflow is in progress (current_phase phase-7-commit): its body lists the limits it was admitted with, so a limit is written after it ends, or after a refine\'s Phase 0; nothing was written');
+    }
+    try {
+      codeLimitsRun(frontmatter, runId);
+    } catch (err) {
+      throw new Error(`code-limits-write: ${err.message}`);
+    }
+    const nowIso = isoUtc(now);
+    let out;
+    try {
+      out = applyCodeLimitsWrite(frontmatter[CODE_LIMITS_KEY], request, { origin: { kind: 'refine-run', run: runId }, now: nowIso });
+    } catch (err) {
+      if (err instanceof CodeLimitsError) throw new Error(`code-limits-write: ${err.message}${/nothing was written/.test(err.message) ? '' : '; nothing was written'}`);
+      throw err;
+    }
+    if (out.changed) await writeWorkflow(workflowPath, withCodeLimits(frontmatter, out.raw, nowIso), body, ownership);
+    return { changed: out.changed, issued: out.issued, removed: out.removed, entries: out.entries.map((e) => e.id) };
+  }, { env, writer: LANE_WRITERS.plain });
+}
+
+// The reply's own version: a reader that does not know it reads the reply as
+// unknown (the landing pull request helper, orchestrator S7).
+export const CODE_LIMITS_REPLY_VERSION = 1;
+
+/**
+ * Read-only: the code limits record as a reader sees it, on an active or an
+ * archived workflow. `{v, state, record_v, entries, diagnostic}`; `entries`
+ * is null when the record cannot be read (later-version, unreadable), never
+ * an empty list.
+ */
+export async function readCodeLimits({ workflowPath }) {
+  requireCapability('commit_surface', 'code-limits');
+  const { frontmatter } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+  const decoded = decodeCodeLimits(frontmatter[CODE_LIMITS_KEY]);
+  return {
+    v: CODE_LIMITS_REPLY_VERSION,
+    state: decoded.state,
+    record_v: decoded.state === 'ok' ? decoded.doc.v : null,
+    entries: activeCodeLimits(decoded),
+    diagnostic: decoded.diagnostic,
+  };
+}
+
+/**
+ * Whether the commit surface admits a new commit of this workflow (ADR-0073
+ * Decision 3, exit (c), and Decision 5, item 2): null, or the refusal
+ * `{reason: 'refine-held', hold, limits, message}`. A commit is held while
+ * the last ended refine run ended incomplete without the owner's decision
+ * for it (or with one while a later run has a pass open), and while either
+ * record cannot be read: the code limits record (its limits would be dropped
+ * from the commit body) or the refine-run record or the override (a hidden
+ * incomplete run). Read in the commit's checks and again under its first
+ * write's lock (beginCommit).
+ */
+export function refineCommitAdmission(frontmatter, { workflowPath = '<workflow>' } = {}) {
+  if (!capabilityOn('commit_surface')) return null;
+  const hold = refineCommitHold(frontmatter[REFINE_RUNS_KEY], frontmatter[REFINE_COMMIT_OVERRIDE_KEY]);
+  const limits = decodeCodeLimits(frontmatter[CODE_LIMITS_KEY]);
+  const limitsUnknown = limits.state !== 'ok' && limits.state !== 'absent';
+  if (hold === null && !limitsUnknown) return null;
+  const word = /^[A-Za-z0-9._/~+-]+$/.test(workflowPath) ? workflowPath : `'${workflowPath.replaceAll("'", "'\\''")}'`;
+  let message;
+  if (hold?.state === 'held' && hold.reason === 'pass-open') {
+    message = `refine run ${hold.run} has pass ${hold.open_pass} open (its edits not yet reviewed, or its batch pending): settle that pass with its re-critique, or roll its batch back, before committing; no decision of the owner's lifts this hold (ADR-0073 Decision 3)`;
+    if (hold.incomplete) {
+      message += `; refine run ${hold.incomplete.run} ended incomplete at ${hold.incomplete.ended_at} before it, which still holds the commit once the pass is settled, until a later refine run completes or the owner decides to commit anyway: ` +
+        `\`state.mjs refine-commit-allow --workflow-path ${word} --run-id ${hold.incomplete.run} --note-file <the owner's reason>\``;
+    }
+  } else if (hold?.state === 'held') {
+    message = `refine run ${hold.run} ended incomplete at ${hold.ended_at}: the commit is held until a later refine run completes (${commandPrefix()}critique, then ${commandPrefix()}refine), or the owner decides to commit anyway: ` +
+      `\`state.mjs refine-commit-allow --workflow-path ${word} --run-id ${hold.run} --note-file <the owner's reason>\` (ADR-0073 Decision 3, exit (c))`;
+  } else if (hold?.state === 'unknown') {
+    message = `a record the hold reads cannot be read (${hold.diagnostic}), so whether a refine run holds the commit is unknown, and it is held (ADR-0073 Decision 3); repair the record or upgrade the engineer plugin to the release that wrote it; no decision of the owner's lifts this hold`;
+  } else {
+    message = `the code limits record cannot be read (${limits.diagnostic}): the commit would drop its known limits from the body, so it is held (ADR-0073 Decision 5, item 2); repair the record or upgrade the engineer plugin to the release that wrote it; no decision of the owner's lifts this hold`;
+  }
+  // Both at once: the way on from the run's hold leaves this one standing.
+  if (hold !== null && limitsUnknown) {
+    message += `; the code limits record cannot be read too (${limits.diagnostic}): the owner's decision does not lift that; repair the record or upgrade the engineer plugin to the release that wrote it (ADR-0073 Decision 5, item 2)`;
+  }
+  return {
+    reason: 'refine-held',
+    hold,
+    limits: { state: limits.state, diagnostic: limits.diagnostic },
+    message,
+  };
+}
+
+/** Thrown by beginCommit when the commit is held under its lock: nothing was written. */
+export class RefineHeldError extends Error {
+  constructor(refusal) {
+    super(refusal.message);
+    this.name = 'RefineHeldError';
+    this.refusal = refusal;
+  }
+}
+
+/**
+ * ADR-0073 Decision 3, exit (c) — the owner's decision to commit after the
+ * incomplete refine run `runId`, which must be the workflow's last ended run
+ * and have ended incomplete: `refine_commit_override`, bound to the run and
+ * the time it ended, and a note in the body with the owner's reason, in one
+ * write. A later run that ends makes it stale. Only the owner decides: under
+ * an autopilot run it is refused, on either host.
+ */
+export async function allowRefineCommit({ workflowPath, runId, note, host = 'claude', env = process.env, now = new Date() }) {
+  requireCapability('commit_surface', 'refine-commit-allow');
+  if (isAutopilotRun(env)) {
+    throw new Error(`refine-commit-allow: refused under an autopilot run (AGENTIC_AUTOPILOT=${env.AGENTIC_AUTOPILOT}); only the owner decides to commit after an incomplete refine run (ADR-0073 Decision 3)`);
+  }
+  if (typeof note !== 'string' || note.trim() === '') throw new Error('refine-commit-allow: the owner\'s reason is required (--note-file); nothing was written');
+  validateHost(host);
+  return withFileLock(workflowPath, async (ownership) => {
+    const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+    const nowIso = isoUtc(now);
+    const text = note.trim();
+    let out;
+    try {
+      out = applyRefineCommitOverride(frontmatter[REFINE_RUNS_KEY], frontmatter[REFINE_COMMIT_OVERRIDE_KEY], { runId, now: nowIso, noteSha256: createHash('sha256').update(text).digest('hex') });
+    } catch (err) {
+      if (err instanceof RefineRunError) throw new Error(`refine-commit-allow: ${err.message}`);
+      throw err;
+    }
+    if (!out.changed) return { changed: false, override: out.override };
+    frontmatter[REFINE_COMMIT_OVERRIDE_KEY] = out.raw;
+    frontmatter.updated_at = nowIso;
+    frontmatter.host_history = [...(frontmatter.host_history ?? []), { host, event: 'updated', at: nowIso }];
+    const noteText = `### Owner decision: commit after incomplete refine run ${runId} at ${nowIso}\n\n${text}\n\n`;
+    await writeWorkflow(workflowPath, frontmatter, appendToBody(body, noteText), ownership);
+    return { changed: true, override: out.override };
+  }, { env, host, writer: LANE_WRITERS.plain });
+}
+
 // git's object id for `bytes` as the blob `path` would hold (its clean
 // filter and line-ending conversion applied, as a capture adds it), or null.
 function hashAsBlob(top, path, bytes) {
@@ -9309,7 +9575,7 @@ export async function knownLimitsEvidence({ workflowPath, repoRoot, runId, expec
   };
   const record = decodeKnownLimits(frontmatter[KNOWN_LIMITS_KEY]);
   if (record.state !== 'ok' && record.state !== 'absent') return end('not-comparable', `record-unreadable:${record.diagnostic}`);
-  const runs = decodeRefineRuns(frontmatter[REFINE_RUNS_KEY]);
+  const runs = decodeRefineRunsStrict(frontmatter[REFINE_RUNS_KEY]);
   if (runs.state === 'absent') return end('unavailable', 'no-refine-run');
   if (runs.state !== 'ok') return end('not-comparable', `refine-runs-unreadable:${runs.diagnostic}`);
   const run = runs.doc.runs.at(-1);
@@ -10088,6 +10354,29 @@ function macroChildOf(workflowPath, frontmatter) {
 export async function holdKeepsOpen(workflowPath, { probe } = {}) {
   const { frontmatter } = await readWorkflow(workflowPath);
   return holdKeepsOpenOf(workflowPath, frontmatter, { probe });
+}
+
+/**
+ * ADR-0073 Decision 5, item 2 (implementation note of 2026-12-13) — whether
+ * a standalone refine that completes with known limits keeps its workflow
+ * open: an engineer verb-chain refine whose next step is commit, while the
+ * code limits record lists a limit or cannot be read. Its workflow stays
+ * active, with the next step commit and no terminal marker, so the Stop hook
+ * does not archive it before /engineer:commit, which needs an active
+ * workflow, reads the record. `{why, kind: 'limits'}`, or null.
+ */
+export function limitsKeepOpenOf(frontmatter, nextStep) {
+  if (!capabilityOn('commit_surface')) return null;
+  if ((frontmatter.workflow_type ?? 'verb-chain') !== 'verb-chain' || frontmatter.verb !== 'refine') return null;
+  if (nextStep?.kind !== 'commit') return null;
+  const limits = activeCodeLimits(decodeCodeLimits(frontmatter[CODE_LIMITS_KEY]));
+  if (Array.isArray(limits) && limits.length === 0) return null;
+  return {
+    kind: 'limits',
+    why: limits === null
+      ? `the code limits record cannot be read, so the workflow stays open for ${commandPrefix()}commit, which refuses it until it can (ADR-0073 Decision 5, item 2)`
+      : `the refine run left ${limits.length} known limit${limits.length === 1 ? '' : 's'} (${limits.map((e) => e.id).join(', ')}), which ${commandPrefix()}commit lists in the commit body: run it next (ADR-0073 Decision 5, item 2)`,
+  };
 }
 
 function holdKeepsOpenOf(workflowPath, frontmatter, { probe } = {}) {
@@ -10950,6 +11239,7 @@ export async function finishVerb({
     now,
     emitHandoff,
     holdAware: true,
+    limitsAware: true,
     operationDir,
     recordDetail: true,
     nextStepDetail,
@@ -12053,6 +12343,12 @@ export async function beginCommit({
   // no lock holds the tree (a known limit, ADR-0074 history of 2026-12-10).
   basis,
   projection,
+  // ADR-0073 Decision 3, exit (c) (implementation note of 2026-12-13) — a
+  // new commit is admitted again here, under the lock, from the workflow as
+  // it is then (refineCommitAdmission): a hold recorded after Phase 7's own
+  // check refuses it before anything is written (RefineHeldError). A
+  // recovery, which lands nothing new, passes `admit: false`.
+  admit = true,
 }) {
   requireCapability('commit_surface', 'beginCommit');
   validateHost(host);
@@ -12080,6 +12376,10 @@ export async function beginCommit({
         revisionRead: expected?.revision ?? null, revisionNow: projectRevision(frontmatter), digestMoved: false, workflowPath,
         reason: projected.projected === null ? 'projection-unavailable' : 'projection-moved',
       });
+    }
+    if (admit) {
+      const refusal = refineCommitAdmission(frontmatter, { workflowPath });
+      if (refusal !== null) throw new RefineHeldError(refusal);
     }
     const nowIso = isoUtc(now);
     operation.inLock(frontmatter);
@@ -13936,7 +14236,10 @@ const ONCE_FILE_FLAGS = ['direction-file', 'shown-file', 'context-file', 'next-s
   // write's request and an evidence check's expected limits, each given once.
   // The rule is per flag name, so --request-file is given once wherever it is
   // read (critique-cap-check and verify-request-check take it too).
-  'request-file', 'expected-file'];
+  'request-file', 'expected-file',
+  // ADR-0073 Decision 3, exit (c) (implementation note of 2026-12-13): the
+  // owner's note on a decision, given once wherever it is read.
+  'note-file'];
 
 // Every --<name>-file is read into --<name> before a subcommand runs, so a bad
 // file refuses before anything is written, and a required flag is met by
@@ -14550,6 +14853,23 @@ function cliPrintHelp() {
       '    artifact scope and its expected limits. Prints JSON {outcome: carried |',
       '    left | not-comparable | unavailable, ...}; exit 0 when carried, else 2.',
       '',
+      ...(capabilityOn('commit_surface')
+        ? [
+          '  code-limits-write --workflow-path <path> --run-id <refine run id> --request-file <json>',
+          '    ADR-0073 Decision 5, item 2 — the code limits record: {"upsert": [{key:',
+          '    "finding:<id>", severity, statement, why, revisit, reopen?: "K-<n>"}],',
+          '    "remove": ["K-<n>"]} in the refine run named, the latest and open; ids',
+          '    K-<n> are never reused. Accepted entries come only from the clear of',
+          '    the gate that accepted them. Inert under an autopilot run.',
+          '  code-limits --workflow-path <path> [--format json|note|body]',
+          '    Read-only: {v, state, record_v, entries, diagnostic} (entries null when',
+          '    the record cannot be read); note and body print the rendered section,',
+          '    and exit 1 on a record that cannot be read.',
+          '  refine-commit-allow --workflow-path <path> --run-id <refine run id> --note-file <file>',
+          '    ADR-0073 Decision 3, exit (c) — the owner\'s decision to commit after the',
+          '    last ended refine run, ended incomplete; refused under an autopilot run.',
+        ]
+        : []),
       '  refine-run-status --workflow-path <path>',
       '    Read-only (ADR-0073 Decision 1). The refine-run record as JSON {state,',
       '    open_run, last_ended, runs}.',
@@ -15509,6 +15829,60 @@ async function cliRun(subcommand, flags) {
         return 0;
       }
 
+      // ADR-0073 Decision 5, item 2 (implementation note of 2026-12-13) — the
+      // engineer's code limits record, and the owner's decision to commit
+      // after an incomplete refine run (Decision 3, exit (c)).
+      case 'code-limits-write': {
+        if (!capabilityOn('commit_surface')) return unknownSubcommand(subcommand);
+        cliTmpdirOnly(flags, ['workflow-path', 'run-id', 'request-file']);
+        cliRequire(flags, ['workflow-path', 'run-id', 'request-file']);
+        const out = await writeCodeLimits({
+          workflowPath: flags['workflow-path'],
+          runId: flags['run-id'],
+          // A member given twice is refused, never read as its last value.
+          request: parseCodeLimitsRequest(readTextArgumentFile(flags['request-file'], '--request-file')),
+        });
+        process.stdout.write(`${JSON.stringify(out)}\n`);
+        return 0;
+      }
+
+      case 'code-limits': {
+        if (!capabilityOn('commit_surface')) return unknownSubcommand(subcommand);
+        cliTmpdirOnly(flags, ['workflow-path', 'format']);
+        cliRequire(flags, ['workflow-path']);
+        const format = flags.format ?? 'json';
+        if (!['json', 'note', 'body'].includes(format)) throw new Error(`code-limits: --format must be json, note or body (got ${JSON.stringify(format)})`);
+        const out = await readCodeLimits({ workflowPath: flags['workflow-path'] });
+        if (format === 'json') {
+          process.stdout.write(`${JSON.stringify(out)}\n`);
+          return 0;
+        }
+        // The rendered forms only for a record this reader can use: an
+        // unknown one is never printed as "no limits".
+        if (out.entries === null) {
+          process.stderr.write(`code-limits: ${out.diagnostic}\n`);
+          return 1;
+        }
+        if (format === 'note') process.stdout.write(renderCodeLimitsNote(out.entries));
+        else if (out.entries.length > 0) process.stdout.write(`${[REFINE_LIMITS_HEADING, ...codeLimitLines(out.entries)].join('\n')}\n`);
+        return 0;
+      }
+
+      case 'refine-commit-allow': {
+        if (!capabilityOn('commit_surface')) return unknownSubcommand(subcommand);
+        cliTmpdirOnly(flags, ['workflow-path', 'run-id', 'note-file', 'host']);
+        cliRequire(flags, ['workflow-path', 'run-id', 'note-file']);
+        if (flags.host !== undefined) validateHost(flags.host);
+        const out = await allowRefineCommit({
+          workflowPath: flags['workflow-path'],
+          runId: flags['run-id'],
+          note: readTextArgumentFile(flags['note-file'], '--note-file'),
+          host: flags.host ?? (process.env.AGENTIC_HOST || 'claude'),
+        });
+        process.stdout.write(`${JSON.stringify(out)}\n`);
+        return 0;
+      }
+
       case 'known-limits-evidence': {
         cliTmpdirOnly(flags, ['workflow-path', 'repo-root', 'run-id', 'expected-file']);
         cliRequire(flags, ['workflow-path', 'repo-root', 'run-id', 'expected-file']);
@@ -15614,6 +15988,8 @@ async function cliRun(subcommand, flags) {
           process.stderr.write(
             `autopilot: next step recorded; the terminal marker is left for ${commandPrefix()}commit (ADR-0063 D3)\n`,
           );
+        } else if (result.held?.kind === 'limits') {
+          process.stderr.write(`next step recorded; the workflow stays open: ${result.held.why}\n`);
         } else if (result.held) {
           process.stderr.write(
             `next step recorded; the workflow stays open (ADR-0068 Decision 2, item 6): ${result.held.why}\n`,

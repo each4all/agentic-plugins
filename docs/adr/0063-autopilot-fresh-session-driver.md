@@ -328,7 +328,8 @@ closes the workflow, or refuses with the reason: a close needs a clean `git
 status`, HEAD at the baseline, no marked commit, `next_step_kind: done` and
 a workflow that is not an `/engineer:start` one; a refusal (`blocked`)
 carries one of `partial-commit`, `unmarked-commits`, `next-step-not-done`,
-`no-baseline`, `git-probe-failed`, `status-not-clean` or `start-workflow`.
+`no-baseline`, `git-probe-failed`, `status-not-clean`, `start-workflow` or
+`ambiguous-trailer` (ADR-0073 D3(c)). *Amended 2026-12-13 (ADR-0073, the recovery's trailer read): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-13--the-ambiguous-trailer-refusal-adr-0073).*
 `git diff --name-only HEAD` alone cannot prove a clean tree: it does not
 show a staged change the working tree reverted. It stops at `staging-set`
 when `ask_user` is true, when the workflow did not begin on a clean tree
@@ -2027,3 +2028,4 @@ The records behind this decision, in [the history file](history/0063-autopilot-f
 - 2026-12-05, amendment: [the `refine-cap` gate (ADR-0073)](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-05--the-refine-cap-gate-adr-0073)
 - 2026-12-13, amendment: [the Known limits counter (ADR-0073)](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-13--the-known-limits-counter-adr-0073)
 - 2026-12-13, amendment: [the refine-cap limit writer and its reader (ADR-0073)](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-13--the-refine-cap-limit-writer-and-its-reader-adr-0073)
+- 2026-12-13, amendment: [the `ambiguous-trailer` refusal (ADR-0073)](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-13--the-ambiguous-trailer-refusal-adr-0073)

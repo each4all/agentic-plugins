@@ -447,6 +447,10 @@ const LOCK_SITES = {
   proposeLimits: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   deferLimits: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   reconcileKnownLimits: { calls: 1, writers: ['LANE_WRITERS.plain'] },
+  // ADR-0073 Decision 5, item 2 and Decision 3, exit (c) — the code limits
+  // record and the owner's decision to commit after an incomplete refine run.
+  writeCodeLimits: { calls: 1, writers: ['LANE_WRITERS.plain'] },
+  allowRefineCommit: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   setAwaitingOwner: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   directionApprove: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   directionMark: { calls: 1, writers: ['LANE_WRITERS.plain'] },
@@ -494,6 +498,8 @@ const WRITER_SUBCOMMANDS = [
   // ADR-0073 Decision 5 item 1 (amendment of 2026-12-13) — the refine-cap
   // resolution's ledger decision, its application, and the reconcile.
   'review-limits-propose', 'review-limits-defer', 'known-limits-reconcile',
+  // ADR-0073 Decision 5, item 2 and Decision 3, exit (c) (commit_surface).
+  'code-limits-write', 'refine-commit-allow',
 ];
 const READER_SUBCOMMANDS = [
   'find-active', 'resolve-workflow', 'list-workflows', 'dispatch-selection', 'read', 'review-status', 'ensemble-verdict',
@@ -503,6 +509,8 @@ const READER_SUBCOMMANDS = [
   // ADR-0073 Decision 5 — the known-limits record and section, and the K-3
   // evidence: each reads, and writes nothing.
   'known-limits-read', 'known-limits-evidence',
+  // ADR-0073 Decision 5, item 2 — the code limits record (commit_surface).
+  'code-limits',
   // ADR-0059 Decisions 9 and 10 — the runbook directories: each makes,
   // releases or lists a directory under TMPDIR and writes no workflow.
   'tmpdir-make', 'tmpdir-release', 'tmpdir-list',
@@ -521,7 +529,7 @@ const READER_SUBCOMMANDS = [
 const IMPORTS = {
   'scripts/dispatch-peer.mjs': ['LANE_WRITER_REFUSED', 'recordPendingEnsemble'],
   'scripts/peer-runner.mjs': ['ENSEMBLE_RESULTS_RETENTION_CAP', 'LANE_WRITER_REFUSED', 'assertWorkflowWritable', 'autopilotNamed', 'commitEnsemble', 'currentGitBranch', 'listWorkflowFiles', 'parseWorkflowFile', 'readTextArgumentFile', 'recordPendingEnsemble', 'recordReviewAttempt', 'resolveWorkflowStorage', 'workflowStorage'],
-  'scripts/phase7-commit.mjs': ['BASIS_MOVED_EXIT', 'BasisMovedError', 'appendPhase', 'archiveWorkflow', 'assertFirstWriteBasis', 'autopilotMode', 'beginCommit', 'clearParentWritebackMarker', 'cliFirstWriteBasis', 'commitProjection', 'endChildOperation', 'manifestPathsOf', 'noActiveChildrenCheck', 'noPendingEnsembleCheck', 'parseWorkflowFile', 'readCritiqueOutcome', 'readTextArgumentFile', 'recordCommittedComparison', 'reviewBindingCheck', 'reviewBindingHoldText', 'reviewGateCheck', 'reviewHoldText', 'setParentWritebackMarker', 'setTerminal'],
+  'scripts/phase7-commit.mjs': ['BASIS_MOVED_EXIT', 'BasisMovedError', 'RefineHeldError', 'appendPhase', 'archiveWorkflow', 'assertFirstWriteBasis', 'autopilotMode', 'beginCommit', 'clearParentWritebackMarker', 'cliFirstWriteBasis', 'commitProjection', 'endChildOperation', 'manifestPathsOf', 'noActiveChildrenCheck', 'noPendingEnsembleCheck', 'parseWorkflowFile', 'readCritiqueOutcome', 'readTextArgumentFile', 'recordCommittedComparison', 'refineCommitAdmission', 'reviewBindingCheck', 'reviewBindingHoldText', 'reviewGateCheck', 'reviewHoldText', 'setParentWritebackMarker', 'setTerminal'],
   'scripts/session-handoff.mjs': ['branchTip', 'checkedOutBranch', 'continuationProjection', 'currentGitBranch', 'findActiveWorkflowByBranch', 'legacyStateDirRel', 'readWorkflow', 'terminalPhases', 'workflowDir', 'workflowStateRoot'],
   'scripts/stop-archive.mjs': ['BasisMovedError', 'archiveWorkflow', 'assertFirstWriteBasis', 'branchRefState', 'branchTip', 'checkedOutBranch', 'closeArchivedCommit', 'descendsFrom', 'laneWriterRefusal', 'listWorkflowFilesAllHomes', 'noActiveChildrenCheck', 'parseWorkflowFile', 'snapshot', 'sweepLeavesChild', 'terminalMarkerCheck', 'terminalPhaseCheck'],
   'adapters/claude/hooks/pre-compact.mjs': ['findActiveWorkflow', 'snapshot'],
@@ -534,7 +542,7 @@ const IMPORTS = {
 
 // Every mention of withFileLock in state.mjs: its definition, the calls above
 // and the comments and messages that name it.
-const WITH_FILE_LOCK_MENTIONS = 73;
+const WITH_FILE_LOCK_MENTIONS = 75;
 
 const FUNCTION_RE = /^(?:export )?(?:async )?function (\w+)/gm;
 

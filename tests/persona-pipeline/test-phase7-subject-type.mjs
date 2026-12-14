@@ -516,6 +516,40 @@ for (const persona of personasFor('scripts/phase7-commit.mjs')) {
         deepStrictEqual(await snapshot(dir, wf), before);
       });
     });
+
+    itDispatchOn('reads a landed commit\'s Workflow-ID line under a cherry-pick -x provenance line or over a line of blanks', async () => {
+      for (const tail of ['\n(cherry picked from commit 0123456789abcdef0123456789abcdef01234567)\n', '\n   \n']) {
+        await withSandbox(async (dir, subject) => {
+          const wf = workflow(dir, ['plugins/engineer/a.mjs', 'plugins/runtime/b.mjs']);
+          const id = wf.split('/').pop().replace(/\.md$/, '');
+          await writeFile(join(dir, 'plugins', 'engineer', 'a.mjs'), 'export const a = 1;\n');
+          await writeFile(join(dir, 'plugins', 'runtime', 'b.mjs'), 'export const b = 1;\n');
+          const message = await subject(`chore: first package\n\nWorkflow-ID: ${id}${tail}`);
+          execFileSync('git', ['commit', '-q', '--cleanup=verbatim', '-F', message, '--no-verify', '--', 'plugins/engineer/a.mjs'], { cwd: dir });
+          const before = await snapshot(dir, wf);
+          const r = auto(dir, wf, '--subject-file', await subject('fix(runtime): set b to 1'));
+          strictEqual(r.code, 9, `${JSON.stringify(tail)}: ${r.stderr}`);
+          deepStrictEqual(await snapshot(dir, wf), before);
+        });
+      }
+    });
+
+    itDispatchOn('reads a landed commit\'s Workflow-ID trailer whatever trailer.separators or a trailer alias says, and with any blank after its colon', async () => {
+      for (const [config, gap] of [[['trailer.separators', '='], ' '], [null, '  '], [['trailer.wf.key', 'Workflow-ID:'], ' ']]) {
+        await withSandbox(async (dir, subject) => {
+          const wf = workflow(dir, ['plugins/engineer/a.mjs', 'plugins/runtime/b.mjs']);
+          const id = wf.split('/').pop().replace(/\.md$/, '');
+          if (config) execFileSync('git', ['config', ...config], { cwd: dir });
+          await writeFile(join(dir, 'plugins', 'engineer', 'a.mjs'), 'export const a = 1;\n');
+          await writeFile(join(dir, 'plugins', 'runtime', 'b.mjs'), 'export const b = 1;\n');
+          execFileSync('git', ['commit', '-q', '-m', 'chore: first package', '-m', `Workflow-ID:${gap}${id}`, '--no-verify', '--', 'plugins/engineer/a.mjs'], { cwd: dir });
+          const before = await snapshot(dir, wf);
+          const r = auto(dir, wf, '--subject-file', await subject('fix(runtime): set b to 1'));
+          strictEqual(r.code, 9, `${config} ${JSON.stringify(gap)}: ${r.stderr}`);
+          deepStrictEqual(await snapshot(dir, wf), before);
+        });
+      }
+    });
   });
 
   // ---------------------------------------------------------------------------

@@ -352,6 +352,33 @@ describe(`${persona}: the rollback on a checkout`, () => {
     strictEqual(readFileSync(c.file('a.txt'), 'utf8'), LINES(20).replace('line 15\n', 'line 15 F3\n'));
   });
 
+  it('a record that is not its encoder\'s text refuses the rollback before any file is written, a recorded plan\'s included', { skip: process.getuid?.() === 0 && 'root ignores the read-only directory the interruption needs' }, async (t) => {
+    const c = await checkout(t);
+    await c.batch('begin');
+    edit(c.file('a.txt'), 'line 2\n', 'line 2 F1\n');
+    await c.batch('row', { rowId: 'F1' });
+    mkdirSync(c.file('zz'));
+    writeFileSync(c.file('zz/new.txt'), 'by F2\n');
+    await c.batch('row', { rowId: 'F2', dependsOn: ['F1'] });
+    await c.batch('present', { table: 't' });
+    await c.batch('decide', { reject: ['F1'] });
+    // The plan is recorded, and the writes stop at the read-only directory.
+    chmodSync(c.file('zz'), 0o555);
+    try {
+      await rejects(c.batch('rollback'), /EACCES|EPERM/);
+    } finally {
+      chmodSync(c.file('zz'), 0o755);
+    }
+    edit(c.file('a.txt'), 'line 2\n', 'line 2 F1\n');
+    const text = readFileSync(c.workflowPath, 'utf8');
+    const line = text.match(/^refine_runs: (.*)$/m);
+    const raw = JSON.parse(line[1]);
+    writeFileSync(c.workflowPath, text.replace(line[0], () => `refine_runs: ${JSON.stringify(raw.replace('{"v":1,', '{"v":1,"runs":[],'))}`));
+    await rejects(c.batch('rollback'), /canonical text/);
+    strictEqual(readFileSync(c.file('a.txt'), 'utf8'), LINES(20).replace('line 2\n', 'line 2 F1\n'));
+    strictEqual(existsSync(c.file('zz/new.txt')), true);
+  });
+
   it('every row rejected keeps an edit made after the last row was recorded, before the table', async (t) => {
     const c = await checkout(t);
     await c.batch('begin');

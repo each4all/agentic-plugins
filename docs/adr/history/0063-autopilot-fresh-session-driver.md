@@ -2363,3 +2363,16 @@ history as known limits.
   id opens a new finding; the limit stays deferred beside it until the
   prompts map a limit to its id (ADR-0073 slice S9).
 - A decision is one document's: limits for two documents take two.
+## Amendment 2026-12-13 — the ambiguous-trailer refusal (ADR-0073)
+
+**Why.** ADR-0073 D3(c)'s refine limits slice (S6 of macro 12) narrowed the
+clean-tree recovery: a commit counts toward it only when its last paragraph
+holds exactly `Workflow-ID: <id>` as a trailer line, read beyond doubt. A
+commit that names the workflow's id in any other layout (a mention in its
+prose, a trailer block a continuation line makes doubtful) no longer counts
+as a marked commit, and no longer falls to `unmarked-commits` either: the
+driver cannot tell it is not the workflow's.
+
+**What changed.** The list of `blocked` reasons in the `/engineer:commit`
+paragraph gained `ambiguous-trailer`: report it and stop, as for every
+other reason; the owner checks that commit and recovers or closes by hand.
