@@ -388,8 +388,9 @@ for (const persona of personasFor('scripts/lib/refine-runs.mjs')) {
       const workflowPath = await workflow(t);
       const run = await write(workflowPath, 'start', { now: new Date(T0) });
       await rejects(write(workflowPath, 'end', { state: 'complete' }), /needs --run-id/);
-      await S.setAwaitingOwner({ workflowPath, host: 'claude', gate: 'recurring-finding', pointer: 'x.md#y', env: noEnv() });
-      await rejects(write(workflowPath, 'pass-open', { runId: run.run.id }), /owner gate recurring-finding is pending/);
+      // recurring-finding inside the run is refine-cap's own (test-refine-cap.mjs).
+      await S.setAwaitingOwner({ workflowPath, host: 'claude', gate: 'scope-routing', pointer: 'x.md#y', env: noEnv() });
+      await rejects(write(workflowPath, 'pass-open', { runId: run.run.id }), /owner gate scope-routing is pending/);
       await rejects(write(workflowPath, 'end', { runId: run.run.id, state: 'incomplete' }), /takes --state complete only/);
     });
 

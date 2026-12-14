@@ -451,6 +451,10 @@ const LOCK_SITES = {
   // record and the owner's decision to commit after an incomplete refine run.
   writeCodeLimits: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   allowRefineCommit: { calls: 1, writers: ['LANE_WRITERS.plain'] },
+  // ADR-0073 Decision 3 (implementation note of 2026-12-15) — the refine-cap
+  // gate's judgment, set and clears, and the follow-up hold's exit.
+  writeRefineCap: { calls: 1, writers: ['LANE_WRITERS.plain'] },
+  writeRefineHold: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   setAwaitingOwner: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   directionApprove: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   directionMark: { calls: 1, writers: ['LANE_WRITERS.plain'] },
@@ -500,12 +504,15 @@ const WRITER_SUBCOMMANDS = [
   'review-limits-propose', 'review-limits-defer', 'known-limits-reconcile',
   // ADR-0073 Decision 5, item 2 and Decision 3, exit (c) (commit_surface).
   'code-limits-write', 'refine-commit-allow',
+  // ADR-0073 Decision 3 (implementation note of 2026-12-15) — the refine-cap
+  // gate's own writer and the follow-up hold.
+  'refine-cap', 'refine-hold',
 ];
 const READER_SUBCOMMANDS = [
   'find-active', 'resolve-workflow', 'list-workflows', 'dispatch-selection', 'read', 'review-status', 'ensemble-verdict',
   'consensus-proposal', 'autopilot-preflight', 'critique-cap-check', 'critique-outcome-check', 'critique-outcome', 'verify-request-check', 'next-step-detail-check', 'verify-results', 'verify-capability', 'hold-capability', 'content-digest',
   'diagnose-redundancy', 'check-clean-baseline', 'state-root', 'shared-creation', 'review-attempts', 'review-gate', 'review-compare-landed',
-  'refine-run-status',
+  'refine-run-status', 'refine-cap-status',
   // ADR-0073 Decision 5 — the known-limits record and section, and the K-3
   // evidence: each reads, and writes nothing.
   'known-limits-read', 'known-limits-evidence',
@@ -542,7 +549,7 @@ const IMPORTS = {
 
 // Every mention of withFileLock in state.mjs: its definition, the calls above
 // and the comments and messages that name it.
-const WITH_FILE_LOCK_MENTIONS = 75;
+const WITH_FILE_LOCK_MENTIONS = 77;
 
 const FUNCTION_RE = /^(?:export )?(?:async )?function (\w+)/gm;
 

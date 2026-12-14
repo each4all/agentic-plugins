@@ -505,7 +505,7 @@ for (const persona of personasFor('scripts/session-handoff.mjs')) {
         ok(flags.completionNextAction.includes('archive-whitelisted terminal phase'), flags.completionNextAction);
         const phases = P.capabilities.commit_surface
           ? '(commit-complete, summary-complete, fix-complete, or close-complete)'
-          : '(commit-complete, summary-complete, or fix-complete)';
+          : '(commit-complete, summary-complete, fix-complete, or handoff-complete)';
         ok(flags.completionNextAction.includes(phases), flags.completionNextAction);
       });
 

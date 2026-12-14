@@ -345,6 +345,80 @@ judged. Its exits keep their meaning, with the budget applied:
   returns to the completion predicate: the run completes when it holds,
   continues while passes remain, and otherwise sets `refine-cap`.
 
+**The gate's writer.** Refine's own writer judges, sets and clears the gate,
+and every rule below is held there, on a workflow of its own persona only. The judgment after a settled pass (or at
+a stop, two batches rejected entirely) is the one point that completes a
+run, says a pass is left, or sets a gate; the generic end of a run refuses
+to complete it once its final pass is granted, after two batches rejected
+entirely, or with a gate of the run recorded. A completion whose limits
+cannot yet be proved waits for them while a pass is left, and with none left
+sets the gate with exit (c). It reads the owner's
+classification of every finding open in the synthesis of the latest settled
+pass, which it names: one row per finding with the facts that make it a
+blocker, deferrable or minor, in the deliverable form of the persona (a code
+change only with a commit surface, the post-code form only for the
+designer). It refuses a row whose stated kind its facts contradict; the
+exits offered derive from those rows and from the run's record, never from
+counts the agent states, in this order: batches rejected entirely (exit (b)
+when it is allowed, and (c)), every open blocker one no pass can fix ((c)
+only), then the budget ((a), (b) when allowed, and (c) with the grant
+unused; (c) only once it is spent). A required check recorded failed on the
+working tree is a blocker a pass can fix; the gate stores the checks it
+judged failed, and its clear judges again with those, so a check recorded or
+the tree edited since moves no exit. A CRITICAL always changes the verdict.
+Inside an open refine run
+`recurring-finding` is set by that judgment and answered by the same writer,
+which maps *Fix it now* and *Defer* onto the budget as above (*Fix it now*
+is refused on a finding no pass can fix: the owner defers it, and while it
+changes the verdict the judgment routes the run, exit (c); it answers the
+finding on the pass its gate was judged on, so one that recurs on a later
+settled pass is the owner's again); the generic writers refuse it there, and no pass
+opens while either gate of the run is pending. A deferral stays a limit to
+prove for the rest of the run, whether or not a later classification lists
+it again, and a deferred finding that changes the verdict, or that a later
+classification says changes it or holds as a blocker of another kind (a
+peer contesting it, a veto), stays a blocker, and one it lists at another
+severity than the owner accepted is the owner's again, and one once
+deferred as verdict-changing stays a blocker; a code deferral writes its
+accepted entries, of the gate's findings only and each at its finding's
+severity, in the same write. Each gate stores its id, the pass it was judged on and the
+classification it read: a clear reads that classification, and is refused
+when the judgment no longer gives that gate (the record edited, the run
+moved on); a replay of a resolved clear with the same resolution (its exit,
+route, follow-up, handoff and resolution texts) changes nothing, and any
+other is refused. Exit (b), and a completion with limits, are refused until
+every deferrable finding has a limit written in this run (a deferred code
+limits entry of its severity, or the accepted entry of the owner's deferral;
+for a document, an applied refine-cap decision whose entry in the section
+still holds the severity and statement it wrote, or an accepted entry of the
+finding's severity, one entry per finding, and
+one evidence reading of Decision 5 item 5 over every document; for the
+designer's post-code deliverable, one list item naming each finding in the
+deferred note's section of the owner's handoff text) and every check the classification requires is
+recorded passed on the working tree as it stands; not yet provable, the
+writer says what is missing and writes nothing. A designer completion needs
+no accessibility `FAIL` and positive convergence evidence, a converged
+re-critique or the gate's `PASS` or `CONDITIONAL`, and a deferral counts as
+closed only once a re-critique settled after it has converged. Exit (c) ends
+the run incomplete, clears the gate and moves the position in one write:
+inside `/<persona>:start` to the declared phase of the verb routed to (the
+engineer's `phase-1-brainstorm-decide` or `phase-1-brainstorm-investigate`,
+the founder's and the designer's `phase-1-discover`), or for a follow-up to
+`phase-8-refine-cap-hold`, which every persona declares. The follow-up's
+hold is left once, by the owner, to critique (back to the declared critique
+phase, the engineer's `phase-5-review`), to the commit (the engineer's only;
+the owner's decision to commit is recorded in the same write, and the direct
+decision is refused while the hold stands) or to closing; no new refine run
+starts while it stands. Without a commit surface the close is a manual
+handoff: no convergence-gated publish follows an incomplete run, the
+lifecycle ends at `handoff-complete`, which no other writer sets, no other
+terminal write ends the workflow while the hold stands, and the
+handoff reports it closed, never `publish-needed`. Every action is
+interactive: the judgment writes nothing where autopilot applies (the
+engineer on Claude), and the owner's resolutions are refused under any
+autopilot run, on either host. *Amended 2026-12-15 (the
+gate's writer): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-15--the-refine-cap-gates-writer-s8).*
+
 ### 4. A finding that changes the verdict
 
 A finding changes the verdict when its correction would change the
@@ -846,10 +920,10 @@ implements this decision:
 
 ### Left to the implementation
 
-These are mechanics; the invariants above bind them.
+These are mechanics; the invariants above bind them. *Amended 2026-12-15
+(the gate's clear flags and the position exit (c) moves to, decided in
+Decision 3): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-15--the-refine-cap-gates-writer-s8).*
 
-- The gate's clear flags (for example a grant of the final pass) and their
-  validation, and how the clear of exit (c) moves the lifecycle's position.
 - How the refine phase of `/<persona>:start` reaches the ledger carry and the
   batch confirmation, since `refine-scope-record` reaches `commands/refine.md`
   only.
@@ -942,3 +1016,4 @@ The records behind this decision, in [the history file](history/0073-bounded-int
 - 2026-12-13, observation: [the Known limits counter and the review ledger (S4b)](history/0073-bounded-interactive-refine.md#observation-2026-12-13--the-known-limits-counter-and-the-review-ledger-s4b)
 - 2026-12-13, amendment: [the refine-cap limit in the review ledger (S5)](history/0073-bounded-interactive-refine.md#amendment-2026-12-13--the-refine-cap-limit-in-the-review-ledger-s5)
 - 2026-12-13, amendment: [the code limits record and the commit hold (S6)](history/0073-bounded-interactive-refine.md#amendment-2026-12-13--the-code-limits-record-and-the-commit-hold-s6)
+- 2026-12-15, amendment: [the refine-cap gate's writer (S8)](history/0073-bounded-interactive-refine.md#amendment-2026-12-15--the-refine-cap-gates-writer-s8)

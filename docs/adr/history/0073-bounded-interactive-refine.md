@@ -2040,3 +2040,217 @@ any engineer.
   in the engineer's commit body still takes an owner's finding-shaped line
   after the refine cap's section as one of its lines; the landing helper's
   matcher per source does not reach that earlier path.
+
+## Amendment 2026-12-15 — the refine-cap gate's writer (S8)
+
+Subtask S8-gate-resolution of macro `macro-plan-20261205T122449Z-9428ee`.
+Plan v2 (after the plan's peer review, run
+plan-verify-20261214T150303Z-d3c673: 9 CRITICAL, 18 MAJOR, 1 MINOR, all
+adopted) and the owner's decisions of 2026-12-15: O1 = A (the routes reuse
+each persona's declared phases, and one new phase, `phase-8-refine-cap-hold`,
+is declared in every lifecycle for the follow-up hold), O2 = A (a required
+check is recorded with its result and the working tree it ran on), O3 = A
+(one subtask, several commits). The rules are folded into Decision 3, *The
+gate's writer*; this records how they are built.
+
+**The record.** One frontmatter key, `refine_cap`, the canonical JSON text
+of one document per refine run (`lib/refine-cap.mjs`): the pending gate
+(`id` `rc-<utc>-<hex>`, its kind, the pass it was judged on, the
+classification it read in normal form with its digest, the reason, the exits
+offered, the finding keys a close must cover), the gates resolved (with the
+digest of each resolution, so a replay answers `already`; a deferral keeps
+each deferred finding's path and whether it changes the verdict), the
+follow-up hold (and, once left, the digest of the owner's decision) and the
+required checks. A record this reader
+cannot use is never overwritten, a duplicate key is a read error as for the
+other records the commit hold reads, and a document of an earlier run is
+replaced only once its hold is left and no gate of it is pending.
+
+**The writer.** `state.mjs refine-cap --action check|judge|clear|recurring`
+and `refine-hold --to critique|commit|close`, each one write under the
+workflow's lock, with `refine-cap-status` to read it. The judgment takes the
+classification with the id of the pass it reads (`--evidence-pass`, `none`
+before any pass settled) and refuses one that is not the latest settled pass,
+while a pass is open (a batch pending or rolling back included) and while
+any other owner gate is pending; the gate's keys are set by this writer
+alone, through the same `applyOwnerGate`, under the heading and anchor
+Decision 3 names. The clears read the classification the gate stored (a lost
+classification file blocks no clear) and judge it again on the run as it
+stands, refusing a gate the judgment no longer gives. A completion or exit
+(b) that is not yet proved reads `complete-blocked` (exit (b): `blocked`)
+with each problem and writes nothing. Each write is measured against the
+frontmatter bound the Known limits writes keep.
+`knownLimitsEvidence` now takes, for a run with no settled pass, the critique
+that fed it (the one completed last before the run started), as
+`limitEvidenceProblem` already chose it. Refused, each naming the command
+to use: the generic `refine-run --action end --state complete` once the final
+pass is granted, after two rejected batches or with a gate of the run
+recorded; `awaiting-owner-set`, `finish-verb --owner-gate` and
+`awaiting-owner-clear` of `recurring-finding` inside an open run;
+`refine-run --action start` while a hold stands or a `recurring-finding`
+gate set outside a run is pending; `refine-run --action pass-open` while a
+gate of the run is pending in the record, whatever the generic gate key says
+(an older release's clear may have removed it, and the dedicated clear then
+proceeds without it); `refine-commit-allow` while a hold stands; and
+`set-terminal --terminal-phase handoff-complete`, which only `refine-hold --to
+close` writes, its primary handoff emitted as set-terminal's is. The commit
+hold's message names `refine-hold --to commit` when the run left a hold, and
+the preflight names refine's writer for a `recurring-finding` its record
+holds.
+
+**Release order.** Readers before writers (Decision 7): S1–S7 shipped the
+readers. A release before this one carries `refine_cap` unread through its
+forward-compat carrier, cannot clear a `refine-cap` this release set, and
+does not refuse the generic recurring-finding clear inside a run: clear a
+pending gate, and leave a hold, before a downgrade. No runbook calls the
+writer yet: the refine and start runbooks are wired in S10 and S11, and none
+of today's runbooks uses the paths it restricts.
+
+**After the code's peer review** (run plan-verify-20261214T153616Z-bb5911,
+7 CRITICAL, 15 MAJOR, 3 MINOR, all adopted): the persona-bound deliverable,
+the deferral kept as an obligation and a verdict-changing deferral kept a
+blocker, the designer's predicates taken together, the stored classification
+and the re-judgment at the clear, the evidence pass, the failed check as a
+blocker, the entry's severity and statement compared, one evidence reading
+over every document, the replay digest over every decision-bearing input, the
+hold's destinations per persona and the founder's close as a manual handoff,
+the in-run refusals above, and the owner's resolutions refused under any
+autopilot run, on either host, as `refine-commit-allow` refuses.
+
+**Mutation cases.** `scripts/mutation-specs/refine-cap.mjs`, S1–S6: a
+judgment beside another pending gate, a clear with a stale gate id, exit (b)
+with a deferrable finding uncovered, a check passed on another working tree,
+the generic end after two rejected batches, and the designer's hold left to
+a commit.
+
+**Known limits.**
+
+- The classification is the agent's account of the findings, checked for
+  consistency, not for truth: a finding left out, or a fact misstated
+  consistently, is judged as written. The owner sees the rows at the gate.
+- A required check is a result the agent records (O2 = A), bound to the
+  working tree; the writer does not run it.
+- A document's deferral at recurring-finding is two writes: the answer, then
+  the accepted entry in the section (`known-limits-write`); the run does not
+  complete until the judgment finds the entry of that deferral.
+- A close with no limit to prove compares no reviewed artifact with the tree
+  as it stands: for a code change the commit's review binding (ADR-0069)
+  does; for a document, nothing beyond today's refine.
+- Until S10 and S11 wire the runbooks, today's runbooks still end a run with
+  the generic complete within the budget, and the designer's convergence
+  there is the runbook's, as before this change.
+- A persona's `handoff-complete` still meets the Stop hook's head-moved
+  archive gate, since the handoff makes no commit: the owner archives it
+  through the resume, which the handoff's next action names.
+- The judgment's autopilot test is `autopilotMode`'s, as for the refine-run
+  record: the engineer on Claude; elsewhere the judgment runs interactively.
+
+**After the change's critique** (run review-20261214T161332Z-0ddba5, 5
+CRITICAL, 13 MAJOR, 4 MINOR, and one local reviewer): the writers refuse a
+workflow of another persona; a CRITICAL row that says it leaves the verdict
+unchanged is refused; a deferral whose finding a later classification says
+changes the verdict is a blocker again; *Fix it now* is refused on a finding
+no pass can fix; a code deferral's entry keeps its finding's severity, and a
+document's limit is matched one entry per finding at its severity; the
+designer's handoff is read in its deferred note's section only; the gate
+stores its failed checks, so its clear re-judges with them, and a judgment
+whose checks cannot be compared writes nothing; a latest re-critique that
+did not converge holds every persona's run open, as the run's end refuses to
+complete on it; a deferral keeps its row's fixability;
+`handoff-complete` is refused at `append` and `create` too, and a generic
+terminal write while a follow-up hold stands; the hold's destinations other
+than the manual handoff clear the terminal marker.
+
+**Known limits** (in addition to those above):
+
+- The deferred row, the answers and the hold are checked for consistency
+  with each other, not for truth: a frontmatter edited by hand consistently
+  is judged as written.
+- A deliverable form that changes inside a run (a document's paths, the
+  designer's post-code form) is judged as the latest classification states
+  it; the earlier rows' limits are not carried across forms.
+- A check result is the agent's record: one replayed later, on a tree that
+  matches again, counts.
+- A completion blocked after the last pass of the budget (a check not yet
+  recorded) is answered by recording it and judging again; no exit is
+  offered for it.
+- The record grows with each gate and resolution of a run, bounded by the
+  frontmatter bound the Known limits writes keep, not by a count of its own.
+
+**After the second critique** (run review-20261214T164820Z-026175, 9 MAJOR,
+3 MINOR): a deferred finding a later classification holds as a blocker of
+another kind (contested, veto) is a blocker again; *Fix it now* answers the
+pass its gate was judged on (the resolution records that pass's id, so no
+tie of times hides a later pass), and a finding recurring on a later settled
+pass sets the recurring gate again; a key followed by `:` or `.` and then a
+space or the end is named; every
+exit (c) clears the terminal marker. Recorded as known limits, each on a
+rarer path than those fixed (the owner rule of 2026-10-25):
+
+- One recurring gate holding a finding no pass can fix beside one a pass
+  can fix is answered for all its findings at once: the owner defers both,
+  or routes the run.
+- An engineer `/engineer:start` workflow whose follow-up hold is left to the
+  close reaches a phase the commit surface does not yet close from; the
+  start runbook's wiring (S11) completes that path.
+- Exit (b) after two batches rejected entirely, with no pass settled and no
+  critique recorded before the run, rests on no review; the run's start
+  does not yet require the feeding critique of a first run.
+- A document MAJOR first found by a refine pass has no ledger decision to
+  carry it, so exit (b) cannot prove its limit: the run is routed (exit (c))
+  or continued, and the next critique records it.
+- The designer's handoff section is read line by line, not as CommonMark: a
+  fenced example of a list item, or an indented heading, is read as text.
+- A workflow whose recurring-finding gate was set inside an open run by an
+  earlier release has no refine-cap gate id to answer: clear the gate before
+  the upgrade, or end the run with the earlier release.
+- A classification file with a duplicate member is read as `JSON.parse`
+  reads it, the last member winning.
+- A document's accepted entry is matched by the finding id in its
+  statement, not by the key its write recorded; the session handoff reads a
+  manual handoff reopened by hand as closed.
+- A gate holds at most the record's bound of limits: a run that accumulates
+  more deferrals and deferrable findings than that cannot set its gate, and
+  is routed or ended by the owner outside it. A run past its bound of
+  resolved gates can set one more gate it cannot clear; start a new run.
+- Two keys that differ only by a trailing `:` (both legal keys) are named
+  alike in prose followed by a space.
+
+**After the third critique** (run review-20261214T171300Z-a3f218, the cap;
+7 MAJOR, 3 MINOR): a final pass whose limits cannot be proved (a finding it
+found that no ledger decision carries, a check not recorded) stops at the
+gate with exit (c) instead of leaving the run with no way on; a deferral
+answers the severity the owner accepted, so a finding the latest
+classification lists at another severity is the owner's again (recurring) or
+a blocker; the designer's handoff item describes its limit beyond the key
+and a severity. Recorded as known limits, each on a rarer path:
+
+- A required check is bound to the tree as git hashes it: with
+  `core.filemode=false` a mode change alone leaves a recorded check current.
+- A recurring gate whose minimal deferral would pass the record's bound can
+  be answered by neither exit; start a new run.
+- A designer re-critique settled within the second its deferral was
+  recorded is not counted after it; settle it again.
+- An unfixable blocker judged before the run's first pass is offered
+  exit (c) at once.
+- A repeated gate adds an anchor of the same name to the note, so the
+  owner pointer leads to the first; an accepted-entry request replayed with
+  its properties in another order is a different resolution; the lifecycle
+  resume text does not name the clear of an in-run recurring gate.
+
+After that refine's verification (run refine-verify-20261214T172837Z-5240d0):
+the budget gate a final pass sets when its limits cannot be proved is the
+gate its clear judges again, so exit (c) clears it; a finding once deferred
+as verdict-changing stays a blocker whatever a later deferral says of it;
+the designer's handoff item counts letters and digits beyond the key and a
+severity (in any case), so a short description in any script describes it.
+Recorded as a known limit: once that gate is set, writing the missing limit
+does not turn the run back to complete; the owner routes it (exit (c)).
+
+Its second verification (run refine-verify-20261214T173701Z-f2a16c) found
+two rarer gaps, both fixed: a finding once deferred as verdict-changing and
+listed again is a blocker after a later *Fix it now* too, and the handoff
+removes the key as a bounded token before the severity word, so neither a
+one-letter key (`M`) nor a key holding a severity word (`MAJOR-001`) leaves
+part of either as a description (its third verification,
+refine-verify-20261214T174245Z-86e10d).

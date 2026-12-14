@@ -33,8 +33,8 @@ follows the same operational sequence inline, in this order, using the same
    action each a file written with the file-writing tool:
    `--resolution-file`, `--next-action-file`; a `refine-cap` is never cleared
    so, since `awaiting-owner-clear` refuses it: only refine's Owner decision
-   step, in the lifecycle's refine phase, clears it, in the release that sets
-   the gate), then continue from its
+   step, in the lifecycle's refine phase, clears it, through `state.mjs
+   refine-cap --action clear`), then continue from its
    `current_phase`; no description is needed. Any other workflow
    (`verb-chain`, or a legacy one without the field) → typed conflict:
    refuse, writing nothing, its owner gate included — `start` must not
