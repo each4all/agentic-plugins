@@ -427,10 +427,13 @@ The owner lands the work, and the driver records the landing and waits for it.
 ADR-0062 is unchanged.
 The landing pull request carries the findings a critique deferred at its cap
 (§ Critique convergence), read only through the persona's own reader
-(`state.mjs critique-outcome`): `land-prepare` reconciles that one section in
-the body it opens, is given or reuses, refuses `--execute` before any write
-when the record cannot be read, and prints no merge command for a pull
-request whose body does not carry the recorded list. *Amended 2026-12-04 (ADR-0072 Decision 2, item 3): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072).*
+(`state.mjs critique-outcome`), and the limits a refine run left in the
+engineer's code limits record (ADR-0073 Decision 5, item 2), read only through
+`state.mjs code-limits`: `land-prepare` reconciles each source's section once,
+the critique cap's before the refine cap's, in the body it opens, is given or
+reuses, refuses `--execute` before any write when either record cannot be read
+(an installed engineer too old to read one included), and prints no merge
+command for a pull request whose body does not carry each recorded list. *Amended 2026-12-04 (ADR-0072 Decision 2, item 3): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072).* *Amended 2026-12-14 (the refine cap's section, ADR-0073): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-14--the-refine-caps-section-in-the-landing-pull-request-adr-0073).*
 - **Landing check.**
   - For every `in_progress` subtask whose engineer workflow is archived with its
     terminal marker set, the observer runs `git fetch origin <integration branch>`

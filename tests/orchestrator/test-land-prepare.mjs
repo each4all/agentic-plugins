@@ -12,7 +12,7 @@ import { strictEqual, ok, match, deepStrictEqual } from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { tmpDir } from '../_tmp.mjs';
 
@@ -78,6 +78,12 @@ if (args[0] === 'run' && args[1] === 'list') {
     for (const p of st.prs) p.body = String(p.body).split('\\n\\nKnown limits deferred at the critique cap (ADR-0072):')[0];
     st.stripLimits = false;
   }
+  // stripRefine: an owner removes the refine cap's section only (it is the
+  // last one), once.
+  if (st.stripRefine) {
+    for (const p of st.prs) p.body = String(p.body).split('\\n\\nKnown limits deferred at the refine cap (ADR-0073):')[0];
+    st.stripRefine = false;
+  }
   const sha = opt('--commit');
   const pushed = Object.values(st.prs).some((p) => p.state === 'OPEN' && originHead(p.headRefName) === sha);
   if (st.ci === 'success' && pushed) out([{ databaseId: 1, headSha: sha, status: 'completed', conclusion: 'success', createdAt: '2026-01-01T00:00:00Z', attempt: 1, url: 'u', workflowName: opt('--workflow') }]);
@@ -108,6 +114,18 @@ if (args[0] === 'critique-outcome') {
   process.stdout.write(JSON.stringify(m ? { state: 'ok', outcome: JSON.parse(JSON.parse(m[1])) } : { state: 'absent', outcome: null }) + '\\n');
   process.exit(0);
 }
+// 'code-limits': the child's code limits record as the real reader replies
+// (a FAKE_CODE_LIMITS_REPLY replaces the reply whole); FAKE_ENGINEER_OLD is an
+// engineer too old to know the command, which exits 2 as the real CLI does.
+if (args[0] === 'code-limits') {
+  fs.appendFileSync(process.env.FAKE_ENGINEER_LOG, JSON.stringify({ args, head: null }) + '\\n');
+  if (process.env.FAKE_ENGINEER_OLD) { process.stderr.write('state.mjs: unknown subcommand: code-limits\\n'); process.exit(2); }
+  if (process.env.FAKE_CODE_LIMITS_REPLY) { process.stdout.write(process.env.FAKE_CODE_LIMITS_REPLY); process.exit(0); }
+  const m = /^code_limits: (.*)$/m.exec(fs.readFileSync(opt('--workflow-path'), 'utf8'));
+  const doc = m ? JSON.parse(JSON.parse(m[1])) : null;
+  process.stdout.write(JSON.stringify(doc ? { v: 1, state: 'ok', record_v: 1, entries: doc.entries, diagnostic: null } : { v: 1, state: 'absent', record_v: null, entries: [], diagnostic: null }) + '\\n');
+  process.exit(0);
+}
 const head = execFileSync('git', ['-C', opt('--repo-root'), 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 fs.appendFileSync(process.env.FAKE_ENGINEER_LOG, JSON.stringify({ args, head }) + '\\n');
 if (process.env.FAKE_ENGINEER_FAIL) {
@@ -131,7 +149,7 @@ process.stdout.write(JSON.stringify({ ok: recorded, recorded, commit: named, sta
 if (answer === 'exit-1') process.exit(1);
 `;
 
-async function fixture(t, { behind = true, conflict = false, trailer = true, realEngineer = false, upstreamCopy = false, withBody = true, outcome = null } = {}) {
+async function fixture(t, { behind = true, conflict = false, trailer = true, realEngineer = false, upstreamCopy = false, withBody = true, outcome = null, codeLimits = null } = {}) {
   const dir = tmpDir(t, 'land-prepare-');
   const env = baseEnv();
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
@@ -188,7 +206,9 @@ async function fixture(t, { behind = true, conflict = false, trailer = true, rea
     `current_phase: "commit-complete"\nnext_action: "done"\ntasks: []\nhost_history:\n  - host: "claude"\n    at: "2020-01-01T00:00:00Z"\n    event: "created"\n` +
     // ADR-0072 — the critique outcome, as the persona stores it: the JSON
     // text of the document in a double-quoted scalar.
-    `${outcome ? `critique_outcome: ${JSON.stringify(JSON.stringify(outcome))}\n` : ''}---\n\nbody\n`);
+    `${outcome ? `critique_outcome: ${JSON.stringify(JSON.stringify(outcome))}\n` : ''}` +
+    // ADR-0073 — the code limits record, stored the same way.
+    `${codeLimits ? `code_limits: ${JSON.stringify(JSON.stringify(codeLimits))}\n` : ''}---\n\nbody\n`);
 
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
@@ -889,5 +909,188 @@ describe('land-prepare known limits deferred at the critique cap', () => {
     const r = f.run([]);
     strictEqual(r.status, 0, r.stderr);
     deepStrictEqual(r.json.deferred_limits, { state: 'listed', reason: null, limits: [{ id: 'F2', severity: 'MAJOR', limit: 'A retry after a crash may list the run twice.' }], carried: null });
+  });
+});
+
+// ADR-0073 Decision 5, item 2 — the limits a refine run left in the engineer's
+// code limits record travel in the landing pull request's body beside the
+// critique cap's, under their own heading, once.
+describe('land-prepare known limits deferred at the refine cap', () => {
+  const OUTCOME = {
+    v: 1, run: 4, attempt: null, round: 3, limit: 3, status: 'recorded', source: 'findings',
+    review_attempt: 'review-attempt-3', settled_run_id: 'review-20261201T000000Z-abc123', findings_digest: 'a'.repeat(64), open_critical: 0, open_major: 0,
+    deferred: [{ id: 'F2', severity: 'MAJOR', limit: 'A retry after a crash may list the run twice.', deferred_at_cap: true, deferred_round: 3 }],
+    tree: null, since: { after: null, truncated: 0, orphans: [], gaps: [] }, recorded_at: '2026-12-01T00:00:00Z',
+  };
+  const CRITIQUE = 'Known limits deferred at the critique cap (ADR-0072):\n- F2 (MAJOR): A retry after a crash may list the run twice.';
+  // A record as the engineer writes it (lib/code-limits.mjs, v 1): one
+  // deferred entry, one the owner accepted at the critique cap, the same
+  // finding id as the critique cap's (never merged).
+  const DEF = { id: 'K-1', key: 'finding:F2', state: 'deferred', severity: 'MAJOR', statement: 'A retry may list twice.', why: 'Only after a crash.', revisit: 'When the ledger is rewritten.', origin: { kind: 'refine-run', run: 'rr-20261213T000000Z-abcdef' }, written_at: '2026-12-13T00:00:00Z' };
+  const ACC = { id: 'K-2', key: 'finding:F4', state: 'accepted', severity: 'CRITICAL', statement: 'No lock on X.', effect: 'A race may lose a write.', revisit: 'Next release.', origin: { kind: 'gate', gate: 'critique-cap', exit: 'accept-known-limit', decided_at: '2026-12-13T01:00:00Z' }, accepted_by: { gate: 'critique-cap', exit: 'accept-known-limit', decided_at: '2026-12-13T01:00:00Z' }, written_at: '2026-12-13T01:00:00Z' };
+  const CODE_LIMITS = { v: 1, next: 3, entries: [DEF, ACC], removed: [] };
+  const REFINE = 'Known limits deferred at the refine cap (ADR-0073):\n'
+    + '- K-1 (MAJOR): A retry may list twice. — why it does not change the verdict: Only after a crash.; revisit: When the ledger is rewritten.\n'
+    + '- K-2 (CRITICAL): accepted at critique-cap (exit accept-known-limit, decided 2026-12-13T01:00:00Z): No lock on X. — effect: A race may lose a write.; revisit: Next release.';
+  const STALE = 'Known limits deferred at the refine cap (ADR-0073):\n- K-9 (MINOR): old — why it does not change the verdict: w; revisit: r';
+  const edits = (f) => f.gh().log.filter((a) => a[0] === 'pr' && a[1] === 'edit').length;
+  const setBody = (f, text) => {
+    const prs = f.gh().prs;
+    prs[0] = { ...prs[0], body: text };
+    f.setGh({ prs });
+  };
+
+  it('opens the pull request with both sections, the critique cap first, and a rerun leaves it as it is', async (t) => {
+    const f = await fixture(t, { behind: false, outcome: OUTCOME, codeLimits: CODE_LIMITS });
+    const r = f.run(['--execute']);
+    strictEqual(r.status, 0, r.stderr);
+    strictEqual(f.gh().prs[0].body, `The intended body.\n\n${CRITIQUE}\n\n${REFINE}\n`);
+    deepStrictEqual(r.json.refine_limits.limits.map((l) => l.id), ['K-1', 'K-2']);
+    strictEqual(r.json.refine_limits.carried, true);
+    strictEqual(r.json.deferred_limits.carried, true);
+    strictEqual(r.json.merge_commands.length, 2);
+    const again = f.run(['--execute']);
+    strictEqual(again.status, 0, again.stderr);
+    deepStrictEqual(again.json.actions, []);
+    strictEqual(edits(f), 0);
+  });
+
+  it('replaces a stale refine section in an open pull request, keeping the rest of its body', async (t) => {
+    const f = await fixture(t, { behind: false, codeLimits: CODE_LIMITS });
+    strictEqual(f.run(['--execute']).status, 0);
+    setBody(f, `Opened by hand.\n\n${STALE}\n\nTrailing note.`);
+    const r = f.run(['--execute']);
+    strictEqual(r.status, 0, r.stderr);
+    strictEqual(f.gh().prs[0].body, `Opened by hand.\n\nTrailing note.\n\n${REFINE}\n`);
+    ok(r.json.actions.some((a) => /known limits/.test(a)), r.json.actions.join('; '));
+    // The record lists none any more: the stale section goes, the rest stays.
+    const empty = await fixture(t, { behind: false, codeLimits: { v: 1, next: 1, entries: [], removed: [] } });
+    strictEqual(empty.run(['--execute']).status, 0);
+    setBody(empty, `Body.\n\n${STALE}`);
+    strictEqual(empty.run(['--execute']).status, 0);
+    strictEqual(empty.gh().prs[0].body, 'Body.\n');
+  });
+
+  it('keeps each section once from a commit body that Phase 7 wrote with both', async (t) => {
+    const f = await fixture(t, { behind: false, outcome: OUTCOME, codeLimits: CODE_LIMITS });
+    f.git(f.work, 'switch', '-q', BRANCH);
+    fs.writeFileSync(path.join(f.dir, 'msg2.txt'), `feat(plugin/orchestrator): add a\n\nThe intended body.\n\n${CRITIQUE}\n\n${REFINE}\n\nWorkflow-ID: ${CHILD}\n`);
+    f.git(f.work, 'commit', '-q', '--amend', '--cleanup=verbatim', '-F', path.join(f.dir, 'msg2.txt'));
+    f.git(f.work, 'switch', '-q', 'main');
+    const r = f.run(['--execute']);
+    strictEqual(r.status, 0, r.stderr);
+    strictEqual(f.gh().prs[0].body, `The intended body.\n\n${CRITIQUE}\n\n${REFINE}\n`);
+    strictEqual(edits(f), 0);
+  });
+
+  it('refuses before any write when the installed engineer is too old to read the record, never reading it as none', async (t) => {
+    const f = await fixture(t, { behind: false, codeLimits: CODE_LIMITS });
+    const before = f.refs();
+    const old = { FAKE_ENGINEER_OLD: '1' };
+    const r = f.run(['--execute'], old);
+    strictEqual(r.status, 1);
+    strictEqual(r.json.refused, 'limits-unknown');
+    match(r.json.detail, /refine run left in its code limits record cannot be read .*exited 2/);
+    deepStrictEqual(f.refs(), before);
+    strictEqual(f.gh().prs.length, 0);
+    strictEqual(f.git(f.origin, 'branch', '--list', BRANCH), '');
+    // Once ready, a dry run by the older engineer withholds both merge commands.
+    strictEqual(f.run(['--execute']).status, 0);
+    const dry = f.run([], old);
+    strictEqual(dry.status, 0, dry.stderr);
+    strictEqual(dry.json.stage, 'ready');
+    strictEqual(dry.json.refine_limits.state, 'unknown');
+    strictEqual(dry.json.merge_withheld, true);
+    deepStrictEqual(dry.json.merge_commands, []);
+    ok(dry.json.notes.some((n) => /no merge command: the known limits deferred at the refine cap cannot be read/.test(n)), JSON.stringify(dry.json.notes));
+    // A child with no record is read without asking the engineer at all.
+    const none = await fixture(t, { behind: false });
+    strictEqual(none.run(['--execute'], old).status, 0);
+    strictEqual(none.engineerCalls().filter((c) => c.args[0] === 'code-limits').length, 0);
+  });
+
+  it('is unknown for a later-version record or a reply it does not know', async (t) => {
+    const f = await fixture(t, { behind: false, codeLimits: CODE_LIMITS });
+    for (const reply of [{ v: 1, state: 'later-version', record_v: null, entries: null, diagnostic: 'code_limits is a later version (v 2)' }, { v: 2, state: 'ok', record_v: 1, entries: [] }, 'not json']) {
+      const r = f.run(['--execute'], { FAKE_CODE_LIMITS_REPLY: typeof reply === 'string' ? reply : JSON.stringify(reply) });
+      strictEqual(r.status, 1, JSON.stringify(reply));
+      strictEqual(r.json.refused, 'limits-unknown');
+    }
+  });
+
+  it('withholds the merge for a body that lost only the refine section, and puts it back during the CI wait', async (t) => {
+    const f = await fixture(t, { behind: false, outcome: OUTCOME, codeLimits: CODE_LIMITS });
+    strictEqual(f.run(['--execute']).status, 0);
+    setBody(f, `The intended body.\n\n${CRITIQUE}`);
+    const dry = f.run([]);
+    strictEqual(dry.status, 0, dry.stderr);
+    strictEqual(dry.json.deferred_limits.carried, true);
+    strictEqual(dry.json.refine_limits.carried, false);
+    deepStrictEqual(dry.json.merge_commands, []);
+    ok(dry.json.notes.some((n) => /no merge command: .*refine cap as recorded/.test(n)), JSON.stringify(dry.json.notes));
+    // Restored, then removed again by an owner edit during the CI wait.
+    strictEqual(f.run(['--execute']).status, 0);
+    f.setGh({ stripRefine: true });
+    const r = f.run(['--execute']);
+    strictEqual(r.status, 0, r.stderr);
+    strictEqual(f.gh().stripRefine, false, 'the owner edit happened');
+    strictEqual(f.gh().prs[0].body, `The intended body.\n\n${CRITIQUE}\n\n${REFINE}\n`);
+    strictEqual(r.json.refine_limits.carried, true);
+    strictEqual(r.json.merge_commands.length, 2);
+    strictEqual(fs.readFileSync(path.join(f.work, '.agentic-plugins/runs/landing', f.macroId, 'A', 'squash-body.txt'), 'utf8'), `The intended body.\n\n${CRITIQUE}\n\n${REFINE}\n`);
+  });
+
+  it('refuses to rewrite an open pull request whose body cannot be read', async (t) => {
+    const f = await fixture(t, { behind: false, codeLimits: CODE_LIMITS });
+    strictEqual(f.run(['--execute']).status, 0);
+    setBody(f, null);
+    const r = f.run(['--execute']);
+    strictEqual(r.status, 1);
+    strictEqual(r.json.refused, 'pr-body-unreadable');
+    strictEqual(edits(f), 0);
+  });
+
+  it('reads every archived copy of the child: identical ones land, differing ones refuse (owner O2)', async (t) => {
+    const f = await fixture(t, { behind: false, codeLimits: CODE_LIMITS });
+    const copy = path.join(path.dirname(f.childFile), `${CHILD}.copy.md`);
+    fs.copyFileSync(f.childFile, copy);
+    const same = f.run([]);
+    strictEqual(same.status, 0, same.stderr);
+    strictEqual(same.json.refine_limits.limits.length, 2);
+    // The second copy holds a record the first does not.
+    fs.writeFileSync(copy, fs.readFileSync(f.childFile, 'utf8').replace(/^code_limits: .*\n/m, ''));
+    const r = f.run([]);
+    strictEqual(r.status, 1);
+    strictEqual(r.json.refused, 'child-ambiguous');
+    // Copies whose entries render alike but differ in a field the body does
+    // not show (the finding key) refuse too (review run 4c0cec).
+    const other = { ...CODE_LIMITS, entries: [{ ...DEF, key: 'finding:F9' }, ACC] };
+    fs.writeFileSync(copy, fs.readFileSync(f.childFile, 'utf8').replace(/^code_limits: .*$/m, `code_limits: ${JSON.stringify(JSON.stringify(other))}`));
+    const hidden = f.run([]);
+    strictEqual(hidden.status, 1);
+    strictEqual(hidden.json.refused, 'child-ambiguous');
+  });
+
+  it("reads the archived child's record through the real engineer code-limits", async (t) => {
+    const f = await fixture(t, { behind: false, codeLimits: CODE_LIMITS, realEngineer: true });
+    ok(f.childFile.includes(`${path.sep}archive${path.sep}`), 'the child is archived');
+    const r = f.run([]);
+    strictEqual(r.status, 0, r.stderr);
+    strictEqual(r.json.refine_limits.state, 'listed');
+    const LAND = await import(pathToFileURL(path.join(REPO_ROOT, 'plugins/orchestrator/scripts/lib/land-prepare-plan.mjs')).href);
+    deepStrictEqual(LAND.refineLimitsLines(r.json.refine_limits.limits).join('\n'), REFINE);
+  });
+
+  it('tells two later versions of the record apart through the real engineer, so the copies refuse (critique C2-F2)', async (t) => {
+    const f = await fixture(t, { behind: false, codeLimits: { ...CODE_LIMITS, v: 2 }, realEngineer: true });
+    const copy = path.join(path.dirname(f.childFile), `${CHILD}.copy.md`);
+    fs.copyFileSync(f.childFile, copy);
+    const same = f.run([]);
+    strictEqual(same.json.refine_limits.state, 'unknown', same.stderr);
+    strictEqual(same.json.refused ?? null, null, 'two copies of one later version are one record');
+    fs.writeFileSync(copy, fs.readFileSync(f.childFile, 'utf8').replace(/^code_limits: .*$/m, `code_limits: ${JSON.stringify(JSON.stringify({ ...CODE_LIMITS, v: 3 }))}`));
+    const r = f.run([]);
+    strictEqual(r.status, 1);
+    strictEqual(r.json.refused, 'child-ambiguous');
   });
 });

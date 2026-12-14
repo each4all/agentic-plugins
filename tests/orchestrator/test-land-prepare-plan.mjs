@@ -6,7 +6,7 @@
 
 import { describe, it } from 'node:test';
 import { deepStrictEqual, strictEqual, ok, match } from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -350,6 +350,150 @@ describe('known limits deferred at the critique cap', () => {
   });
 });
 
+// ADR-0073 Decision 5, item 2 — the limits a refine run left (the engineer's
+// code limits record) travel beside the critique cap's, under their own
+// heading, in the Phase 7 commit body's order.
+describe('known limits deferred at the refine cap', () => {
+  const R = plan.REFINE_LIMITS_HEADING;
+  const H = plan.DEFERRED_LIMITS_HEADING;
+  const DEF = { id: 'K-1', key: 'finding:F3', state: 'deferred', severity: 'MAJOR', statement: 'A retry may list twice.', why: 'Only after a crash.', revisit: 'When the ledger is rewritten.', origin: { kind: 'refine-run', run: 'rr-20261213T000000Z-abcdef' }, written_at: '2026-12-13T00:00:00Z' };
+  const ACC = { id: 'K-2', key: 'finding:F4', state: 'accepted', severity: 'CRITICAL', statement: 'No lock on X.', effect: 'A race may lose a write.', revisit: 'Next release.', origin: { kind: 'gate', gate: 'critique-cap', exit: 'accept-known-limit', decided_at: '2026-12-13T01:00:00Z' }, accepted_by: { gate: 'critique-cap', exit: 'accept-known-limit', decided_at: '2026-12-13T01:00:00Z' }, written_at: '2026-12-13T01:00:00Z' };
+  const reply = (entries, extra = {}) => ({ v: 1, state: 'ok', record_v: 1, entries, diagnostic: null, ...extra });
+
+  it('lists every entry of a record it reads, in order, an empty list included', () => {
+    const r = plan.refineLimitsOf(reply([DEF, ACC]));
+    strictEqual(r.state, 'listed');
+    deepStrictEqual(r.limits.map((l) => [l.id, l.state]), [['K-1', 'deferred'], ['K-2', 'accepted']]);
+    deepStrictEqual(plan.refineLimitsOf(reply([])), { state: 'listed', limits: [], reason: null });
+  });
+
+  it('is unknown for a reply or record it cannot vouch for, never none', () => {
+    // absent contradicts the frontmatter key the helper asked for; an older
+    // or a later reader's reply, or record, is not this helper's to read.
+    for (const r of [null, [], 'x', { v: 1, state: 'absent', record_v: null, entries: [], diagnostic: null },
+      { v: 1, state: 'later-version', record_v: null, entries: null, diagnostic: 'code_limits is a later version' },
+      { v: 1, state: 'unreadable', record_v: null, entries: null, diagnostic: 'x' },
+      reply([DEF], { v: 2 }), reply([DEF], { v: undefined }), reply([DEF], { record_v: 2 }), reply({}), reply(Array(65).fill(DEF))]) {
+      strictEqual(plan.refineLimitsOf(r).state, 'unknown', JSON.stringify(r)?.slice(0, 120));
+    }
+    match(plan.refineLimitsOf({ v: 1, state: 'later-version', entries: null, diagnostic: 'code_limits is a later version (v 2)' }).reason, /later-version \(code_limits is a later version/);
+  });
+
+  it("is unknown for an entry the engineer's record would not hold", () => {
+    const LS = String.fromCharCode(0x2028);
+    for (const bad of [
+      { ...DEF, id: 'K-0' }, { ...DEF, id: 'F1' }, { ...DEF, id: 'K-1000000' },
+      { ...DEF, severity: 'HIGH' }, { ...DEF, severity: 'CRITICAL' }, { ...DEF, state: 'open' },
+      { ...DEF, statement: 'two\nlines' }, { ...DEF, statement: `a${LS}b` }, { ...DEF, why: ' padded' }, { ...DEF, revisit: '' },
+      { ...DEF, statement: 'x'.repeat(1001) }, { ...DEF, why: undefined }, { ...DEF, effect: 'e' }, { ...DEF, accepted_by: ACC.accepted_by },
+      { ...ACC, effect: undefined }, { ...ACC, why: 'w' }, { ...ACC, accepted_by: undefined },
+      { ...ACC, accepted_by: { ...ACC.accepted_by, exit: 'defer' } }, { ...ACC, accepted_by: { ...ACC.accepted_by, gate: 'scope-routing' } },
+      { ...ACC, accepted_by: { ...ACC.accepted_by, decided_at: '2026-02-30T00:00:00Z' } }, { ...ACC, accepted_by: { ...ACC.accepted_by, decided_at: '2026-12-13T01:00:00.000Z' } },
+    ]) strictEqual(plan.refineLimitsOf(reply([bad])).state, 'unknown', JSON.stringify(bad).slice(0, 160));
+    strictEqual(plan.refineLimitsOf(reply([DEF, { ...ACC, id: 'K-1' }])).state, 'unknown', 'an id listed twice');
+    // An ok reply that carries a diagnostic contradicts itself; a gate that is
+    // not a string never reaches the exits table by coercion (review run 4c0cec).
+    strictEqual(plan.refineLimitsOf({ ...reply([]), diagnostic: 'failed' }).state, 'unknown');
+    strictEqual(plan.refineLimitsOf(reply([{ ...ACC, accepted_by: { ...ACC.accepted_by, gate: ['critique-cap'] } }])).state, 'unknown');
+    const rf = { gate: 'recurring-finding', exit: 'defer', decided_at: '2026-12-13T01:00:00Z' };
+    strictEqual(plan.refineLimitsOf(reply([{ ...ACC, origin: { kind: 'gate', ...rf }, accepted_by: rf }])).state, 'listed');
+    // The engineer's v1 decoder refuses these, so no reply of it holds them
+    // (critique C1-F1): a gate origin that is not the acceptance, an entry
+    // missing its key, origin or time, a field the record does not have, a
+    // deferred entry whose origin is a gate.
+    for (const bad of [
+      { ...ACC, accepted_by: rf },
+      (({ key, ...e }) => e)(DEF), (({ origin, ...e }) => e)(DEF), (({ written_at, ...e }) => e)(DEF),
+      { ...DEF, extra: 1 }, { ...DEF, origin: { kind: 'refine-run', run: 'not-a-run' } },
+      { ...DEF, origin: { kind: 'gate', ...rf } },
+      { ...ACC, accepted_by: { ...ACC.accepted_by, note: 'x' } },
+    ]) strictEqual(plan.refineLimitsOf(reply([bad])).state, 'unknown', JSON.stringify(bad).slice(0, 160));
+  });
+
+  it("renders each entry as the engineer's own reader does (drift guard)", async () => {
+    const eng = await import(resolve(REPO_ROOT, 'plugins/engineer/scripts/lib/code-limits.mjs'));
+    const listed = plan.refineLimitsOf(reply([DEF, ACC])).limits;
+    deepStrictEqual(plan.refineLimitsLines(listed), [eng.REFINE_LIMITS_HEADING, ...eng.codeLimitLines([DEF, ACC])]);
+  });
+
+  it("keeps a Phase 7 commit body's two sections once, in order, through the pull request's default body", async () => {
+    const p7 = await import(resolve(REPO_ROOT, 'plugins/engineer/scripts/phase7-commit.mjs'));
+    const critique = [{ id: 'F2', severity: 'MAJOR', limit: 'A cap limit.' }];
+    // The same finding id in both sources: never merged.
+    const refine = plan.refineLimitsOf(reply([{ ...DEF, key: 'finding:F2' }, ACC])).limits;
+    const deferredRead = { state: 'ok', current: true, outcome: { status: 'recorded', deferred: [{ id: 'F2', severity: 'MAJOR', limit: 'A cap limit.', deferred_at_cap: true }] } };
+    const body = p7.composeBody({ workflowId: CHILD, intendedBody: 'The intended body.', deferredLimits: p7.deferredAtCapLimits(deferredRead), refineLimits: [{ ...DEF, key: 'finding:F2' }, ACC] });
+    for (const n of [1, 3]) {
+      const commits = Array.from({ length: n }, (_, i) => ({ message: `feat(x): part ${i}\n\n${body}\n` }));
+      const pr = plan.defaultPullRequestBody(commits);
+      const once = plan.withLimitSections(pr, { critique, refine });
+      strictEqual(plan.withLimitSections(once, { critique, refine }), once, `a fixed point (${n} commits)`);
+      strictEqual(once.split(H).length - 1, 1, `the critique cap's section once (${n} commits)`);
+      strictEqual(once.split(R).length - 1, 1, `the refine cap's section once (${n} commits)`);
+      ok(once.indexOf(H) < once.indexOf(R), 'the critique cap first');
+      deepStrictEqual(plan.limitSectionsCarried(once, { critique, refine }), { critique: true, refine: true });
+      strictEqual(plan.bodyProblem(once), null);
+      if (n === 1) strictEqual(once, pr, 'a single commit body is already reconciled');
+    }
+  });
+
+  it('reconciles each source on its own: null leaves its sections, [] removes them, the order is critique then refine', () => {
+    const critique = [{ id: 'F2', severity: 'MAJOR', limit: 'two' }];
+    const refine = plan.refineLimitsOf(reply([DEF])).limits;
+    const C = plan.deferredLimitsLines(critique).join('\n');
+    const RS = plan.refineLimitsLines(refine).join('\n');
+    const staleR = `${R}\n- K-9 (MINOR): old — why it does not change the verdict: w; revisit: r`;
+    strictEqual(plan.withLimitSections(`Body.\n\n${staleR}\n\n${C}`, { critique, refine }), `Body.\n\n${C}\n\n${RS}`);
+    strictEqual(plan.withLimitSections(`Body.\n\n${staleR}`, { critique: null, refine }), `Body.\n\n${RS}`);
+    strictEqual(plan.withLimitSections(`Body.\n\n${C}\n\n${staleR}`, { critique, refine: null }), `Body.\n\n${staleR}\n\n${C}`);
+    strictEqual(plan.withLimitSections(`Body.\n\n${C}\n\n${staleR}`, { critique: null, refine: [] }), `Body.\n\n${C}`);
+    strictEqual(plan.withLimitSections(`${C}\n\n${staleR}`, { critique: [], refine: [] }), '');
+    strictEqual(plan.withLimitSections('Body.\r\n', {}), 'Body.');
+    // An owner's line in the critique's form right after the refine section
+    // is not one of its lines, and stays (critique C2-F3).
+    const owned = plan.withLimitSections(`Body.\n\n${RS}\n- F4 (MAJOR): An owner-added follow-up.`, { critique: null, refine });
+    ok(owned.includes('- F4 (MAJOR): An owner-added follow-up.'), owned);
+    strictEqual(plan.withLimitSections(owned, { critique: null, refine }), owned);
+    // The critique-only wrapper leaves the refine cap's section alone.
+    strictEqual(plan.withDeferredLimits(`Body.\n\n${staleR}`, critique), `Body.\n\n${staleR}\n\n${C}`);
+  });
+
+  it('judges each section carried on its own, and only as recorded', () => {
+    const critique = [{ id: 'F2', severity: 'MAJOR', limit: 'two' }];
+    const refine = plan.refineLimitsOf(reply([DEF])).limits;
+    const C = plan.deferredLimitsLines(critique).join('\n');
+    const RS = plan.refineLimitsLines(refine).join('\n');
+    deepStrictEqual(plan.limitSectionsCarried(`B\n\n${C}\n\n${RS}`, { critique, refine }), { critique: true, refine: true });
+    // Out of order is still carried; only the edit puts it back in order.
+    deepStrictEqual(plan.limitSectionsCarried(`B\n\n${RS}\n\n${C}`, { critique, refine }), { critique: true, refine: true });
+    deepStrictEqual(plan.limitSectionsCarried(`B\n\n${C}`, { critique, refine }), { critique: true, refine: false });
+    deepStrictEqual(plan.limitSectionsCarried(`B\n\n${RS}\n\n${RS}`, { critique: null, refine }), { critique: null, refine: false });
+    deepStrictEqual(plan.limitSectionsCarried(`B\n\n${RS.replace('Only after', 'Not after')}`, { critique: [], refine }), { critique: true, refine: false });
+    deepStrictEqual(plan.limitSectionsCarried(`B\n\n${RS}`, { critique, refine: [] }), { critique: false, refine: false });
+    deepStrictEqual(plan.limitSectionsCarried('B', { critique: [], refine: [] }), { critique: true, refine: true });
+    // A heading inside a fenced example is the owner's text, never a section.
+    deepStrictEqual(plan.limitSectionsCarried(`B\n\n\`\`\`\n${RS}\n\`\`\``, { refine }), { critique: null, refine: false });
+  });
+
+  it('says in the text headline when the known limits withhold the merge of a ready pull request', () => {
+    const base = { stage: 'ready', mode: 'dry-run', macro: 'm', subtask: 'A', branch: 'b', integration: 'main', head: A, remote_head: A, integration_tip: B, fresh: true, commits: [], packages: [], comparison: { state: 'same' }, pull_request: null, ci: null, actions: [], notes: [], merge_commands: [],
+      deferred_limits: { state: 'none', limits: [], carried: null }, refine_limits: { state: 'unknown', reason: 'x', limits: [], carried: null } };
+    const text = cli.reportText({ ...base, merge_withheld: true });
+    match(text, /^◆ Ready, merge withheld \(known limits\)/);
+    match(text, /known limits deferred at the refine cap: unknown \(x\)/);
+    match(cli.reportText({ ...base, merge_withheld: false }), /^✓ Ready to merge/);
+  });
+
+  it('pins the scanner where it reads Markdown differently from Phase 7 (owner O1 = A, a stated limit)', () => {
+    const refine = plan.refineLimitsOf(reply([DEF])).limits;
+    const RS = plan.refineLimitsLines(refine).join('\n');
+    // An indented code block (four spaces) is not a fence to this scanner:
+    // a heading inside it is read as a section and replaced.
+    const indented = `Example:\n\n    ${R}\n    - K-7 (MINOR): shown — why it does not change the verdict: w; revisit: r\n\nEnd.`;
+    strictEqual(plan.withLimitSections(indented, { refine }), `Example:\n\nEnd.\n\n${RS}`);
+  });
+});
+
 describe('readDeferredLimits frontmatter probe (critique round 1, peer)', () => {
   const write = (t, fm) => {
     const dir = tmpDir(t, 'limits-probe-');
@@ -372,5 +516,33 @@ describe('readDeferredLimits frontmatter probe (critique round 1, peer)', () => 
   it('finds the top-level key past a value that starts with dashes, and asks the reader', (t) => {
     const file = write(t, 'note: "---metadata"\n---x: 1\ncritique_outcome: "{}"\n');
     strictEqual(cli.readDeferredLimits({ childFile: file, ...noEngine }).state, 'unknown');
+  });
+
+  // Owner decision O2 compares copies of the child on what the reader gave,
+  // not only on what the body shows (critique C1-F2, C1-F3).
+  it("keeps the reader's state and full entries, so copies that differ beyond the body differ", (t) => {
+    const root = tmpDir(t, 'limits-engine-');
+    mkdirSync(join(root, 'scripts'));
+    writeFileSync(join(root, 'scripts', 'state.mjs'), "// 'critique-outcome' 'code-limits'\n");
+    const reading = (stdout) => ({ engineerRoot: root, repoRoot: '/', node: () => ({ ok: true, code: 0, stdout, stderr: '' }) });
+    const outcome = (round) => JSON.stringify({ state: 'ok', outcome: { v: 1, status: 'recorded', deferred: [{ id: 'F2', severity: 'MAJOR', limit: 'L.', deferred_at_cap: true, deferred_round: round }] } });
+    const crit = write(t, 'critique_outcome: "{}"\n');
+    const [a2, a3] = [2, 3].map((r) => cli.readDeferredLimits({ childFile: crit, ...reading(outcome(r)) }));
+    deepStrictEqual(a2.limits, a3.limits);
+    ok(a2.record !== a3.record, 'a deferral round the body does not show still differs');
+    const code = write(t, 'code_limits: "{}"\n');
+    const [later, bad] = ['later-version', 'unreadable'].map((state) => cli.readRefineLimits({ childFile: code, ...reading(JSON.stringify({ v: 1, state, record_v: null, entries: null, diagnostic: 'x' })) }));
+    strictEqual(later.state, 'unknown');
+    strictEqual(bad.state, 'unknown');
+    ok(later.record !== bad.record, "the reader's own state tells the copies apart");
+    // Two later versions of the record are two records (critique C2-F2).
+    const [v2, v3] = [2, 3].map((v) => cli.readRefineLimits({ childFile: code, ...reading(JSON.stringify({ v: 1, state: 'later-version', record_v: v, entries: null, diagnostic: 'later' })) }));
+    ok(v2.record !== v3.record, 'record versions tell the copies apart');
+    // Member order is not a difference (refine-verify run 335c55).
+    const flip = (o) => Object.fromEntries(Object.entries(o).reverse());
+    const entry = { id: 'K-1', key: 'finding:F2', state: 'deferred', severity: 'MAJOR', statement: 'S.', why: 'W.', revisit: 'R.', origin: { kind: 'refine-run', run: 'rr-20261213T000000Z-abcdef' }, written_at: '2026-12-13T00:00:00Z' };
+    const [x, y] = [entry, flip(entry)].map((e) => cli.readRefineLimits({ childFile: code, ...reading(JSON.stringify({ v: 1, state: 'ok', record_v: 1, entries: [e], diagnostic: null })) }));
+    strictEqual(x.state, 'listed');
+    strictEqual(x.record, y.record);
   });
 });

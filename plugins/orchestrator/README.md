@@ -86,11 +86,14 @@ the steps stay manual**, and the host-neutral state it reads (`next_step_*`,
   lease on the remote head it read, opens or reuses the pull request, waits for
   CI on exactly that head and prints the merge command, bound to the head with
   `--match-head-commit`. The pull request's body carries the known limits the
-  subtask's critique deferred at its cap, once, read from the child's critique
+  subtask's critique deferred at its cap, read from the child's critique
   outcome through the engineer's `state.mjs critique-outcome` (ADR-0072
-  Decision 2, item 3); a record it cannot read, or one whose findings were not
-  recorded, refuses `--execute` before any write, and a body that does not
-  carry the list gets no merge command. Every stage is derived again from git and GitHub, so a rerun resumes
+  Decision 2, item 3), and after them the limits its refine run left, read
+  from the child's code limits record through `state.mjs code-limits`
+  (ADR-0073 Decision 5, item 2), each section once; a record it cannot read
+  (one whose findings were not recorded, or one the installed engineer is too
+  old to read) refuses `--execute` before any write, and a body that does not
+  carry each list gets no merge command. Every stage is derived again from git and GitHub, so a rerun resumes
   after any interruption. It never merges, and it refuses under an autopilot
   run.
 - **Halts** print the reason and its pointer, write

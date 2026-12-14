@@ -29,7 +29,11 @@
 //      record a committed comparison; the known limits the child's critique
 //      deferred at its cap can be read (ADR-0072 Decision 2, item 3: through
 //      the engineer's `state.mjs critique-outcome`, when the child holds a
-//      critique outcome), since the pull request's body carries them;
+//      critique outcome), and so can those its refine run left (ADR-0073
+//      Decision 5, item 2: through `state.mjs code-limits`, when the child
+//      holds a code limits record; an engineer too old to read it is unknown,
+//      never none), in every archived copy of the child alike, since the pull
+//      request's body carries them;
 //   2. rebase onto origin/<integration> when the branch does not contain its
 //      tip, in a scratch detached worktree with hooks, update-refs and
 //      autosquash off; a conflict leaves the branch ref untouched; the result
@@ -44,8 +48,9 @@
 //      the helper's own and may be replaced;
 //   5. the pull request of this attempt reused (head the branch, base the
 //      integration branch, opened after the dispatch), or opened; its body
-//      carries the known limits section once (a body that lacks it, or holds
-//      another list, is edited);
+//      carries each known limits section once, the critique cap's before the
+//      refine cap's (a body that lacks one, or holds another list, is edited;
+//      one gh does not give as text is refused, never rewritten);
 //   6. CI: the latest run of each required workflow on that exact head;
 //   7. a recheck of the local head, remote head, pull request head and
 //      integration tip, then the readiness report with the merge command,
@@ -61,9 +66,10 @@ import path from 'node:path';
 
 import { absorbOutputErrors, exitAfterFlush, isCliEntry } from './lib/cli-entry.mjs';
 import {
-  DEFAULT_CI_WORKFLOWS, bodyProblem, checkInterval, ciVerdict, defaultPullRequestBody, deferredLimitsLines,
+  DEFAULT_CI_WORKFLOWS, bodyProblem, canonicalJson, checkInterval, ciVerdict, defaultPullRequestBody, deferredLimitsLines,
   deferredLimitsOf, isOid, mergeCommands, nextStage, normalizeText, packageKeysOf, rebasedSeriesProblem,
-  remoteHeadProblem, selectPullRequest, splitMessage, squashText, titleProblem, withDeferredLimits,
+  limitSectionsCarried, refineLimitsLines, refineLimitsOf, remoteHeadProblem, selectPullRequest, splitMessage,
+  squashText, titleProblem, withLimitSections,
 } from './lib/land-prepare-plan.mjs';
 import { defaultStateRoot, repositoryRoots } from './lib/state-root.mjs';
 
@@ -290,21 +296,29 @@ export function readComparison(childFile, commit) {
  * engineer that has no such reader, a reader that fails or prints what this
  * helper does not know, is unknown, as is a child that cannot be read.
  */
-export function readDeferredLimits({ childFile, engineerRoot, node, repoRoot }) {
+// Whether the child's frontmatter names `key`: true, false, or the error
+// that kept it from being read. The frontmatter up to its closing delimiter
+// line, and the record as one of its top-level keys (an older release that
+// carries the key unread writes it back as one too); a mention of it inside a
+// value names no record.
+function frontmatterNames(childFile, key) {
   let text;
   try {
     text = fs.readFileSync(childFile, 'utf8');
   } catch (err) {
-    return { state: 'unknown', limits: [], reason: `the child workflow cannot be read (${err.message})` };
+    return err;
   }
-  // The frontmatter up to its closing delimiter line, and the record as one of
-  // its top-level keys (an older release that carries the key unread writes it
-  // back as one too); a mention of it inside a value names no record.
   const close = /\r?\n---\r?\n/.exec(text.slice(3));
   const fm = close ? text.slice(0, close.index + 3) : text;
   // Lines split on LF (a CR before it dropped) only: a JavaScript multiline
   // anchor would also break at U+2028 or U+2029 inside a quoted value.
-  if (!fm.split('\n').some((l) => l.startsWith('critique_outcome:'))) return { state: 'none', limits: [], reason: null };
+  return fm.split('\n').some((l) => l.startsWith(`${key}:`));
+}
+
+export function readDeferredLimits({ childFile, engineerRoot, node, repoRoot }) {
+  const names = frontmatterNames(childFile, 'critique_outcome');
+  if (names instanceof Error) return { state: 'unknown', limits: [], reason: `the child workflow cannot be read (${names.message})` };
+  if (!names) return { state: 'none', limits: [], reason: null };
   const cli = engineerRoot ? path.join(engineerRoot, 'scripts', 'state.mjs') : null;
   let capable = false;
   if (cli) {
@@ -315,7 +329,42 @@ export function readDeferredLimits({ childFile, engineerRoot, node, repoRoot }) 
   if (!r.ok) return { state: 'unknown', limits: [], reason: `critique-outcome failed (${firstLine(r.stderr) || `exit ${r.code}`})` };
   let reply = null;
   try { reply = JSON.parse(r.stdout); } catch { reply = null; }
-  return deferredLimitsOf(reply);
+  // `record`: the reader's state and every deferral it gave (ledger and
+  // round included), so two copies of the child are compared beyond what the
+  // body shows.
+  const deferred = reply?.outcome?.deferred ?? null;
+  return { ...deferredLimitsOf(reply), record: canonicalJson({ state: reply?.state ?? null, deferred }) };
+}
+
+/**
+ * ADR-0073 Decision 5, item 2 — the limits a refine run left in the child's
+ * code limits record: `{ state: 'none'|'listed'|'unknown', limits, reason }`
+ * (land-prepare-plan.mjs refineLimitsOf). A child whose frontmatter names no
+ * `code_limits` record has none. One that names it is read by the engineer's
+ * own reader, `state.mjs code-limits`, on the archived file, never decoded
+ * here. The reader is called whatever its source says: an engineer too old to
+ * know the command (it exits 2, unknown subcommand), a reader that fails or
+ * prints what this helper does not know, and a child that cannot be read are
+ * unknown, never none, so a record an older engineer cannot decode never
+ * reads as no limits.
+ */
+export function readRefineLimits({ childFile, engineerRoot, node, repoRoot }) {
+  const names = frontmatterNames(childFile, 'code_limits');
+  if (names instanceof Error) return { state: 'unknown', limits: [], reason: `the child workflow cannot be read (${names.message})` };
+  if (!names) return { state: 'none', limits: [], reason: null };
+  if (!engineerRoot) return { state: 'unknown', limits: [], reason: 'no installed engineer CLI reads a code limits record (code-limits)' };
+  const cli = path.join(engineerRoot, 'scripts', 'state.mjs');
+  const r = node(repoRoot, [cli, 'code-limits', '--workflow-path', childFile, '--format', 'json']);
+  if (!r.ok) {
+    return { state: 'unknown', limits: [], reason: r.code === 2
+      ? `the installed engineer CLI does not read a code limits record (code-limits exited 2: ${firstLine(r.stderr) || 'unknown subcommand'}); install an engineer release that ships it`
+      : `code-limits failed (${firstLine(r.stderr) || `exit ${r.code}`})` };
+  }
+  let reply = null;
+  try { reply = JSON.parse(r.stdout); } catch { reply = null; }
+  // `record`: the entries as the reader gave them, every field included, so
+  // two copies of the child are compared beyond what the body shows.
+  return { ...refineLimitsOf(reply), record: canonicalJson({ state: reply?.state ?? null, record_v: reply?.record_v ?? null, entries: reply?.entries ?? null, diagnostic: reply?.diagnostic ?? null }) };
 }
 
 /**
@@ -441,20 +490,44 @@ export async function prepareLanding({
   // The engineer CLI that records a committed comparison, and reads the
   // child's critique outcome.
   let engineerRoot = null;
+  // The critique cap's limits (ADR-0072 Decision 2, item 3) and the refine
+  // cap's (ADR-0073 Decision 5, item 2), each { state, limits, reason }.
   let limits;
-  // The list the pull request body is reconciled to: the record's, an empty
-  // one included; null when there is no record or it cannot be read.
-  const listed = () => (limits.state === 'listed' ? limits.limits : null);
+  let refineLimits;
+  // The lists the pull request body is reconciled to, one per source: the
+  // record's, an empty one included; null when there is no record or it
+  // cannot be read (land-prepare-plan.mjs withLimitSections).
+  const sources = () => ({
+    critique: limits.state === 'listed' ? limits.limits : null,
+    refine: refineLimits.state === 'listed' ? refineLimits.limits : null,
+  });
+  const anyListed = () => limits.state === 'listed' || refineLimits.state === 'listed';
   {
     const discover = discoverEngineer ?? (async () => {
       const { discoverEngineerPluginRoot } = await import('./discover-engineer.mjs');
       return discoverEngineerPluginRoot({ env });
     });
     try { engineerRoot = await discover(); } catch { engineerRoot = null; }
-    limits = readDeferredLimits({ childFile, engineerRoot, node, repoRoot });
+    // Owner decision O2 (S7 plan v2): every copy of the child is read, and
+    // copies whose records read differently refuse, so a second copy's
+    // limits are never missed for the first's.
+    const readAll = (reader) => {
+      const reads = claim.paths.map((file) => reader({ childFile: file, engineerRoot, node, repoRoot }));
+      const same = (a, b) => a.state === b.state && JSON.stringify(a.limits) === JSON.stringify(b.limits) && a.record === b.record;
+      if (reads.some((r) => !same(r, reads[0]))) {
+        refuse('child-ambiguous', `engineer workflow ${child} has ${claim.paths.length} copies whose known limits read differently (${reads.map((r, i) => `${claim.paths[i]}: ${r.state}${r.state === 'listed' ? ` ${r.limits.length}` : ''}`).join('; ')}); keep the one copy that holds the child's record, then run this again`);
+      }
+      return reads[0];
+    };
+    limits = readAll(readDeferredLimits);
+    refineLimits = readAll(readRefineLimits);
     if (limits.state === 'unknown') {
       if (execute) refuse('limits-unknown', `the known limits engineer workflow ${child}'s critique deferred at its cap cannot be read (${limits.reason}), so the pull request's body could not carry them (ADR-0072 Decision 2, item 3); install an engineer release that reads its critique outcome, or fix the record, then run this again`);
       report.notes.push(`the known limits deferred at the critique cap cannot be read (${limits.reason}); --execute would refuse`);
+    }
+    if (refineLimits.state === 'unknown') {
+      if (execute) refuse('limits-unknown', `the known limits engineer workflow ${child}'s refine run left in its code limits record cannot be read (${refineLimits.reason}), so the pull request's body could not carry them (ADR-0073 Decision 5, item 2); install an engineer release that reads the record (state.mjs code-limits), or fix the record, then run this again`);
+      report.notes.push(`the known limits deferred at the refine cap cannot be read (${refineLimits.reason}); --execute would refuse`);
     }
     let capable = false;
     if (engineerRoot) {
@@ -714,14 +787,15 @@ export async function prepareLanding({
   // bare conventional headline (a commit with no body) would be routed again.
   const effectiveText = (commits) => {
     const t = title ?? splitMessage(commits[0].message).subject;
-    let b = body ?? defaultPullRequestBody(commits);
-    if (body === null && (normalizeText(b) === '' || bodyProblem(b) !== null)) b = `Subtask ${subtaskId} of ${macroName}.`;
-    // ADR-0072 Decision 2, item 3 — the known limits section, once, in the
-    // owner's body as in the default one.
-    b = withDeferredLimits(b, listed());
-    // A default body that held only a section since resolved falls back too;
-    // an owner's --body-file that leaves nothing is refused below.
-    if (body === null && b === '') b = `Subtask ${subtaskId} of ${macroName}.`;
+    // ADR-0072 Decision 2, item 3, and ADR-0073 Decision 5, item 2 — the
+    // known limits sections, each once, in the owner's body as in the default
+    // one. Reconciled before the default body is judged, so a split whose
+    // commits each repeat the sections is judged by the body it lands with.
+    let b = withLimitSections(body ?? defaultPullRequestBody(commits), sources());
+    // A default body the release text rules refuse, or one that held only
+    // sections since resolved, falls back to one line, with the sections; an
+    // owner's --body-file that leaves nothing is refused below.
+    if (body === null && (b === '' || bodyProblem(b) !== null)) b = withLimitSections(`Subtask ${subtaskId} of ${macroName}.`, sources());
     const tp = titleProblem(t);
     if (tp) refuse('bad-title', `the pull request title (${title ? '--title-file' : 'the commit subject'}): ${tp}`);
     const bp = bodyProblem(b);
@@ -740,23 +814,28 @@ export async function prepareLanding({
   // (or the record says nothing). The rest of the body is kept as it reads; a
   // result the release text rules refuse refuses.
   const limitsBodyFor = (prObj) => {
-    if (listed() === null) return null;
-    const current = typeof prObj.body === 'string' ? prObj.body : '';
-    let wanted = withDeferredLimits(current, listed());
+    if (!anyListed()) return null;
+    // A body gh did not give as text is not rewritten from nothing: the
+    // owner's prose in it would be lost to the generated sections.
+    if (typeof prObj.body !== 'string') refuse('pr-body-unreadable', `pull request #${prObj.number}'s body could not be read, so its known limits cannot be reconciled without losing it; pass --body-file with the body it should carry, or fix it on GitHub, then run this again`);
+    const current = prObj.body;
+    let wanted = withLimitSections(current, sources());
     if (wanted === normalizeText(current)) return null;
     // A body that held only a section since resolved is left with the
     // default line a created pull request falls back to, never blank.
     if (wanted === '') wanted = `Subtask ${subtaskId} of ${macroName}.`;
     const bp = bodyProblem(wanted);
-    if (bp) refuse('bad-body', `pull request #${prObj.number}'s body with the known limits deferred at the critique cap: ${bp}; fix it on GitHub, or pass --body-file`);
+    if (bp) refuse('bad-body', `pull request #${prObj.number}'s body with its known limits: ${bp}; fix it on GitHub, or pass --body-file`);
     return wanted;
   };
-  // Whether an open pull request's body, as last read or written, carries the
-  // known limits as recorded: null when the record says nothing.
+  // Whether an open pull request's body, as last read or written, carries
+  // each source's known limits as recorded, judged section by section
+  // ({ critique, refine }, each null when its record says nothing); a body
+  // that cannot be read carries none.
   const limitsCarried = (prObj) => {
-    if (listed() === null) return null;
-    const current = typeof prObj?.body === 'string' ? prObj.body : '';
-    return withDeferredLimits(current, listed()) === normalizeText(current);
+    const s = sources();
+    if (typeof prObj?.body !== 'string') return { critique: s.critique === null ? null : false, refine: s.refine === null ? null : false };
+    return limitSectionsCarried(prObj.body, s);
   };
 
   let facts = look();
@@ -813,7 +892,7 @@ export async function prepareLanding({
         if (bodyText !== null) args.push('--body-file', writePrBody(bodyText));
         const r = ghR(args);
         if (!r.ok) refuse('pr-edit-failed', `gh pr edit #${pr.number} failed (${firstLine(r.stderr)})`);
-        act(`updated pull request #${pr.number}'s ${[title && 'title', bodyText !== null && (body ? 'body' : 'body with the known limits deferred at the critique cap')].filter(Boolean).join(' and ')}`);
+        act(`updated pull request #${pr.number}'s ${[title && 'title', bodyText !== null && (body ? 'body' : 'body with its known limits')].filter(Boolean).join(' and ')}`);
         // The pull request as this edit left it, for a report that ends
         // before the ready stage reads it again.
         pr = { ...pr, ...(title ? { title } : {}), ...(bodyText !== null ? { body: bodyText } : {}) };
@@ -840,7 +919,7 @@ export async function prepareLanding({
         if ((actions += 1) > MAX_ACTIONS) refuse('unsettled', 'the pull request body kept losing its known limits; run this again later');
         const r = ghR(['pr', 'edit', String(pr.number), '--body-file', writePrBody(fix)]);
         if (!r.ok) refuse('pr-edit-failed', `gh pr edit #${pr.number} failed (${firstLine(r.stderr)})`);
-        act(`updated pull request #${pr.number}'s body with the known limits deferred at the critique cap`);
+        act(`updated pull request #${pr.number}'s body with its known limits`);
         continue;
       }
       facts = again;
@@ -888,20 +967,24 @@ export async function prepareLanding({
     pull_request: pr ? { number: pr.number, url: pr.url ?? null, head: pr.headRefOid ?? null } : null,
     // `carried`: whether the pull request's body, as last read or written,
     // carries the list as recorded; null with no pull request or no list.
-    deferred_limits: { state: limits.state, reason: limits.reason, limits: limits.limits, carried: pr ? limitsCarried(pr) : null },
+    deferred_limits: { state: limits.state, reason: limits.reason, limits: limits.limits, carried: pr ? limitsCarried(pr).critique : null },
+    refine_limits: { state: refineLimits.state, reason: refineLimits.reason, limits: refineLimits.limits, carried: pr ? limitsCarried(pr).refine : null },
     ci,
     merge_commands: [],
   });
-  const limitsWithheld = limits.state === 'unknown' || report.deferred_limits.carried === false;
+  const limitsUnknown = [limits, refineLimits].filter((l) => l.state === 'unknown');
+  const limitsWithheld = limitsUnknown.length > 0 || report.deferred_limits.carried === false || report.refine_limits.carried === false;
+  report.merge_withheld = stage === 'ready' && Boolean(pr) && limitsWithheld;
   if (stage === 'ready' && pr && limitsWithheld) {
     // ADR-0072 Decision 2, item 3 — a merge publishes the pull request as it
     // reads, so one whose body does not carry the known limits as recorded
     // (an edit on GitHub since, or a dry run before the edit), or whose known
     // limits cannot be read at all (a dry run; --execute refused above), gets
     // no merge command of either kind.
-    report.notes.push(limits.state === 'unknown'
-      ? `no merge command: the known limits deferred at the critique cap cannot be read (${limits.reason}), so pull request #${pr.number}'s body cannot be shown to carry them`
-      : `no merge command: pull request #${pr.number}'s body does not carry the known limits deferred at the critique cap as recorded; run this again with --execute to restore them`);
+    const capOf = (l) => (l === limits ? 'critique' : 'refine');
+    report.notes.push(limitsUnknown.length > 0
+      ? `no merge command: the known limits deferred at the ${limitsUnknown.map(capOf).join(' and ')} cap cannot be read (${limitsUnknown.map((l) => l.reason).join('; ')}), so pull request #${pr.number}'s body cannot be shown to carry them`
+      : `no merge command: pull request #${pr.number}'s body does not carry the known limits deferred at the ${[report.deferred_limits.carried === false && 'critique', report.refine_limits.carried === false && 'refine'].filter(Boolean).join(' and ')} cap as recorded; run this again with --execute to restore them`);
   } else if (stage === 'ready' && pr) {
     let titleOut = null;
     let bodyOut = null;
@@ -941,7 +1024,11 @@ const COMPARISON_TEXT = {
 export function reportText(report) {
   const lines = [];
   const short = (s) => (s ? s.slice(0, 12) : 'none');
-  lines.push(`${report.stage === 'ready' ? '✓ Ready to merge' : `◆ ${report.mode === 'dry-run' ? 'Dry run' : 'Not ready'}`}: ${report.macro} ${report.subtask} (${report.branch} → ${report.integration})`);
+  // A ready stage whose merge commands the known limits withhold says so in
+  // its headline: the stage stays ready, the merge does not.
+  const head = report.stage !== 'ready' ? `◆ ${report.mode === 'dry-run' ? 'Dry run' : 'Not ready'}`
+    : report.merge_withheld ? '◆ Ready, merge withheld (known limits)' : '✓ Ready to merge';
+  lines.push(`${head}: ${report.macro} ${report.subtask} (${report.branch} → ${report.integration})`);
   if (report.mode === 'dry-run' && report.stage !== 'ready') lines.push(`  next stage: ${report.stage} (run with --execute to carry it out)`);
   else if (report.stage !== 'ready') lines.push(`  stage: ${report.stage}`);
   lines.push(`  head: ${report.head}`);
@@ -953,14 +1040,15 @@ export function reportText(report) {
   const cmp = report.comparison;
   lines.push(`  committed comparison: ${COMPARISON_TEXT[cmp.state] ?? cmp.state}${cmp.reason ? ` (${cmp.reason})` : ''}${cmp.accepted ? ' [accepted]' : ''}`);
   if (cmp.paths?.length) lines.push(`    paths: ${cmp.paths.join(', ')}`);
-  const dl = report.deferred_limits;
-  if (dl?.state === 'unknown') lines.push(`  known limits deferred at the critique cap: unknown (${dl.reason})`);
-  else if (dl?.limits?.length) {
-    const where = dl.carried === true ? 'carried in the pull request body'
-      : dl.carried === false ? 'NOT carried in the pull request body as recorded' : 'no pull request carries them yet';
-    lines.push(`  known limits deferred at the critique cap: ${dl.limits.length} (${where})`);
-    for (const l of deferredLimitsLines(dl.limits).slice(1)) lines.push(`    ${l}`);
-  } else lines.push(`  known limits deferred at the critique cap: none${dl?.carried === false ? ' (a stale section is still in the pull request body)' : ''}`);
+  for (const [cap, dl, render] of [['critique', report.deferred_limits, deferredLimitsLines], ['refine', report.refine_limits, refineLimitsLines]]) {
+    if (dl?.state === 'unknown') lines.push(`  known limits deferred at the ${cap} cap: unknown (${dl.reason})`);
+    else if (dl?.limits?.length) {
+      const where = dl.carried === true ? 'carried in the pull request body'
+        : dl.carried === false ? 'NOT carried in the pull request body as recorded' : 'no pull request carries them yet';
+      lines.push(`  known limits deferred at the ${cap} cap: ${dl.limits.length} (${where})`);
+      for (const l of render(dl.limits).slice(1)) lines.push(`    ${l}`);
+    } else lines.push(`  known limits deferred at the ${cap} cap: none${dl?.carried === false ? ' (a stale section is still in the pull request body)' : ''}`);
+  }
   lines.push(`  pull request: ${report.pull_request ? `#${report.pull_request.number} ${report.pull_request.url ?? ''}`.trim() : 'none'}`);
   if (report.ci) {
     for (const w of report.ci.workflows) lines.push(`  CI ${w.workflow}: ${w.state}${w.conclusion && w.state !== 'green' ? ` (${w.conclusion})` : ''}${w.url ? ` ${w.url}` : ''}`);
