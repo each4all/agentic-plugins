@@ -324,8 +324,8 @@ export const MUTATIONS = [
   },
   {
     id: 'V7', file: STATE, tests: [T_FINISH],
-    from: '  if (emitHandoff && terminalMarker === true && result.held === null) {',
-    to: '  if (emitHandoff && terminalMarker === true) {',
+    from: '  if (emitHandoff && terminalMarker === true && result.held === null) await',
+    to: '  if (emitHandoff && terminalMarker === true) await',
     why: 'a workflow a hold keeps open is handed off as if it had completed',
     killed_by: /the CLI says why the workflow stays open/,
   },
