@@ -229,8 +229,8 @@ export const MUTATIONS = [
   },
   {
     id: 'L3', file: PHASE7, tests: [T_TYPE],
-    from: '  for (const sha of shas) {\n    const subject = gitSync(repoRoot, [\'log\', \'-1\', \'--format=%s\', sha], { allowFailure: true }) ?? \'\';',
-    to: '  for (const sha of shas.slice(0, 1)) {\n    const subject = gitSync(repoRoot, [\'log\', \'-1\', \'--format=%s\', sha], { allowFailure: true }) ?? \'\';',
+    from: '  for (const sha of shas) {\n    const subject = gitSync(repoRoot, [\'log\', \'-1\', \'--format=%s\', sha], { allowFailure: true });',
+    to: '  for (const sha of shas.slice(0, 1)) {\n    const subject = gitSync(repoRoot, [\'log\', \'-1\', \'--format=%s\', sha], { allowFailure: true });',
     why: 'only the newest landed commit is checked',
     killed_by: [T_LANDED_ALL],
   },

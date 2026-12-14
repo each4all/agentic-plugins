@@ -787,6 +787,26 @@ describe(`${persona}: the K-3 evidence on a checkout`, () => {
     deepStrictEqual(short.paths.filter((p) => p.outcome !== 'carried').map((p) => p.reason), ['limit-set-mismatch']);
   });
 
+  it('refuses a document write over a refine-run record that is not its encoder\'s text, before the document is touched', async (t) => {
+    const c = await checkout(t);
+    rewrite(c.workflowPath, (fm) => { fm.refine_runs = fm.refine_runs.replace('{"v":1,', '{"v":1,"runs":[],'); });
+    const workflowBefore = readFileSync(c.workflowPath, 'utf8');
+    await rejects(c.write({ upsert: [E1] }), /refine-run record cannot be read/);
+    strictEqual(readFileSync(c.file('plan.md'), 'utf8'), PLAN);
+    strictEqual(readFileSync(c.workflowPath, 'utf8'), workflowBefore);
+  });
+
+  it('reads a refine-run record that is not its encoder\'s text as unreadable, as the commit\'s admission does', async (t) => {
+    const c = await checkout(t);
+    await reviewed(c);
+    await c.write({ upsert: [E1] });
+    strictEqual((await evidence(c)).outcome, 'carried');
+    rewrite(c.workflowPath, (fm) => { fm.refine_runs = fm.refine_runs.replace('{"v":1,', '{"v":1,"runs":[],'); });
+    const ev = await evidence(c);
+    strictEqual(ev.outcome, 'not-comparable', JSON.stringify(ev));
+    match(ev.reasons.join(' '), /^refine-runs-unreadable:/);
+  });
+
   it('leaves an adjacent content edit, one made before the write, a hand edit in the section and an edit in a second file', async (t) => {
     for (const [name, act] of [
       ['adjacent', async (c) => { await c.write({ upsert: [E1] }); writeFileSync(c.file('plan.md'), readFileSync(c.file('plan.md'), 'utf8').replace('Three tiers.', 'Four tiers.')); }],

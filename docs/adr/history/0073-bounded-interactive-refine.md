@@ -1692,3 +1692,260 @@ is stated below. The rest of that verification is stated as known limits.
   removal operation whose `limit_removal` was replaced by hand with another
   well-formed id is still judged by its operation id, so its replay can
   complete it.
+## Amendment 2026-12-13 — the code limits record and the commit hold (S6)
+
+**Why.** Slice S6 of the implementing macro builds Decision 5 item 2 (the
+code limits record, read by the commit driver) and the commit surface's
+refusal of Decision 3, exit (c). The ADR left both to the implementation:
+"The structured record of code limits: an extension of the critique
+outcome's `deferred_at_cap` or a sibling record, and the commit body heading
+it uses", and "How the commit surface (the Phase 7 driver and
+`/engineer:commit`) reads that the last refine run ended incomplete, and the
+form of the owner's decision that lets it commit anyway." Both bullets leave
+the list; their answers are in the Decision text.
+
+**The owner's decisions of 2026-12-13.** The plan's peer review found that
+judging the latest run lets an open successor run hide an incomplete one,
+and that a check made after the commit's first write is too late. The owner
+took the recommendation on each choice:
+
+- A record of runs, an owner's decision or a code limits record this reader
+  cannot read (unreadable, or written by a later version) refuses the
+  commit, never reads as absent.
+- Only a new commit is refused: a recovery of commits already made and a
+  close with nothing to commit are not.
+- The surface judges the last run that ended, and also refuses while a
+  later run has a pass open.
+- An entry the owner accepts at the gate is recorded inside the gate
+  clear's own write, through a pure transform of the record, with origin
+  `gate` when no run is open.
+- The commit body's section has its own heading, `Known limits deferred at
+  the refine cap (ADR-0073):`, and is not merged with the critique cap's by
+  finding id, since ids repeat across critiques.
+- The body's input cap is kept; the limits are rendered in full; the record
+  is bounded instead, at 64 entries and 24 KiB.
+
+**Implementation notes.**
+
+- The record is the workflow frontmatter key `code_limits`
+  (`lib/code-limits.mjs`): a version, the next id, the entries (id, finding
+  key, state `deferred` or `accepted`, severity, statement, reason or effect,
+  revisit condition, origin, the accepting gate, time) and the removed keys.
+  `state.mjs code-limits-write` writes it in one locked write, only during
+  the latest open refine run, inert under an autopilot run; `code-limits`
+  reads it (`--format json|note|body`). Commit surface only: founder and
+  designer carry the key unread.
+- The owner's decision is the key `refine_commit_override`, bound to the run
+  id and its `ended_at`, written by `state.mjs refine-commit-allow
+  --run-id <run> --note-file <path>` with an `### Owner decision` note in the
+  body, refused under an autopilot run on either host.
+- `beginCommit` admits a new commit under the workflow's lock before its
+  first write; the Phase 7 driver checks the same before its lock to refuse
+  early. A refusal exits 12 (`refine-held`) in plan, execute and autopilot
+  mode, with nothing committed or staged and the workflow unwritten (the
+  review comparison before it may fetch a `--landing-branch` named and add
+  unreachable objects); the autopilot mode checks it before the
+  staging-set gate's write. Plan mode reports it as `refine_hold`.
+- A standalone refine whose next step is commit, with a limit in the record
+  or a record that cannot be read, finishes with its workflow active and no
+  terminal marker (`finish-verb`, as a hold keeps a workflow open).
+- A frontmatter key of these records given twice is refused, where the
+  parser kept the last one before.
+- The record's identity, after the review of the S6 change: a finding id is
+  scoped to the source that wrote it (the refine run, or the gate's
+  decision), so a later run's finding of the same id is another entry; a
+  deferral never replaces an accepted entry; a reopened entry is updated only
+  by a request that names its current id; an acceptance names an accepting
+  exit of its gate (`defer` at `recurring-finding`, `accept-known-limit` at
+  `critique-cap`).
+- The hold, after the same review: a pass open in the open run (its pending
+  batch included) holds a new commit whatever run ended before it, even with
+  none ended or a complete one; every write of the refine-run record refuses
+  a record that is not its encoder's text, not the commit's admission only.
+  The autopilot staging-set gate admits the commit again under its own lock;
+  the commit body lists the limits from the workflow beginCommit admitted,
+  never read again; a clean tree is a recovery or a close whatever
+  `--accept-current-tree` says, and a held commit is refused before the
+  staging set is put to the user. Each entry is rendered in full in the
+  commit body (its reason or effect, its revisit condition, and for an
+  accepted one its gate, exit and decision time). A section heading inside a
+  fenced example in a worker's body is left as the body's text.
+- Interfaces left to later slices. S10: the refine runbook calls
+  `code-limits-write` and renders the note with `code-limits --format note`,
+  and its interactive finish routes through `finish-verb` with the next step
+  `commit` so `limitsKeepOpenOf` keeps the workflow open (today a refine
+  ends on `verb critique` and closes). S8: a gate's clear that accepts a
+  finding calls `applyCodeLimitsWrite` with `acceptedBy` (its gate, its
+  accepting exit, its time) inside the clear's own locked write, and a
+  refusal of that write (bounds, an unreadable record) keeps the gate set.
+  Both wire a writer, so both follow Decision 7 item 4: S6's release is
+  installed on both hosts first, and each names it as its minimum engineer
+  version. Until then the commit hold and the limits section are inert in
+  practice: nothing a runbook runs writes either record.
+- After the critique of the S6 change (2026-12-13):
+  - A reopening names the removal it reopens (`reopen: "K-<n>"`, which
+    replaces `reopen_as_new`), and the new id is recorded on that removal
+    (`reopened_as`): a replay changes nothing, and after the new entry is
+    removed too it is refused (Decision 7, item 2). A write with no
+    acceptance never removes or reopens an accepted entry, nor removes an
+    entry another source wrote. The reader takes a record only when every
+    id issued is an entry or a removal, and an entry written at a gate's
+    clear is the accepted entry that clear recorded; a write at a gate's
+    clear records that clear's own acceptance and accepted entries only. A
+    request file that gives a member twice is refused.
+  - The bound a limits write is held to counts the keys a later release
+    added, which the write carries back. A rollback, a resumed one included,
+    refuses a refine-run record that is not its encoder's text before it
+    writes any file, and the code limits writer reads the runs the same way.
+    A refine run or pass does not open while a commit is in progress
+    (`phase-7-commit`); a refine after a failed commit moves the phase on in
+    its Phase 0 write first.
+  - The commits are composed from the workflow `beginCommit` admitted. No
+    test tells that from the read before the lock: they differ only under a
+    concurrent write between the two, which a test cannot place without a
+    seam this change does not add.
+  - Fences in a worker's body are read as CommonMark reads them: an inline
+    span of three backticks opens none, and a fence never closed protects
+    nothing.
+  - Stated limits: the owner's note is recorded with its digest in the
+    override, and admission checks the override, not that the note is
+    still in the body. A complete run with no pass settled (ended at once)
+    lifts an earlier incomplete run's hold, as any complete run does. The
+    `removed` list grows with each removal and counts against the record's
+    24 KiB bound, past which a write is refused. The archived workflow's
+    read of the record (`code-limits` on an archived path) has no test of
+    its own.
+- After the refine-verify of the S6 change (2026-12-13):
+  - A recovery counts a commit as the workflow's only when the trailer block
+    git parses (the message's last paragraph) names it: a body whose prose
+    quotes `Workflow-ID: <id>` under another workflow's trailer is not
+    recovered, and the landed-subject check reads the same commits.
+  - An accepted entry keeps its `accepted_by` on its removal: only a clear
+    of the gate that accepted it removes or reopens it, so a plain deferral
+    or another gate's clear is refused. The ids of one key in one source
+    form a chain of reopenings, each link recorded, so a record that lost a
+    link reads unknown; a replayed reopening is a replay only with the same
+    acceptance. A request whose `upsert` or `remove` is given but is not a
+    list is refused, and every time in the record (an acceptance, a write, a
+    removal) is a calendar time.
+  - The status and continuation view of the refine runs reads them as
+    admission does (only the encoder's text). A hold message names every
+    way on it needs: an unreadable limits record beside an incomplete run
+    is not lifted by the owner's decision, and the commit runbooks list
+    `limits-unreadable`.
+  - Code blocks in a worker's body are read with the CommonMark reference
+    parser: a fence nested in a list item and an indented block are code;
+    a fence never closed still protects nothing.
+  - The admitted-frontmatter handoff has a test after all: git's fsmonitor
+    hook writes a limit between the driver's read and the admission.
+  - Stated limit: the exclusion of a refine run during a commit reads the
+    workflow's phase, which a refine's Phase 0 resume moves on, so two
+    sessions that interleave a refine resume inside a running Phase 7 of the
+    same workflow can commit a pass's unreviewed edits. A durable marker
+    would outlive a commit killed mid-way, and outside a macro child's
+    operation nothing lets the owner clear it, while the hold it leaves
+    would also refuse a held commit's way on; that design is left to a
+    later decision.
+- After the second refine-verify of the S6 change (2026-12-13):
+  - The Workflow-ID trailer is read the same whatever the repository's git
+    configuration (`trailer.separators` set to `:` for the read) and with no
+    `--grep` prefilter, so a trailer with two blanks after its colon counts
+    and a configured `=` separator no longer hides the driver's own trailer
+    from the landed-subject check.
+  - A removal keeps the entry's `state`, so an accepted removal stripped of
+    its acceptance reads unknown; an accepted entry is written again only by
+    a clear of the gate that accepted it, an upsert included. An acceptance
+    and an origin are stored in one member order and compared by members.
+  - An open pass's hold names an incomplete run before it, which holds once
+    the pass is settled (`incomplete` in the plan's `refine_hold`).
+  - Whether a fence is closed is the CommonMark parser's alone (a line
+    indented four blanks never closes one).
+  - A limits write and a refine run's end are refused while an admitted
+    commit is in progress, with the phase signal the exclusion of a run or
+    pass uses: the same stated limit applies to them across a refine resume.
+  - The document limits writer and the K-3 evidence read the refine runs as
+    admission does. The plan mode's help says a plan may fetch the landing
+    branch.
+- After the third refine-verify of the S6 change (2026-12-13):
+  - The Workflow-ID trailer is no longer read through git's trailer
+    machinery, which a configured key alias or separator changes: the
+    driver reads each message of the range (`git log -z --format=%H%x00%B`,
+    under an explicit output bound) and takes the trailer block in code,
+    the last paragraph when every line of it is a trailer or a
+    continuation, the key in any case, a colon, then any blanks. A history
+    read that fails or passes the bound refuses (`git-probe-failed` for a
+    recovery; an error for a retry's landed-subject check), never reads as
+    no commits.
+  - An accepted entry is never written again as a deferral, by its own
+    gate's clear included, nor reopened as one; that gate's clear removes
+    it. A reopening chain whose accepted predecessor and successor differ
+    in gate, or whose successor is not accepted, reads unknown.
+  - The document limits writer refuses a refine-run record it cannot read
+    before it touches the document; only an absent record is no run.
+  - The commit runbooks say what the plan help says: a plan may fetch the
+    landing branch and add unreachable objects.
+  - Stated limits: the phase-based exclusion during an admitted commit
+    holds only while nothing else rewrites the phase, so a verb's finish in
+    another process on the same workflow lifts it as a refine's resume does
+    (D3(c)). A worker's body that begins with an indented code block loses
+    that indentation, as the driver trims the body it commits, so a section
+    heading shown in it is removed as a generated section (a rare layout).
+- After the fourth refine-verify of the S6 change (2026-12-13), each check
+  of the landed commits errs toward its own safe side, so the third
+  refine-verify's single trailer reader is replaced by two:
+  - The landed-subject check, which refuses, takes every commit since the
+    baseline whose message holds a `Workflow-ID` line naming the id
+    (`git log --grep`, the key in any case, any blanks around the colon),
+    at least what the driver matched before the S6 change, whatever git's
+    trailer configuration, a `cherry-pick -x` provenance line or a line of
+    blanks after the trailer. A read that fails, passes its output bound or
+    is not whole object names of the repository's format refuses.
+  - The clean-tree recovery, which grants, counts a commit only when its
+    last paragraph holds exactly `Workflow-ID: <id>` (the key in any case,
+    a colon, blanks, the whole value) on a line no continuation follows,
+    and no line of the paragraph continues one that is not a trailer. A
+    commit the first read finds and this rule does not read blocks the
+    recovery (`ambiguous-trailer`, an owner action), by design: it may miss
+    an unusual trailer layout, and the owner then recovers or closes by
+    hand. A line under a configured trailer key alias (`wf: <id>` with
+    `trailer.wf.key`) counts for neither check, as for none before the S6
+    change; continuation (`lib/continue-claim.mjs`) still reads the trailer
+    through git's trailer machinery and may count it. (Corrected after the
+    fifth refine-verify: the readers diverge both ways, see below.)
+  - A baseline taken on an unborn branch (all zeros, or the `HEAD` that
+    `git rev-parse HEAD` prints there) reads all of HEAD, and no commits
+    while HEAD is still unborn: the workflow's first commit is made as
+    before the S6 change. (Corrected after the fifth refine-verify:
+    continuation reads the all-zero baseline so, but not `HEAD`.)
+  - The paths a landed commit touched are read under the same bound, and a
+    read that fails refuses the landed-subject check and blocks a recovery
+    (`git-probe-failed`), never reads as no paths.
+  - A reopening chain forged with a deferred successor to an accepted
+    limit, each entry well formed, reads unknown (a test now holds it).
+- After the fifth refine-verify of the S6 change (2026-12-14), the owner's
+  decision at the cap: the listed items are fixed, everything else is a
+  stated limit, and the change goes to commit with no further peer verify.
+  - The recovery's trailer rule reads the whole last paragraph: every line
+    of it is a trailer or an indented continuation of the trailer before
+    it, so a line of prose or a fence around an exact `Workflow-ID: <id>`
+    line makes the commit `ambiguous-trailer`, not a recovery. It is read
+    in one forward pass, in time linear in the paragraph.
+  - The paths a landed commit touched are read with `git show --root`, so
+    `log.showRoot=false` no longer hides a root commit's paths from the
+    landed-subject check.
+  - Stated limit (m2): continuation and Phase 7 read the workflow's landed
+    commits differently in both directions. Continuation reads the
+    trailer through git's trailer machinery: it may count a line under a
+    configured key alias that Phase 7 counts for neither check, and it may
+    miss an ordinary `Workflow-ID: <id>` trailer that Phase 7 recovers when
+    `trailer.separators` is configured (`=`, say), which bears on the
+    terminal-result check of `state.mjs`. Continuation also reads a
+    literal `HEAD` baseline as unreadable (null), where Phase 7 reads all
+    of HEAD. Neither configuration, nor an unborn-branch workflow continued
+    in another process, is the usual path.
+  - Stated limit (M3, MAJOR, on main before the S6 change, a rare path): the
+    driver decodes the path names git prints as UTF-8 with replacement, so
+    two different file names that are not valid UTF-8 can compare equal
+    after decoding, and a commit that touched one can be read as covering a
+    manifest that recorded the other. Comparing the exact bytes, or
+    refusing a name that is not valid UTF-8, is left to a later change.
