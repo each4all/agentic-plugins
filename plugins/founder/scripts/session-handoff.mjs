@@ -661,7 +661,7 @@ function blockedGateNextActions(phase) {
     'peer-conflict, the owner rules on the contested items, then clears the gate with the ruling and the next step',
     `recurring-finding, the Owner decision step of ${prefix}refine`,
     // ADR-0073 Decision 3 — set and cleared by refine's own writer only.
-    `refine-cap, the Owner decision step of ${prefix}refine, whose own refine-cap writer (in the release that sets the gate) clears it with the exit the owner picks (a final pass, close with known limits, or a route, as the run allows); awaiting-owner-clear refuses it, inside a ${prefix}start lifecycle too`,
+    `refine-cap, the Owner decision step of ${prefix}refine, whose own refine-cap writer (state.mjs refine-cap --action clear) clears it with the exit the owner picks (a final pass, close with known limits, or a route, as the run allows); awaiting-owner-clear refuses it, inside a ${prefix}start lifecycle too`,
     'scope-routing, the owner picks the route the phase note recommends',
   ];
   if (capabilityOn('commit_surface')) {
@@ -712,6 +712,19 @@ export function mapCompletionFlags(projection, gateFailures = []) {
   const gate = projection.archive_gate;
   const phase = oneLine(projection.phase);
   const blockedGates = gateFailures.filter((g) => g !== 'terminal_marker');
+  // ADR-0073, K-1 — a manual handoff after an incomplete refine run: the
+  // owner handed the deliverable over as it stands, so no publish is due
+  // (never publish-needed), and the workflow is closed.
+  // Only with no other archive gate failing: a failure beside it is reported
+  // as any other blocked gate is.
+  if (!capabilityOn('commit_surface') && projection.phase === 'handoff-complete' && blockedGates.every((g) => g === 'head_moved')) {
+    return {
+      state: 'closed',
+      reason: `Workflow closed at ${phase} by the owner's manual handoff after an incomplete refine run: no publish follows it (ADR-0073, K-1).`,
+      recommendedNextWork: oneLine(projection.next_action),
+      completionNextAction: `Archive the workflow once the handoff is done (${commandPrefix()}resume offers it): no publish follows an incomplete refine run.`,
+    };
+  }
   const publishNeeded = !capabilityOn('commit_surface')
     && gate === 'blocked'
     && blockedGates.length === 1
