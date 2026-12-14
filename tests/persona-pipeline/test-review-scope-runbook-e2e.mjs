@@ -3,15 +3,18 @@
 // a refine's ledger read and record, then a scoped critique, against a real
 // repository whose path and text directories hold a space. Large tier
 // (scripts/data/test-tiers.json); the regions, the refusal and the fallbacks
-// run once, in bash, in test-review-scope-runbook.mjs.
+// run once, in bash, in test-review-scope-runbook.mjs. The reconcile after a
+// close that reopened a refine-cap known limit runs once, in bash, for one
+// persona (ADR-0073 Decision 5 item 1, amendment of 2026-12-13).
 
 for (const name of Object.keys(process.env)) if (name.startsWith('AGENTIC_')) delete process.env[name];
 
 import { describe, it } from 'node:test';
-import { deepStrictEqual, strictEqual, match } from 'node:assert/strict';
+import { deepStrictEqual, match, ok, strictEqual } from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { tmpDir } from '../_tmp.mjs';
 import { personasFor } from './_personas.mjs';
@@ -74,3 +77,71 @@ for (const persona of personasFor('scripts/lib/review-scope.mjs')) {
     }
   });
 }
+
+describe('founder: a close that reopens a refine-cap known limit, then the reconcile block (ADR-0073 Decision 5 item 1)', () => {
+  it('bash: the document changed before the handoff, the reconcile takes the reopened entry out', async (t) => {
+    const B = await reviewScopeBlocks('founder');
+    const { runInCommandDirectory } = await import(pathToFileURL(B.P.path('scripts/lib/state-root.mjs')).href);
+    const dir = realpathSync(tmpDir(t, 'founder review scope limit '));
+    const top = join(dir, 'the repo');
+    const filePath = await documentRepo(B.state, dir, top);
+    const run = (block) => spawnSync('bash', ['-c', block], { cwd: top, encoding: 'utf8', env: { ...baseEnv(), [B.ROOT_ENV]: B.P.root, ACTIVE: filePath, TMPDIR: dir } });
+    const ok0 = (r) => {
+      strictEqual(r.status, 0, r.stderr);
+      return JSON.parse(r.stdout);
+    };
+    const made = () => {
+      const r = run(B.make);
+      strictEqual(r.status, 0, r.stderr);
+      return r.stdout.trim();
+    };
+    const inProcess = (fn) => runInCommandDirectory(top, fn);
+
+    const first = ok0(run(B.prepare()));
+    let texts = made();
+    writeFileSync(join(texts, 'findings.json'), `${JSON.stringify({ findings: [{ id: 'NEW', severity: 'MAJOR', location: 'docs/adr.md:5', text: 'the decision is ambiguous' }] })}\n`);
+    deepStrictEqual(ok0(run(B.close(texts, first.generation, first.ledger))).carry, ['G1-F1']);
+
+    // The refine run's exit (b) defers it, through the writers in process.
+    // The run starts after the critique that fed it closed (M5).
+    const RUN = 'rr-20261213T000000Z-abcdef';
+    const at = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const { frontmatter, body } = B.state.parseWorkflowFile(readFileSync(filePath, 'utf8'));
+    writeFileSync(filePath, B.state.assembleWorkflowFile({ ...frontmatter, refine_runs: JSON.stringify({ v: 1, runs: [{
+      id: RUN, state: 'open', started_at: at, rejected_batches: 0, final_grant: 'none',
+      passes: [{ id: `${RUN}.p1`, state: 'settled', opened_at: at, final: false, recritique_only: false, number: 1, settled_at: at, attempt: { id: 'rv-1', outcome: 'passed' } }],
+    }] }) }, body));
+    const statement = 'Only a hand-made plan reaches it.';
+    const p = await inProcess(() => B.state.proposeLimits({ workflowPath: filePath, proposal: {
+      ledger: first.ledger, generation: first.generation, run: RUN, exit: 'b', evidence_attempt: 'rv-1', pass: 1,
+      items: [{ finding: 'G1-F1', path: 'docs/adr.md', severity: 'MAJOR', statement }],
+    } }));
+    const w = await inProcess(() => B.state.writeKnownLimits({ workflowPath: filePath, repoRoot: top, path: 'docs/adr.md', request: {
+      limit_decision: p.decision.id,
+      upsert: [{ ledger: { id: first.ledger, finding: 'G1-F1' }, severity: 'MAJOR', statement, why: 'It does not change the verdict.', revisit: 'When it does.' }],
+    } }));
+    strictEqual((await inProcess(() => B.state.deferLimits({ workflowPath: filePath, repoRoot: top, decisionId: p.decision.id, opId: w.op }))).outcome, 'applied');
+    ok(readFileSync(join(top, 'docs', 'adr.md'), 'utf8').includes('**K-1**'));
+
+    // The document changes before the handoff, and the next critique
+    // reopens the limit by its id.
+    const doc = readFileSync(join(top, 'docs', 'adr.md'), 'utf8');
+    writeFileSync(join(top, 'docs', 'adr.md'), doc.replace('Context.', 'Context, revised.'));
+    const second = ok0(run(B.prepare()));
+    strictEqual(second.findings.find((f) => f.id === 'G1-F1').limit, 'K-1', 'the scope names the active limit (C1-F11)');
+    texts = made();
+    writeFileSync(join(texts, 'findings.json'), `${JSON.stringify({ findings: [{ id: 'G1-F1', reopen: { limit: 'K-1', why: 'fixing it is cheap now' } }] })}\n`);
+    const closed = ok0(run(B.close(texts, second.generation, second.ledger)));
+    deepStrictEqual(closed.limits_reopened.map((r) => r.k_id), ['K-1']);
+
+    const reconciled = ok0(run(B.reconcileFor(second.generation, second.ledger)));
+    deepStrictEqual(reconciled.removed.map((r) => [r.path, r.ids]), [['docs/adr.md', ['K-1']]]);
+    const after = readFileSync(join(top, 'docs', 'adr.md'), 'utf8');
+    ok(!after.includes('**K-1**'));
+    ok(after.includes('Context, revised.'), 'the edit before the handoff stays');
+    deepStrictEqual(ok0(run(B.status)).carry, ['G1-F1']);
+    // Bound to the close: a generation it did not name fails the block.
+    const stale = run(B.reconcileFor(first.generation, second.ledger));
+    strictEqual(stale.status, 1);
+  });
+});

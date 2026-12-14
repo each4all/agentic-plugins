@@ -37,7 +37,9 @@ for (const persona of personasFor('scripts/lib/review-scope.mjs')) {
       strictEqual(shellBlocks(region(critique, 'critique-scope-prepare')).length, 1);
       // The close and the record each with the make of their directory before
       // them (ADR-0059 Decision 9), the same make.
-      strictEqual(shellBlocks(region(critique, 'critique-scope-close')).length, 2);
+      // The reconcile after the close (ADR-0073 Decision 5 item 1, amendment
+      // of 2026-12-13) is a block of its own: it runs after the release.
+      strictEqual(shellBlocks(region(critique, 'critique-scope-close')).length, 3);
       strictEqual(shellBlocks(region(refine, 'refine-scope-record')).length, 3);
       deepStrictEqual(B.makes.map((m) => m.length), [1, 1]);
       strictEqual(B.makes[0][0], B.makes[1][0], 'one make for both');
@@ -64,6 +66,26 @@ for (const persona of personasFor('scripts/lib/review-scope.mjs')) {
       match(r.stderr, /findings\.json.*not a readable JSON file/);
       strictEqual(JSON.parse(r.stdout).closed, false);
       strictEqual(readFileSync(ledgerFile, 'utf8'), before, 'the open critique is left as it was');
+    });
+
+    it('bash: the reconcile after a close stops the block when it is refused or finds no workflow', (t) => {
+      const dir = realpathSync(tmpDir(t, `${persona} review scope reconcile `));
+      const top = join(dir, 'the repo');
+      git(dir, 'init', '-q', '-b', 'feat/doc', top);
+      // A state.mjs that finds a workflow and refuses the reconcile, then one
+      // that finds none.
+      const root = join(dir, 'root');
+      mkdirSync(join(root, 'scripts'), { recursive: true });
+      const stub = (found) => writeFileSync(join(root, 'scripts', 'state.mjs'), `if (process.argv[2] === 'find-active') { process.stdout.write(${JSON.stringify(found)}); process.exit(0); }\nprocess.stderr.write('refused\\n'); process.exit(1);\n`);
+      const run = () => spawnSync('bash', ['-c', B.reconcile], { cwd: top, encoding: 'utf8', env: { ...baseEnv(), [B.ROOT_ENV]: root } });
+      stub(join(dir, 'wf.md'));
+      let r = run();
+      strictEqual(r.status, 1);
+      deepStrictEqual(JSON.parse(r.stdout), { reconciled: false, reason: 'known-limits-reconcile-refused' });
+      stub('');
+      r = run();
+      strictEqual(r.status, 1);
+      strictEqual(JSON.parse(r.stdout).reason, 'no-active-workflow');
     });
 
     it('bash: an older state.mjs without the subcommands falls back, never stops the verb', (t) => {

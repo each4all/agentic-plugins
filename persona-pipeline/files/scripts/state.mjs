@@ -151,6 +151,7 @@ import {
   decodeKnownLimits,
   documentEntries as documentKnownLimitEntries,
   encodeKnownLimits,
+  entryDigest as knownLimitEntryDigest,
   isKnownLimitId,
   newOpId as newKnownLimitsOpId,
   pendingState as pendingStateOf,
@@ -285,11 +286,21 @@ import {
   baselineCommit,
   changedPassages,
   classifyDeliverable,
+  activeLimit,
+  applyLimitDecision,
   closeGeneration,
   critiqueEntries,
   currentBranch,
   decideScope,
   emptyLedger,
+  limitDecisionProblem,
+  limitRemovalStands,
+  limitRemovals,
+  lapseLimits,
+  withdrawLimitDecision,
+  proposeLimitDecision,
+  recordRemovalDecision,
+  settleLimitDecisions,
   openGeneration,
   operationInProgress,
   recordRefine,
@@ -730,7 +741,7 @@ export function capFindingsDecision(findings) {
 }
 
 const CAP_EXITS = 'End it with the owner gate critique-cap (OWNER_GATE=critique-cap, the next step owner-decision), ' +
-  'or, when no CRITICAL, recurring, peer-contested or veto finding is open, defer every open MAJOR as a known limit at the cap ' +
+  'or, when no CRITICAL, recurring, peer-contested, veto or reopened-limit finding is open, defer every open MAJOR as a known limit at the cap ' +
   'and end with commit (ADR-0072 Decision 2, C176)';
 
 /**
@@ -789,7 +800,7 @@ export function critiqueCapRefusal(frontmatter, body, { nextStep, verifyRequest,
   if (decision.kind === 'gate') {
     const what = [
       ...(findings.open_critical > 0 ? [`${findings.open_critical} CRITICAL`] : []),
-      ...(findings.protected.length > 0 ? [`protected ${findings.protected.join(', ')} (recurring, peer-contested or veto)`] : []),
+      ...(findings.protected.length > 0 ? [`protected ${findings.protected.join(', ')} (recurring, peer-contested, veto or a reopened known limit)`] : []),
     ].join(' and ');
     return `refused under autopilot: ${where}, and it leaves open ${what}, which is never deferred: ` +
       'end it with the owner gate critique-cap (OWNER_GATE=critique-cap, the next step owner-decision), whose exits are the owner\'s ' +
@@ -849,7 +860,7 @@ function capFindingsOf(frontmatter, body, { input, ledger, outcome }) {
 // its close may already have deferred findings at the cap that no record
 // holds (C1-F3). Once counted in this write, a run is not pending, so the flag
 // changes nothing else.
-async function assertCapFindings(workflowPath, frontmatter, body, { env, host, nextStep, verifyRequest, input }) {
+async function assertCapFindings(workflowPath, frontmatter, body, { env, host, nextStep, verifyRequest, input, repoRoot }) {
   if (!autopilotMode({ env, host }).active || !capabilityOn('dispatch_target')) return;
   if (!critiqueRounds(frontmatter, body).critique) return;
   const ledger = await critiqueOutcomeLedger(workflowPath, frontmatter);
@@ -860,6 +871,14 @@ async function assertCapFindings(workflowPath, frontmatter, body, { env, host, n
   const loopEnds = !continuesCritiqueLoop(nextStep, verifyRequest);
   const refusal = critiqueCapRefusal(frontmatter, body, { nextStep, verifyRequest, autopilot: true, assumeCounted: loopEnds, findings });
   if (refusal !== null) throw new Error(refusal);
+  // ADR-0073 Decision 5 item 1 — critique-cap-check's known-limits stop,
+  // judged again in the locked write (verify #1): a step that ends the loop
+  // is refused while the reconcile would stop for the owner, whatever ran
+  // between that check and this write. Given the checkout (finish-verb's).
+  if (repoRoot !== undefined && loopEnds && nextStep?.kind !== 'owner-decision') {
+    const gate = await knownLimitsGateRefusal({ workflowPath, repoRoot, env });
+    if (gate !== null) throw new Error(gate);
+  }
 }
 
 /**
@@ -877,7 +896,7 @@ async function assertCapFindings(workflowPath, frontmatter, body, { env, host, n
  * ledger alone. `findingsBytes` undefined (no `--findings-file`) judges only
  * whether the next step starts another round.
  */
-export async function critiqueCapCheck({ workflowPath, host = 'claude', nextStep, verifyRequest, findingsBytes, settle, env = process.env }) {
+export async function critiqueCapCheck({ workflowPath, host = 'claude', nextStep, verifyRequest, findingsBytes, settle, env = process.env, repoRoot = undefined }) {
   validateHost(host);
   const { frontmatter, body } = await readWorkflow(workflowPath);
   const autopilot = autopilotMode({ env, host }).active;
@@ -926,7 +945,16 @@ export async function critiqueCapCheck({ workflowPath, host = 'claude', nextStep
       findings = capFindings({ ledger: ledger.state === 'ok' ? ledger.ledger : null, entries: critiqueEntries(body) });
     }
   }
-  const refusal = nextStep === undefined ? null : critiqueCapRefusal(frontmatter, body, { nextStep, verifyRequest, autopilot, assumeCounted: true, findings });
+  let refusal = nextStep === undefined ? null : critiqueCapRefusal(frontmatter, body, { nextStep, verifyRequest, autopilot, assumeCounted: true, findings });
+  // ADR-0073 Decision 5 item 1 (#2) — under an autopilot run, a step that
+  // ends the loop is refused while the reconcile after the close would stop
+  // for the owner, judged by the same read (outstandingLimits): a finalize
+  // run again after a crash never ends the critique past it. Given the
+  // checkout (`repoRoot`), the runbook's.
+  if (refusal === null && autopilot && capabilityOn('dispatch_target') && repoRoot !== undefined && nextStep !== undefined
+    && nextStep.kind !== 'owner-decision' && !continuesCritiqueLoop(nextStep, verifyRequest)) {
+    refusal = await knownLimitsGateRefusal({ workflowPath, repoRoot, env });
+  }
   // ADR-0074 Decision 4, item 1 — the interactive count as it stands, which
   // a continuation check reads (an unreadable count reads at_cap, a stop).
   const interactive = interactiveCapState(frontmatter);
@@ -1218,7 +1246,7 @@ export async function disposeInteractiveCap({
     if (cap.at_cap && decision.kind === 'gate') {
       const what = [
         ...(decision.open_critical > 0 ? [`${decision.open_critical} CRITICAL${findings.critical?.length > 0 ? ` (${findings.critical.join(', ')})` : ''}`] : []),
-        ...(decision.protected.length > 0 ? [`protected ${decision.protected.join(', ')} (recurring, peer-contested or veto)`] : []),
+        ...(decision.protected.length > 0 ? [`protected ${decision.protected.join(', ')} (recurring, peer-contested, veto or a reopened known limit)`] : []),
       ].join(' and ');
       const fields = resolveOwnerGateFields({ workflowPath, ownerGate: { gate: 'critique-cap', anchor: 'critique-cap' }, now });
       const replaced = applyOwnerGate(frontmatter, fields);
@@ -5011,6 +5039,9 @@ export async function appendPhase({
   // before this first write read (firstWriteBasis): compared under the lock,
   // before anything changes; moved is a refusal (BasisMovedError).
   basis,
+  // finish-verb's: the checkout the critique's known limits are judged in
+  // (assertCapFindings, ADR-0073 Decision 5 item 1).
+  knownLimitsRepoRoot,
   // The step's environment: under an autopilot run, every write of a
   // workflow is held to the attempt mark (withFileLock, ADR-0068 Decision 5).
   env = process.env,
@@ -5079,7 +5110,7 @@ export async function appendPhase({
       countCritiqueRound(frontmatter, body, { env, host, nextStep });
       await recordCritiqueOutcome(workflowPath, frontmatter, body, { env, host, input: critiqueOutcome, now });
       // ADR-0072 Decision 2 — the cap decided on the findings just recorded.
-      await assertCapFindings(workflowPath, frontmatter, body, { env, host, nextStep, input: critiqueOutcome });
+      await assertCapFindings(workflowPath, frontmatter, body, { env, host, nextStep, input: critiqueOutcome, repoRoot: knownLimitsRepoRoot });
     }
     frontmatter.updated_at = nowIso;
     frontmatter.host_history = [
@@ -8084,7 +8115,95 @@ export async function writeKnownLimits({ workflowPath, repoRoot, path, request, 
     return { inert: true, reason: `an autopilot run (AGENTIC_AUTOPILOT=${env.AGENTIC_AUTOPILOT}): known limits are written at refine's interactive budget (ADR-0073 Decisions 1 and 5); nothing was written` };
   }
   const requestSha = createHash('sha256').update(JSON.stringify({ path, request: req })).digest('hex');
-  return withFileLock(workflowPath, async (ownership) => {
+  return withFileLock(workflowPath, (ownership) => writeKnownLimitsHeld(ownership, { workflowPath, repoRoot, path, req, requestSha, now, hooks }),
+    { env, host: writerHost, writer: LANE_WRITERS.plain });
+}
+
+// A replay that withdrew the interrupted operation: the record says so, and
+// the request that met it was not written.
+class KnownLimitsReplayWithdrawn extends Error {}
+
+// A write its caller's guard refused on the text it was about to plan
+// against: nothing was recorded or written.
+class KnownLimitsGuardRefused extends Error {}
+
+// Why a Known limits write made for refine-cap decision `decisionId` must
+// not be made on document `path`, from text `before` to `target` with the
+// ids `assigned` (`[{ id, key }]`): null when it may (ADR-0073 Decision 5
+// item 1, amendment of 2026-12-13). The decision is a pending deferral of
+// that document that still stands (lib/review-scope.mjs
+// limitDecisionProblem); every entry it decided is written as decided
+// (unaccepted, its severity and statement the decision's), whether the
+// write adds it or updates one there; and every accepted entry the section
+// holds stays as it is: an owner's entry is never replaced or removed. Judged
+// at the write and again before its replay.
+async function decisionWriteProblem(workflowPath, frontmatter, body, { decisionId, path, assigned }, before, target) {
+  const ledger = await reviewLedgerOrNull(workflowPath, frontmatter);
+  if (ledger === null) return 'no-ledger';
+  const decision = (ledger.limit_decisions ?? []).find((d) => d.id === decisionId && d.kind === 'defer');
+  if (decision === undefined || decision.state !== 'pending' || decision.path !== path) return 'no-pending-decision';
+  let was;
+  let now;
+  try {
+    was = documentKnownLimitEntries(before);
+    now = documentKnownLimitEntries(target);
+  } catch {
+    return 'section-unreadable';
+  }
+  for (const e of was.filter((x) => x.accepted === true)) {
+    const kept = now.find((x) => x.id === e.id);
+    if (kept === undefined || JSON.stringify(kept) !== JSON.stringify(e)) return 'accepted-entry';
+  }
+  for (const it of decision.items) {
+    const a = assigned.find((x) => x.key === it.key);
+    const e = a === undefined ? undefined : now.find((x) => x.id === a.id);
+    if (e === undefined || e.accepted === true || e.severity !== it.severity || e.statement !== it.statement) return 'not-as-decided';
+  }
+  return limitDecisionProblem(ledger, decision, { entries: critiqueEntries(body), runs: decodeRefineRuns(frontmatter[REFINE_RUNS_KEY]), critiques: critiqueEvidence(frontmatter) });
+}
+
+// The workflow's critique attempts that closed with a completed synthesis,
+// `{ id, began, completed }` in their record's order, `completed` the time
+// the closed attempt was recorded: the evidence a refine-cap decision with no
+// settled pass names (lib/review-scope.mjs limitEvidenceProblem). `began` is
+// null for a record that names no registration time: the feeding critique is
+// chosen by its completion alone (verify #4). Null when the record cannot be
+// read.
+function critiqueEvidence(frontmatter) {
+  const review = decodeReviewAttempts(frontmatter[REVIEW_ATTEMPTS_KEY]);
+  if (review.state !== 'ok' && review.state !== 'absent') return null;
+  return (review.doc?.attempts ?? [])
+    .filter((a) => a?.phase === 'critique' && CRITIQUE_REVIEW_TYPES.has(a?.type) && completedSynthesis(a) && typeof a.recorded_at === 'string')
+    .map((a) => ({ id: a.id, began: attemptBegan(a), completed: a.recorded_at }));
+}
+
+// The workflow's review ledger as it stands, or null when there is none or it
+// cannot be read: a removal it decided is then no longer held by anything.
+async function reviewLedgerOrNull(workflowPath, frontmatter) {
+  const paths = reviewLedgerPaths(workflowPath, frontmatter.workflow_id);
+  if (!paths) return null;
+  try {
+    return await readReviewLedger(paths, frontmatter.workflow_id);
+  } catch (err) {
+    if (err instanceof ReviewScopeError) return null;
+    throw err;
+  }
+}
+
+/**
+ * The core of writeKnownLimits, under the workflow's lock its caller holds
+ * (`ownership`): a call nested in another writer's lock (the reconcile)
+ * cannot take it again. `req` null is a replay only: an interrupted operation
+ * is completed or withdrawn, nothing else is written, and a withdrawal is
+ * reported rather than thrown. `opId` names the new operation (a ledger
+ * decision recorded it first). `guard`, given the text the write is about to
+ * plan against, returns null to go on, or why not: the write is then refused
+ * (KnownLimitsGuardRefused) with nothing recorded or written. `limitRemoval`,
+ * the reconcile's own, names the review ledger's removal decision the write
+ * makes: recorded on the operation, it binds its replay to that decision.
+ */
+async function writeKnownLimitsHeld(ownership, { workflowPath, repoRoot, path = null, req = null, requestSha = null, now = new Date(), hooks = {}, opId: givenOpId = null, guard = null, limitRemoval = null }) {
+  {
     const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
     const decoded = decodeKnownLimits(frontmatter[KNOWN_LIMITS_KEY]);
     if (decoded.state !== 'ok' && decoded.state !== 'absent') {
@@ -8138,15 +8257,17 @@ export async function writeKnownLimits({ workflowPath, repoRoot, path, request, 
       Object.assign(frontmatter, fm);
       doc = decodeKnownLimits(frontmatter[KNOWN_LIMITS_KEY]).doc;
     };
+    // An operation an interruption left pending is completed before anything
+    // else: from its record, never from the request. A replay with none
+    // reads no checkout.
+    const pending = doc.ops.find((o) => o.state === 'pending');
+    if (req === null && pending === undefined) return { replayed };
     let root;
     try {
       root = knownLimitsRoot(repoRoot, workflowPath, frontmatter);
     } catch (err) {
       throw stop(err.message);
     }
-    // An operation an interruption left pending is completed before anything
-    // else: from its record, never from the request.
-    const pending = doc.ops.find((o) => o.state === 'pending');
     if (pending !== undefined) {
       // Withdrawn, the record keeps the path's issued count (its ids stay
       // issued, so none is reused), lets go of the keys it bound (but for one
@@ -8162,7 +8283,7 @@ export async function writeKnownLimits({ workflowPath, repoRoot, path, request, 
         } catch (err) {
           return stop(`the interrupted operation ${pending.id} on ${pending.path} could not be withdrawn (${err.message})`);
         }
-        return new Error(`known-limits-write: the operation ${pending.id} on ${pending.path} was interrupted, and ${why}: it is withdrawn (its ids stay issued) and the file left as it stands; this request was not written, write again`);
+        return new KnownLimitsReplayWithdrawn(`known-limits-write: the operation ${pending.id} on ${pending.path} was interrupted, and ${why}: it is withdrawn (its ids stay issued) and the file left as it stands; this request was not written, write again`);
       };
       let t;
       let cur;
@@ -8189,6 +8310,16 @@ export async function writeKnownLimits({ workflowPath, repoRoot, path, request, 
       if (where === 'before' && t.mode !== pending.mode) {
         throw await withdraw(`the file's mode changed since it was recorded (${pending.mode.toString(8)} to ${t.mode.toString(8)})`);
       }
+      // A removal the review ledger decided (the reconcile's, which names its
+      // decision in `limit_removal`; never one inferred from the operation's
+      // shape), not yet made, is made only while that decision stands: a
+      // ledger replaced, or a critique closed since, has judged again, and the
+      // entry stays (ADR-0073 Decision 5 item 1, amendment of 2026-12-13). One
+      // the file holds is acknowledged; any other removal replays as recorded.
+      if (where === 'before' && pending.limit_removal !== undefined
+        && !limitRemovalStands(await reviewLedgerOrNull(workflowPath, frontmatter), pending.id, critiqueEntries(body))) {
+        throw await withdraw('its removal was a review ledger decision that no longer stands (the ledger was replaced, or a critique opened, ran or closed, since)');
+      }
       let target_ = cur;
       if (where !== 'written') {
         try {
@@ -8201,8 +8332,16 @@ export async function writeKnownLimits({ workflowPath, repoRoot, path, request, 
         }
       }
       // Not yet made, it is made only while every accepted entry it writes
-      // still cites a resolution the workflow records.
+      // still cites a resolution the workflow records, and, written for a
+      // refine-cap decision, while that decision stands and every assignment
+      // it makes is still as decided (decisionWriteProblem).
       if (where === 'before') {
+        if (pending.limit_decision !== undefined) {
+          const problem = await decisionWriteProblem(workflowPath, frontmatter, body, { decisionId: pending.limit_decision, path: pending.path, assigned: pending.assigned }, cur, target_);
+          if (problem !== null) {
+            throw await withdraw(`it writes the limits of refine-cap decision ${pending.limit_decision}, which no longer stands (${problem})`);
+          }
+        }
         const unresolved = unresolvedIn(target_);
         if (unresolved.length > 0) {
           throw await withdraw(`${unresolved[0].id} is accepted at the owner's resolution of ${unresolved[0].gate} at ${unresolved[0].decision}, which this workflow no longer records`);
@@ -8237,6 +8376,7 @@ export async function writeKnownLimits({ workflowPath, repoRoot, path, request, 
       await persist(acknowledged, pending.id);
       replayed.push({ id: pending.id, path: pending.path, from: where });
     }
+    if (req === null) return { replayed };
     const view = (extra) => ({ path, replayed, ...extra });
     let target;
     let before;
@@ -8245,6 +8385,10 @@ export async function writeKnownLimits({ workflowPath, repoRoot, path, request, 
       before = readDocumentText(target.abs, path);
     } catch (err) {
       throw stop(err.message);
+    }
+    if (guard !== null) {
+      const why = guard(before);
+      if (why !== null) throw new KnownLimitsGuardRefused(`known-limits-write: ${why}; nothing was written`);
     }
     // The same request again, the file as its write left it: done already,
     // while every accepted entry there still cites a recorded resolution.
@@ -8268,27 +8412,43 @@ export async function writeKnownLimits({ workflowPath, repoRoot, path, request, 
       const e = unresolved[0];
       throw stop(`${e.id} is accepted at the owner's resolution of ${e.gate} at ${e.decision}, which this workflow does not record (a "### Owner gate resolved: ${e.gate} at ${e.decision}" note): record it, or remove the entry`);
     }
-    if (plan.unchanged) {
-      // The bytes stay, but a key bound to an id (a ledger finding to its
-      // K-<n>) is kept: a later upsert by that key alone finds the entry.
-      const nextMark = { issued: plan.issued, keys: plan.keys };
-      if (JSON.stringify(nextMark) !== JSON.stringify(mark ?? { issued: 0, keys: {} })) {
-        try {
-          await persist({ ...doc, paths: { ...doc.paths, [path]: nextMark } });
-        } catch (err) {
-          if (err instanceof KnownLimitsError || err instanceof KnownLimitsBoundError) throw stop(err.message);
-          throw err;
-        }
-      }
-      return view({ changed: false, already: false, assigned: plan.assigned, removed: plan.removed });
+    // Made for a refine-cap decision: the decision's own write, as decided.
+    const limitDecision = req.limit_decision ?? null;
+    if (limitDecision !== null) {
+      const problem = await decisionWriteProblem(workflowPath, frontmatter, body, { decisionId: limitDecision, path, assigned: plan.assigned }, before, plan.target);
+      if (problem === 'no-pending-decision' || problem === 'no-ledger') throw stop(`${path} has no pending refine-cap decision ${limitDecision} in this workflow's review ledger (${problem})`);
+      if (problem === 'accepted-entry') throw stop(`the write for decision ${limitDecision} would replace or remove an entry accepted at an owner gate`);
+      if (problem === 'not-as-decided') throw stop(`the write holds the entries not as decision ${limitDecision} decided it (each unaccepted, its severity and statement the decision's)`);
+      if (problem !== null) throw stop(`decision ${limitDecision} no longer stands (${problem})`);
     }
     // The refine run the write is made in: the open one, when there is one.
     const runs = decodeRefineRuns(frontmatter[REFINE_RUNS_KEY]);
     const lastRun = runs.state === 'ok' ? runs.doc.runs.at(-1) : undefined;
     const run = lastRun?.state === 'open' ? lastRun.id : null;
-    const opId = newKnownLimitsOpId(nowIso, randomBytes(3).toString('hex'));
+    const opId = givenOpId ?? newKnownLimitsOpId(nowIso, randomBytes(3).toString('hex'));
+    if (plan.unchanged) {
+      // The bytes stay, but a key bound to an id (a ledger finding to its
+      // K-<n>) is kept: a later upsert by that key alone finds the entry. The
+      // binding is an operation of its own, recorded applied at once (the
+      // file is not replaced): its id is the evidence review-limits-defer
+      // takes, and the same request again returns it.
+      // A write for a refine-cap decision is recorded whatever it binds: its
+      // operation, carrying the decision's id, is what applies it.
+      const nextMark = { issued: plan.issued, keys: plan.keys };
+      if (JSON.stringify(nextMark) === JSON.stringify(mark ?? { issued: 0, keys: {} }) && limitDecision === null) {
+        return view({ changed: false, already: false, assigned: plan.assigned, removed: plan.removed });
+      }
+      try {
+        const bound = recordKnownLimitsApplied(recordKnownLimitsPending(doc, { opId, path, run, requestSha, plan, before, mode: target.mode, now: nowIso, limitDecision, limitRemoval }), { opId, now: nowIso });
+        await persist(bound, opId);
+      } catch (err) {
+        if (err instanceof KnownLimitsError || err instanceof KnownLimitsBoundError) throw stop(err.message);
+        throw err;
+      }
+      return view({ changed: false, already: false, op: opId, run, assigned: plan.assigned, removed: plan.removed });
+    }
     try {
-      const recorded = recordKnownLimitsPending(doc, { opId, path, run, requestSha, plan, before, mode: target.mode, now: nowIso });
+      const recorded = recordKnownLimitsPending(doc, { opId, path, run, requestSha, plan, before, mode: target.mode, now: nowIso, limitDecision, limitRemoval });
       // The acknowledgement must fit as the pending record does, or the file
       // would be replaced with no way to record it.
       fitted(recordKnownLimitsApplied(recorded, { opId, now: nowIso }), 2, true, opId);
@@ -8322,7 +8482,643 @@ export async function writeKnownLimits({ workflowPath, repoRoot, path, request, 
       changed: true, op: opId, run, assigned: plan.assigned, removed: plan.removed, counter: plan.counter,
       entries: plan.entries.map((e) => e.id),
     });
-  }, { env, host: writerHost, writer: LANE_WRITERS.plain });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// ADR-0073 Decision 5 item 1 and ADR-0063 *Deferral in the ledger*
+// (amendments of 2026-12-13) — the refine-cap resolution as the review
+// ledger's third deferral writer: a decision recorded before the document's
+// Known limits section is written (review-limits-propose), applied after it
+// (review-limits-defer), and the section reconciled with what later critiques
+// judged (known-limits-reconcile). Each is inert under an autopilot run, as
+// the Known limits writer is.
+
+function limitsInert(env, host, what) {
+  const writerHost = validHost(host === undefined ? (env.AGENTIC_HOST || 'claude') : host);
+  if (!autopilotMode({ env, host: writerHost }).active) return { inert: false, host: writerHost };
+  return { inert: true, host: writerHost, out: { inert: true, reason: `an autopilot run (AGENTIC_AUTOPILOT=${env.AGENTIC_AUTOPILOT}): ${what} runs at refine's interactive budget (ADR-0073 Decisions 1 and 5); nothing was written` } };
+}
+
+/**
+ * Record a pending limit decision in the workflow's review ledger
+ * (proposeLimitDecision): `proposal`, `{ ledger, generation, run, exit,
+ * evidence_attempt, pass, items }`, names the ledger it was made on; its
+ * evidence is checked against the workflow's refine-run record. Returns
+ * the decision and each item's classification; refuses the whole proposal,
+ * writing nothing, as the library does.
+ */
+export async function proposeLimits({ workflowPath, proposal, host = undefined, env = process.env, now = new Date() }) {
+  const gate = limitsInert(env, host, 'review-limits-propose');
+  if (gate.inert) return gate.out;
+  if (proposal === null || typeof proposal !== 'object' || Array.isArray(proposal)) throw new Error('review-limits-propose: the proposal is not an object; nothing was written');
+  return withFileLock(workflowPath, async (ownership) => {
+    const { frontmatter, paths, entries } = await reviewContext(workflowPath, 'review-limits-propose');
+    const ledger = await readReviewLedger(paths, frontmatter.workflow_id);
+    if (ledger === null) throw new Error('review-limits-propose: this workflow has no review ledger; nothing was written');
+    if (proposal.ledger !== ledger.ledger_id) {
+      throw new Error(`review-limits-propose: ledger ${JSON.stringify(proposal.ledger)} is not this workflow's review ledger now (${ledger.ledger_id}); nothing was written`);
+    }
+    let out;
+    try {
+      out = proposeLimitDecision(ledger, {
+        generation: proposal.generation, run: proposal.run, exit: proposal.exit, evidenceAttempt: proposal.evidence_attempt,
+        pass: proposal.pass ?? null, items: proposal.items, entries, runs: decodeRefineRuns(frontmatter[REFINE_RUNS_KEY]), critiques: critiqueEvidence(frontmatter),
+      }, isoUtc(now));
+    } catch (err) {
+      if (err instanceof ReviewScopeError) throw new Error(`review-limits-propose: ${err.message} (${err.reason ?? 'refused'}); nothing was written`);
+      throw err;
+    }
+    if (out.decision !== null && out.already !== true) {
+      await markBeside(workflowPath, ownership);
+      await writeReviewLedger(paths, out.ledger, ownership);
+    }
+    return { ledger: ledger.ledger_id, decision: out.decision, classification: out.classification, ...(out.already ? { already: true } : {}) };
+  }, { env, host: gate.host, writer: LANE_WRITERS.plain });
+}
+
+// The applied operation of `record` that last wrote or removed entry `id` of
+// document `path`: the write whose text the entry is (null when the record
+// holds none, its operation dropped past the record's bound). An assignment
+// that left the entry's text as it was (a binding, or an entry listed
+// unchanged beside others) is passed over: the entry's text is an earlier
+// write's (M2). An assignment recorded before writes noted it counts as a
+// change: the entry is that write's, never a decision's. The one rule every
+// reader of an entry's owner takes (#3).
+function lastTextOp(record, path, id) {
+  return [...record.ops].reverse().find((o) => o.path === path && o.state === 'applied'
+    && (o.assigned.some((a) => a.id === id && a.changed !== false) || o.removed.includes(id))) ?? null;
+}
+
+// The write recovery judges decision `decision` by: the latest applied write
+// of its document that carries its id (C1-F1), or null.
+function decisionWriteOp(record, decision) {
+  return [...record.ops].reverse().find((o) => o.path === decision.path && o.state === 'applied' && o.limit_decision === decision.id) ?? null;
+}
+
+// The entries a refused or withdrawn deferral leaves for its caller to take
+// out (C1-F7, m2): those the reconcile would remove once the decision is
+// withdrawn, by the same predicate (decisionWritten, then lib/review-scope.mjs
+// limitRemovals): each the section (`held`) holds unaccepted whose text a
+// write of the decision last changed (a key-only binding, or an entry listed
+// unchanged, is an earlier write's) and still reads as written (M3), for a
+// key the decision decided under this ledger's id, that nothing in the
+// ledger holds (no active limit carries it, no pending decision may still
+// write it). Never another write's entry, nor an owner's. `withdrawn`:
+// whether the reconcile would withdraw the decision (not on a record it
+// cannot read, where it fails and the decision stays pending, holding its
+// entries).
+function deferralTakeOut(record, held, decision, ledger, heldText, withdrawn = true) {
+  if (held === null || decision === null || ledger === null) return [];
+  const view = withdrawn ? withdrawLimitDecision(ledger, decision.id, isoUtc(new Date())).ledger : ledger;
+  const accepted = held.filter((e) => e.accepted === true).map((e) => e.id);
+  const mine = decisionWritten(record, decision.path, held, heldText).filter((c) => c.decision === decision.id && c.intact);
+  return limitRemovals(view, decision.path, mine, accepted).map((it) => it.k_id);
+}
+
+const sha256Of = (text) => createHash('sha256').update(String(text), 'utf8').digest('hex');
+
+// The active refine-cap limits of `ledger` on document `path` (those of
+// `findings` only, when given) whose entry the section's entries `held` no
+// longer show as decided (C1-F6): gone, or holding another severity or
+// statement. `[{ finding, reason }]`, for lapseLimits.
+function unheldLimits(ledger, path, held, findings = null) {
+  const out = [];
+  for (const f of ledger.findings) {
+    if (!activeLimit(f) || f.known_limit.path !== path || (findings !== null && !findings.includes(f.id))) continue;
+    const e = held.find((x) => x.id === f.known_limit.id);
+    if (e === undefined) out.push({ finding: f.id, reason: `${f.known_limit.id} is gone from the Known limits section of ${path}` });
+    else if (e.severity !== 'MAJOR' || sha256Of(e.statement) !== f.known_limit.statement_sha256) {
+      out.push({ finding: f.id, reason: `${f.known_limit.id} in ${path} no longer holds the severity and statement its decision wrote` });
+    }
+  }
+  return out;
+}
+
+/**
+ * The deferral of decision `decisionId` by the applied Known limits write
+ * `op` (record `record`, the section's entries `held`, null with `heldError`
+ * when they cannot be read), judged in memory: `{ refused, code, take_out }`,
+ * or `{ outcome, ledger, reason?, deferred, take_out?, lapsed? }`
+ * (applyLimitDecision). A pending decision is applied only by its own write:
+ * the one that carries its id (C1-F1), made in its refine run, that assigned
+ * each decided key the id the record binds it to, and that still carries
+ * each entry as the decision wrote it (held, unaccepted, its severity and
+ * statement the decision's). An applied one is `already` while its entries
+ * show as decided; one whose entry is gone or rewritten lapses (`lapsed`,
+ * C1-F6).
+ */
+function judgeDeferral(args) {
+  const { ledger, decisionId, op, record, held, heldText = null, heldError = null, entries, runs, critiques, nowIso, recovery = true } = args;
+  const decision = ledger === null ? undefined : (ledger.limit_decisions ?? []).find((d) => d.id === decisionId && d.kind === 'defer');
+  // What the caller is told to take out follows what recovery does (#5): a
+  // pending decision recovery would apply from its latest write names
+  // nothing; otherwise the entries the reconcile would remove.
+  const takeOut = (withdrawn, from = ledger) => {
+    if (decision === undefined || decision === null) return [];
+    const latest = recovery && decision.state === 'pending' ? decisionWriteOp(record, decision) : null;
+    if (latest !== null && latest.id !== op.id) {
+      const r = judgeDeferral({ ...args, op: latest, recovery: false });
+      if (r.refused === undefined && r.outcome !== 'withdrawn') return [];
+    }
+    return deferralTakeOut(record, held, decision, from, heldText, withdrawn);
+  };
+  const refuse = (why, code = 'refused') => ({
+    refused: why, code, take_out: takeOut(code !== 'runs-unreadable' && code !== 'critiques-unreadable'),
+  });
+  if (ledger === null) return refuse('this workflow has no review ledger');
+  if (decision === undefined) return refuse(`decision ${decisionId} is not in this review ledger (it was replaced since the proposal?)`);
+  if (op.path !== decision.path) return refuse(`the operation ${op.id} wrote ${op.path}, the decision ${decision.path}`);
+  if (held === null) return refuse(`the section of ${op.path} cannot be read (${heldError})`);
+  const pending = decision.state === 'pending';
+  if (pending && op.limit_decision !== decision.id) {
+    return refuse(op.limit_decision === undefined
+      ? `the operation ${op.id} carries no refine-cap decision: it is not the write of decision ${decision.id}`
+      : `the operation ${op.id} is the write of decision ${op.limit_decision}, not of decision ${decision.id}`);
+  }
+  if (pending && op.run !== null && op.run !== decision.run) return refuse(`the operation ${op.id} was made in refine run ${op.run}, the decision in ${decision.run}`);
+  const bound = record.paths[op.path]?.keys ?? {};
+  for (const it of decision.items) {
+    const a = op.assigned.find((x) => x.key === it.key);
+    if (a === undefined) return refuse(`the operation ${op.id} is not this decision's: it assigned no id to ${it.key}`);
+    if (bound[it.key] !== a.id) return refuse(`${it.key} is bound to ${bound[it.key] ?? 'no id'}, not ${a.id}`);
+    if (!pending) continue;
+    const e = held.find((x) => x.id === a.id);
+    if (e === undefined) return refuse(`the section of ${op.path} does not hold ${a.id}`);
+    // No write since `op` changed its text (#3): a later one that listed it
+    // unchanged, or `op` binding an entry an earlier write made, is no
+    // rewrite.
+    const last = lastTextOp(record, op.path, a.id);
+    if (last !== null && record.ops.indexOf(last) > record.ops.indexOf(op)) return refuse(`${a.id} was written since by ${last.id}, which carries it now`);
+    if (e.accepted === true) return refuse(`${a.id} is accepted at an owner gate in the section: the owner's entry, no refine-cap limit`);
+    if (e.severity !== it.severity) return refuse(`${a.id} is ${e.severity} in the section, the decision's limit ${it.severity}`);
+    if (e.statement !== it.statement) return refuse(`${a.id}'s statement in the section is not the decision's`);
+  }
+  let out;
+  try {
+    out = applyLimitDecision(ledger, decisionId, { assigned: op.assigned, klOp: op.id, entries, runs, critiques }, nowIso);
+  } catch (err) {
+    if (err instanceof ReviewScopeError) return refuse(`${err.message} (${err.reason ?? 'refused'})`, err.reason ?? 'refused');
+    throw err;
+  }
+  if (out.outcome === 'withdrawn') return { outcome: 'withdrawn', reason: out.reason, ledger: out.ledger, deferred: [], take_out: takeOut(true, out.ledger) };
+  if (out.outcome === 'already') {
+    const unheld = unheldLimits(ledger, op.path, held, decision.items.map((it) => it.finding));
+    if (unheld.length > 0) {
+      const lapsed = lapseLimits(ledger, unheld);
+      return { outcome: 'lapsed', ledger: lapsed.ledger, deferred: [], lapsed: lapsed.lapsed };
+    }
+  }
+  return { outcome: out.outcome, ledger: out.ledger, deferred: out.deferred };
+}
+
+// The section of `path` as it stands: `{ text, entries }`, `{ gone: true }`
+// for a document that is not there (nothing of it shows), or `{ error }`.
+function readKnownLimitsSection(root, path) {
+  let text;
+  try {
+    text = readDocumentText(knownLimitsTarget(root, path).abs, path);
+  } catch (err) {
+    if (err.readCode === 'ENOENT' || err.readCode === 'ENOTDIR') return { gone: true, text: null, entries: [] };
+    return { error: err.message };
+  }
+  try {
+    return { text, entries: documentKnownLimitEntries(text) };
+  } catch (err) {
+    return { error: `its Known limits section cannot be read (${err.message})` };
+  }
+}
+
+// The entries of `path` that a refine-cap decision wrote: each the section
+// (`held`, `sectionText` the text holding it) holds whose text was last
+// changed by an operation that carried a decision (its `limit_decision`;
+// an assignment that left an entry's text as it was is passed over, M2),
+// `{ key, k_id, decision, op, intact }` for lib/review-scope.mjs
+// limitRemovals (C1-F4, C1-F7). `intact`: the entry still reads as that
+// write wrote it (its digest the one recorded, M3); a rewritten one is
+// never removed. An entry whose operation the record no longer holds
+// (dropped past its bound) is no candidate: it stays (ADR-0073 history,
+// known limit).
+function decisionWritten(record, path, held, sectionText = null) {
+  const out = [];
+  for (const e of held) {
+    const op = lastTextOp(record, path, e.id);
+    if (op === null || op.limit_decision === undefined || op.removed.includes(e.id)) continue;
+    const a = op.assigned.find((x) => x.id === e.id);
+    if (a === undefined || typeof a.key !== 'string') continue;
+    const intact = typeof a.entry_sha256 === 'string' && sectionText !== null && knownLimitEntryDigest(sectionText, e.id) === a.entry_sha256;
+    out.push({ key: a.key, k_id: e.id, decision: op.limit_decision, op: op.id, intact });
+  }
+  return out;
+}
+
+/**
+ * Apply decision `decisionId` once the Known limits write `opId` that wrote
+ * its entries is applied (judgeDeferral). A stale decision is withdrawn
+ * (`outcome: 'withdrawn'`, `take_out`: the ids the section holds for it that
+ * nothing else carries, which the caller removes or rewrites as accepted); a
+ * refusal names them too. Applied already, a limit whose entry the section
+ * no longer holds as decided lapses (`outcome: 'lapsed'`).
+ */
+export async function deferLimits({ workflowPath, repoRoot, decisionId, opId, host = undefined, env = process.env, now = new Date() }) {
+  const gate = limitsInert(env, host, 'review-limits-defer');
+  if (gate.inert) return gate.out;
+  return withFileLock(workflowPath, async (ownership) => {
+    const { frontmatter, paths, entries } = await reviewContext(workflowPath, 'review-limits-defer');
+    const decoded = decodeKnownLimits(frontmatter[KNOWN_LIMITS_KEY]);
+    if (decoded.state !== 'ok') throw new Error(`review-limits-defer: the known-limits record is ${decoded.state}${decoded.diagnostic ? ` (${decoded.diagnostic})` : ''}; nothing was written`);
+    const op = decoded.doc.ops.find((o) => o.id === opId);
+    if (op === undefined) throw new Error(`review-limits-defer: the known-limits record holds no operation ${opId}; nothing was written`);
+    if (op.state !== 'applied') throw new Error(`review-limits-defer: the operation ${opId} is ${op.state}: run known-limits-write again to complete it, then defer; nothing was written`);
+    let section;
+    try {
+      section = readKnownLimitsSection(knownLimitsRoot(repoRoot, workflowPath, frontmatter), op.path);
+    } catch (err) {
+      section = { error: err.message };
+    }
+    const ledger = await readReviewLedger(paths, frontmatter.workflow_id);
+    const r = judgeDeferral({
+      ledger, decisionId, op, record: decoded.doc, held: section.error === undefined ? section.entries : null, heldText: section.text ?? null, heldError: section.error ?? null,
+      entries, runs: decodeRefineRuns(frontmatter[REFINE_RUNS_KEY]), critiques: critiqueEvidence(frontmatter), nowIso: isoUtc(now),
+    });
+    if (r.refused !== undefined) {
+      const ids = r.take_out;
+      throw new Error(`review-limits-defer: ${r.refused}; nothing was written. ${ids.length === 0
+        ? `The section of ${op.path} holds no entry of this write that nothing else carries`
+        : `The section of ${op.path} holds ${ids.join(', ')} for this write, carried by nothing else: remove ${ids.length === 1 ? 'it' : 'them'}, or rewrite ${ids.length === 1 ? 'it' : 'them'} as accepted at an owner gate`}`);
+    }
+    if (r.outcome !== 'already') {
+      await markBeside(workflowPath, ownership);
+      await writeReviewLedger(paths, r.ledger, ownership);
+    }
+    if (r.outcome === 'withdrawn') return { outcome: 'withdrawn', reason: r.reason, decision: decisionId, take_out: r.take_out };
+    if (r.outcome === 'lapsed') return { outcome: 'lapsed', decision: decisionId, lapsed: r.lapsed };
+    return { outcome: r.outcome, decision: decisionId, deferred: r.deferred };
+  }, { env, host: gate.host, writer: LANE_WRITERS.plain });
+}
+
+// The review ledger a reconcile reads, with the workflow it is read from:
+// unreadable, or not the ledger and last closed critique `expect` names (the
+// close that runs it), it fails (M1: under an autopilot run too).
+async function reconcileLedger(workflowPath, expect) {
+  const { frontmatter, paths, entries } = await reviewContext(workflowPath, 'known-limits-reconcile');
+  let ledger;
+  try {
+    ledger = await readReviewLedger(paths, frontmatter.workflow_id);
+  } catch (err) {
+    if (err instanceof ReviewScopeError) throw new Error(`known-limits-reconcile: the review ledger cannot be read (${err.message}); nothing was reconciled`);
+    throw err;
+  }
+  if (expect !== null) {
+    if (ledger === null) throw new Error(`known-limits-reconcile: this workflow has no review ledger now, and the close named ledger ${expect.ledger} (replaced since?); nothing was reconciled`);
+    if (ledger.ledger_id !== expect.ledger) throw new Error(`known-limits-reconcile: the review ledger ${ledger.ledger_id} is not the ledger the close named (${expect.ledger}); nothing was reconciled`);
+    const last = ledger.generations.filter((g) => g.state === 'closed').at(-1)?.id ?? null;
+    if (last !== expect.generation) throw new Error(`known-limits-reconcile: the last closed critique is generation ${last}, not the generation the close named (${expect.generation}); nothing was reconciled`);
+  }
+  return { frontmatter, paths, entries, ledger };
+}
+
+// The removals the section of `path` (read: `{ text, entries }`) calls for:
+// the entries a refine-cap decision wrote that `ledger` no longer holds
+// (limitRemovals), split into those still as their write wrote them
+// (`items`, removed) and those rewritten since (`rewritten`, kept and
+// reported, M3).
+function removalsOf(ledger, record, path, section) {
+  const candidates = decisionWritten(record, path, section.entries, section.text);
+  const accepted = section.entries.filter((e) => e.accepted === true).map((e) => e.id);
+  const selected = limitRemovals(ledger, path, candidates, accepted);
+  const intact = (it) => candidates.some((c) => c.k_id === it.k_id && c.intact);
+  return { items: selected.filter(intact), rewritten: selected.filter((it) => !intact(it)) };
+}
+
+const rewrittenReason = (path, rewritten) => `${rewritten.map((it) => it.k_id).join(', ')} of ${path} no longer ${rewritten.length === 1 ? 'reads' : 'read'} as the refine-cap decision's write wrote ${rewritten.length === 1 ? 'it' : 'them'} (rewritten since): kept, never removed; take ${rewritten.length === 1 ? 'it' : 'them'} out or keep ${rewritten.length === 1 ? 'it' : 'them'} by hand`;
+
+// The refusal a step that ends a critique's loop under an autopilot run
+// meets while the reconcile would stop for the owner (#2): null when
+// nothing of the review ledger's known limits is outstanding, lapsed or
+// unreadable.
+async function knownLimitsGateRefusal({ workflowPath, repoRoot, env }) {
+  let found;
+  try {
+    found = await outstandingLimits({ workflowPath, repoRoot, now: new Date(), expect: null });
+  } catch (err) {
+    return `known-limits-outstanding: the known limits cannot be judged (${err.message}); run known-limits-reconcile, and the owner reconciles the section interactively`;
+  }
+  const { outstanding, lapsed, failed } = found;
+  if (outstanding.length === 0 && lapsed.length === 0 && failed.length === 0) return null;
+  const shown = [
+    ...outstanding.map((o) => `${o.k_id} of ${o.path} still shows a refine-cap limit a critique reopened or resolved`),
+    ...lapsed.map((l) => `${l.k_id} of ${l.path} no longer shows as its decision wrote it`),
+    ...failed.map((f) => `${f.path}: ${f.reason}`),
+  ];
+  return `known-limits-outstanding: under an autopilot run (AGENTIC_AUTOPILOT=${env.AGENTIC_AUTOPILOT}) the critique does not end while ${shown.join('; ')}; run known-limits-reconcile first: the owner reconciles the section interactively (ADR-0073 Decision 5 item 1)`;
+}
+
+// Under an autopilot run, where the reconcile writes nothing, judged as the
+// interactive one would, read only (C1-F9, M1): `{ outstanding, lapsed,
+// failed }`, the entries of refine-cap limits a critique reopened or
+// resolved (or whose pending decision no longer stands) that a section still
+// shows, the active limits whose entry no longer shows as decided, and the
+// documents that cannot be judged (a section that cannot be read, a decision
+// whose evidence cannot be checked, an entry rewritten since). A ledger or
+// record that cannot be read, a checkout that cannot be found, or a ledger
+// not the one `expect` names fails.
+async function outstandingLimits({ workflowPath, repoRoot, now, expect }) {
+  const { frontmatter, entries, ledger } = await reconcileLedger(workflowPath, expect);
+  const decoded = decodeKnownLimits(frontmatter[KNOWN_LIMITS_KEY]);
+  if (decoded.state !== 'ok' && decoded.state !== 'absent') throw new Error(`known-limits-reconcile: the known-limits record is ${decoded.state} (${decoded.diagnostic}); nothing was reconciled`);
+  const out = { outstanding: [], lapsed: [], failed: [] };
+  if (ledger === null) return out;
+  let record = decoded.state === 'ok' ? decoded.doc : { ops: [], paths: {} };
+  const root = () => knownLimitsRoot(repoRoot, workflowPath, frontmatter);
+  // An interrupted write whose text reached the file is the record's as the
+  // interactive replay would acknowledge it, read so and never written (#1).
+  const pending = record.ops.find((o) => o.state === 'pending');
+  if (pending !== undefined) {
+    let cur = null;
+    try {
+      cur = readDocumentText(knownLimitsTarget(root(), pending.path).abs, pending.path);
+    } catch (err) {
+      if (!(typeof err.readCode === 'string' && ['ENOENT', 'ENOTDIR'].includes(err.readCode))) out.failed.push({ path: pending.path, reason: `the interrupted write ${pending.id} cannot be judged: ${err.message}` });
+    }
+    const where = cur === null ? null : pendingStateOf(pending, cur);
+    const made = where === 'written'
+      || (where === 'after' && proveKnownLimitsOperation(cur.slice(0, pending.cut) + pending.from_region, cur, pending) === null);
+    if (made) record = recordKnownLimitsApplied(record, { opId: pending.id, now: isoUtc(now) });
+  }
+  // Each pending refine-cap deferral judged as the interactive reconcile's
+  // step 3 judges it, from the write that carries its id (judgeDeferral),
+  // in memory (verify #6): applied while it stands, withdrawn when it no
+  // longer does.
+  const runs = decodeRefineRuns(frontmatter[REFINE_RUNS_KEY]);
+  const critiques = critiqueEvidence(frontmatter);
+  const nowIso = isoUtc(now);
+  const failedPaths = new Set();
+  const fail = (path, reason) => {
+    out.failed.push({ path, reason });
+    failedPaths.add(path);
+  };
+  const unreadable = (problem) => problem === 'runs-unreadable' || problem === 'critiques-unreadable';
+  const sections = new Map();
+  const sectionOf = (path) => {
+    if (!sections.has(path)) sections.set(path, readKnownLimitsSection(root(), path));
+    return sections.get(path);
+  };
+  let view = ledger;
+  for (const d of (ledger.limit_decisions ?? []).filter((x) => x.kind === 'defer' && x.state === 'pending')) {
+    const op = decisionWriteOp(record, d);
+    if (op === null) {
+      const problem = limitDecisionProblem(view, d, { entries, runs, critiques });
+      if (unreadable(problem)) fail(d.path, `decision ${d.id}'s evidence cannot be checked (${problem})`);
+      else if (problem !== null) view = withdrawLimitDecision(view, d.id, nowIso).ledger;
+      continue;
+    }
+    const section = sectionOf(d.path);
+    if (section.error !== undefined) {
+      fail(d.path, section.error);
+      continue;
+    }
+    const r = judgeDeferral({ ledger: view, decisionId: d.id, op, record, held: section.entries, heldText: section.text, entries, runs, critiques, nowIso });
+    if (r.refused !== undefined) {
+      if (unreadable(r.code)) fail(d.path, r.refused);
+      else view = withdrawLimitDecision(view, d.id, nowIso).ledger;
+      continue;
+    }
+    view = r.ledger;
+  }
+  const prefix = `ledger:${ledger.ledger_id}:`;
+  const marked = Object.entries(record.paths).filter(([, mark]) => Object.keys(mark.keys).some((k) => k.startsWith(prefix))).map(([path]) => path);
+  const limitPaths = [...new Set(view.findings.filter(activeLimit).map((f) => f.known_limit.path))];
+  if (marked.length === 0 && limitPaths.length === 0) return out;
+  for (const path of marked) {
+    if (failedPaths.has(path)) continue;
+    const section = sectionOf(path);
+    if (section.error !== undefined) {
+      fail(path, section.error);
+      continue;
+    }
+    if (section.gone) continue;
+    const { items, rewritten } = removalsOf(view, record, path, section);
+    for (const it of items) out.outstanding.push({ path, k_id: it.k_id, finding: it.finding });
+    // Reported, the path's other limits still judged (#7).
+    if (rewritten.length > 0) out.failed.push({ path, reason: rewrittenReason(path, rewritten) });
+  }
+  for (const path of limitPaths) {
+    if (failedPaths.has(path)) continue;
+    const section = sectionOf(path);
+    if (section.error !== undefined) {
+      fail(path, section.error);
+      continue;
+    }
+    out.lapsed.push(...lapseLimits(view, unheldLimits(view, path, section.entries)).lapsed);
+  }
+  return out;
+}
+
+/**
+ * Bring each document's Known limits section in line with the review ledger,
+ * in one lock (ADR-0073 Decision 5 item 1, amendments of 2026-12-13):
+ *
+ * 1. an interrupted Known limits write is completed or withdrawn (one written
+ *    for a refine-cap decision that no longer stands as written is
+ *    withdrawn);
+ * 2. the decisions of writes that are no longer pending are settled as their
+ *    write was;
+ * 3. each pending refine-cap deferral is recovered from the write that
+ *    carries its id: applied when that write is applied and it stands,
+ *    withdrawn when it no longer stands (judgeDeferral);
+ * 4. the entries whose text a refine-cap decision's write last changed that
+ *    the ledger no longer holds (lib/review-scope.mjs limitRemovals) are
+ *    removed while they still read as that write wrote them (one rewritten
+ *    since is kept, and listed in `failed`), each removal recorded as a
+ *    ledger decision first, bound to the last closed critique (none is
+ *    decided while a critique is open or unrecorded: `removals_held`, which
+ *    fails a bound reconcile), written only on the very text it was decided
+ *    on, its operation naming the decision (`limit_removal`);
+ * 5. an active limit whose entry its section no longer shows as decided
+ *    lapses (`lapsed`): its finding opens, refine's work again.
+ *
+ * `expect`, `{ ledger, generation }`, binds the reconcile to the critique
+ * close that runs it: a ledger replaced since, or another critique closed,
+ * fails. A ledger that cannot be read fails. A document whose section cannot
+ * be read, or that changed under the removal, is listed in `failed`; the CLI
+ * exits non-zero on it and on a lapse. Any entry no refine-cap decision wrote
+ * is kept, an accepted or other-ledger one too. Nothing to do writes nothing
+ * and reads no checkout. Under an autopilot run it is bound and judges the
+ * same way, reads failing as they do, and writes nothing: an outstanding
+ * interactive limit, or one that would lapse, names the owner gate (C1-F9,
+ * M1). Only entries the known-limits record still traces are judged.
+ */
+export async function reconcileKnownLimits({ workflowPath, repoRoot, host = undefined, env = process.env, now = new Date(), hooks = {}, expect = null }) {
+  const gate = limitsInert(env, host, 'known-limits-reconcile');
+  if (gate.inert) {
+    // Bound and judged as the interactive reconcile is; only the writing is
+    // inert (M1).
+    const { outstanding, lapsed, failed } = await outstandingLimits({ workflowPath, repoRoot, now, expect });
+    if (outstanding.length === 0 && lapsed.length === 0) return { ...gate.out, failed };
+    const shown = [...outstanding.map((o) => `${o.k_id} of ${o.path} still shows a refine-cap limit a critique reopened or resolved`), ...lapsed.map((l) => `${l.k_id} of ${l.path} no longer shows as its decision wrote it`)];
+    return {
+      ...gate.out, owner_gate: 'known-limits-outstanding', outstanding, lapsed, failed,
+      reason: `an autopilot run (AGENTIC_AUTOPILOT=${env.AGENTIC_AUTOPILOT}) writes no known limits, and ${shown.join('; ')}: the owner reconciles it interactively (ADR-0073 Decision 5 item 1)`,
+    };
+  }
+  const readLedger = () => reconcileLedger(workflowPath, expect);
+  return withFileLock(workflowPath, async (ownership) => {
+    await readLedger();
+    let replayed = [];
+    let withdrawn = null;
+    try {
+      ({ replayed } = await writeKnownLimitsHeld(ownership, { workflowPath, repoRoot, now, hooks }));
+    } catch (err) {
+      if (!(err instanceof KnownLimitsReplayWithdrawn)) throw err;
+      withdrawn = err.message;
+    }
+    const read = await readLedger();
+    const { frontmatter, paths, entries } = read;
+    let { ledger } = read;
+    const base = { replayed, ...(withdrawn === null ? {} : { withdrawn }) };
+    if (ledger === null) return { ...base, ledger: false, deferrals: [], removed: [], lapsed: [], failed: [] };
+    const nowIso = isoUtc(now);
+    const save = async (next) => {
+      await markBeside(workflowPath, ownership);
+      await writeReviewLedger(paths, next, ownership);
+      ledger = next;
+    };
+    const readRecord = async () => {
+      const raw = parseWorkflowFile(await readFile(workflowPath, 'utf8')).frontmatter[KNOWN_LIMITS_KEY];
+      const d = decodeKnownLimits(raw);
+      if (d.state !== 'ok' && d.state !== 'absent') throw new Error(`known-limits-reconcile: the known-limits record is ${d.state} (${d.diagnostic}); nothing was written`);
+      return d.doc;
+    };
+    let record = await readRecord();
+    // 2. The decisions of writes that are no longer pending.
+    let settled = ledger;
+    for (const d of ledger.limit_decisions ?? []) {
+      if (d.state !== 'pending' || d.kl_op === null) continue;
+      const op = record.ops.find((o) => o.id === d.kl_op);
+      if (op?.state === 'pending') continue;
+      settled = settleLimitDecisions(settled, d.kl_op, op?.state === 'applied' ? 'applied' : 'withdrawn', nowIso).ledger;
+    }
+    if (settled !== ledger) await save(settled);
+    // The checkout, read only when a section is (C1-F13).
+    let root;
+    const rootOf = () => {
+      root ??= knownLimitsRoot(repoRoot, workflowPath, frontmatter);
+      return root;
+    };
+    const runs = decodeRefineRuns(frontmatter[REFINE_RUNS_KEY]);
+    const critiques = critiqueEvidence(frontmatter);
+    const failed = [];
+    const failedPaths = new Set();
+    const fail = (path, reason) => {
+      failed.push({ path, reason });
+      failedPaths.add(path);
+    };
+    const unreadable = (problem) => problem === 'runs-unreadable' || problem === 'critiques-unreadable';
+    // 3. The pending refine-cap deferrals, each from the write that carries
+    // its id (C1-F1).
+    const deferrals = [];
+    for (const d of (ledger.limit_decisions ?? []).filter((x) => x.kind === 'defer' && x.state === 'pending')) {
+      const op = decisionWriteOp(record, d);
+      if (op === null) {
+        const problem = limitDecisionProblem(ledger, d, { entries, runs, critiques });
+        if (unreadable(problem)) fail(d.path, `decision ${d.id}'s evidence cannot be checked: the ${problem === 'runs-unreadable' ? 'refine-run' : 'review attempt'} record cannot be read`);
+        if (problem === null || unreadable(problem)) continue;
+        await save(withdrawLimitDecision(ledger, d.id, nowIso).ledger);
+        deferrals.push({ decision: d.id, op: null, outcome: 'withdrawn', reason: problem });
+        continue;
+      }
+      const section = readKnownLimitsSection(rootOf(), d.path);
+      if (section.error !== undefined) {
+        fail(d.path, section.error);
+        continue;
+      }
+      const r = judgeDeferral({ ledger, decisionId: d.id, op, record, held: section.entries, heldText: section.text, entries, runs, critiques, nowIso });
+      if (r.refused !== undefined) {
+        if (unreadable(r.code)) {
+          fail(d.path, r.refused);
+          continue;
+        }
+        await save(withdrawLimitDecision(ledger, d.id, nowIso).ledger);
+        deferrals.push({ decision: d.id, op: op.id, outcome: 'withdrawn', reason: r.refused });
+        continue;
+      }
+      if (r.outcome !== 'already') await save(r.ledger);
+      deferrals.push({ decision: d.id, op: op.id, outcome: r.outcome, ...(r.reason !== undefined ? { reason: r.reason } : {}) });
+    }
+    // 4. The entries a refine-cap decision wrote that the ledger no longer
+    // holds (C1-F4).
+    const removed = [];
+    let held = null;
+    const prefix = `ledger:${ledger.ledger_id}:`;
+    for (const [path, mark] of Object.entries(record.paths)) {
+      if (failedPaths.has(path) || !Object.keys(mark.keys).some((k) => k.startsWith(prefix))) continue;
+      const section = readKnownLimitsSection(rootOf(), path);
+      if (section.error !== undefined) {
+        fail(path, section.error);
+        continue;
+      }
+      if (section.gone) continue;
+      // An entry rewritten since its decision's write is kept and reported
+      // (M3); the others are removed.
+      const { items, rewritten } = removalsOf(ledger, record, path, section);
+      // Reported, the path's other limits still judged (#7).
+      if (rewritten.length > 0) failed.push({ path, reason: rewrittenReason(path, rewritten) });
+      if (items.length === 0) continue;
+      const opId = newKnownLimitsOpId(nowIso, randomBytes(3).toString('hex'));
+      let recorded;
+      try {
+        recorded = recordRemovalDecision(ledger, { path, items, klOp: opId, entries }, nowIso);
+      } catch (err) {
+        if (!(err instanceof ReviewScopeError)) throw err;
+        if (err.reason === 'bad-removal') {
+          fail(path, err.message);
+          continue;
+        }
+        held = err.reason ?? 'refused';
+        break;
+      }
+      await save(recorded.ledger);
+      const req = { upsert: [], remove: items.map((it) => it.k_id) };
+      const requestSha = createHash('sha256').update(JSON.stringify({ path, request: req })).digest('hex');
+      // Made only on the text the removal was decided on: an edit since (an
+      // entry rewritten as accepted, say) is judged again by the next run.
+      const readSha = knownLimitsSha(section.text);
+      const guard = (text) => (knownLimitsSha(text) === readSha ? null : `${path} changed after the reconcile read it`);
+      if (hooks.beforeRemovalWrite) await hooks.beforeRemovalWrite(path);
+      try {
+        await writeKnownLimitsHeld(ownership, { workflowPath, repoRoot, path, req, requestSha, now, hooks, opId, guard, limitRemoval: recorded.decision.id });
+      } catch (err) {
+        // A write interrupted with its operation recorded is completed by the
+        // next write's replay: its decision stays pending.
+        if ((await readRecord()).ops.some((o) => o.id === opId && o.state === 'pending')) throw err;
+        await save(settleLimitDecisions(ledger, opId, 'withdrawn', nowIso).ledger);
+        fail(path, err.message);
+        continue;
+      }
+      await save(settleLimitDecisions(ledger, opId, 'applied', nowIso).ledger);
+      removed.push({ path, ids: req.remove, decision: recorded.decision.id });
+      record = await readRecord();
+    }
+    // 5. The active limits whose entry the section no longer shows as
+    // decided lapse (C1-F6).
+    const lapsed = [];
+    const limitPaths = [...new Set(ledger.findings.filter(activeLimit).map((f) => f.known_limit.path))];
+    for (const path of limitPaths) {
+      if (failedPaths.has(path)) continue;
+      const section = readKnownLimitsSection(rootOf(), path);
+      if (section.error !== undefined) {
+        fail(path, section.error);
+        continue;
+      }
+      const unheld = unheldLimits(ledger, path, section.entries);
+      if (unheld.length === 0) continue;
+      const out = lapseLimits(ledger, unheld);
+      await save(out.ledger);
+      lapsed.push(...out.lapsed);
+    }
+    return { ...base, ledger: true, deferrals, removed, lapsed, failed, ...(held !== null ? { removals_held: held } : {}) };
+  }, { env, host: gate.host, writer: LANE_WRITERS.plain });
 }
 
 /**
@@ -10083,6 +10879,9 @@ export async function finishVerb({
   // (`{ args, rationale }`, next-step.json), recorded in its detail by
   // whichever form this last write takes.
   nextStepDetail,
+  // ADR-0073 Decision 5 item 1 (verify #1) — the checkout a critique's known
+  // limits are judged in: the top of `cwd`'s by default.
+  repoRoot,
 }) {
   if (nextStep === undefined || nextStep === null) {
     throw new Error('finish-verb records the next step: the kind and the confidence are required (ADR-0063 D6)');
@@ -10098,7 +10897,7 @@ export async function finishVerb({
     }
     const critiqueOutcome = await critiqueOutcomeInput(workflowPath, await outcomeArguments(workflowPath, operationDir, { critiqueFindingsBytes, settledRunId, settledAttemptId, stagedTarget }));
     await assertCritiqueCap({ workflowPath, host, nextStep, verifyRequest, env });
-    const result = await recordVerifyRequest({ workflowPath, host, nextAction, nextStep, input: verifyRequest, env, cwd, now, operationDir, countCritique: true, critiqueOutcome, recordDetail: true, nextStepDetail });
+    const result = await recordVerifyRequest({ workflowPath, host, nextAction, nextStep, input: verifyRequest, env, cwd, now, operationDir, countCritique: true, critiqueOutcome, recordDetail: true, nextStepDetail, knownLimitsRepoRoot: finishRepoRoot(repoRoot, cwd) });
     return { ...result, mode: 'autopilot', terminal: false };
   }
   if (verifyRequest !== undefined) {
@@ -10127,6 +10926,7 @@ export async function finishVerb({
       workflowPath, host, nextAction, nextStep, ownerGate,
       clearTerminalMarker: true, dropVerifyRequest: true, countCritique: true, critiqueOutcome, event: 'updated', env, now,
       operationDir, closeOperation: Boolean(operationDir), recordDetail: true, nextStepDetail,
+      knownLimitsRepoRoot: autopilot ? finishRepoRoot(repoRoot, cwd) : undefined,
     });
     return { ...result, mode: autopilot ? 'autopilot' : 'interactive', terminal: false };
   }
@@ -10157,6 +10957,15 @@ export async function finishVerb({
   if (result.held !== null) return { ...result, mode: 'interactive', terminal: false };
   const { held: _none, ...closed } = result;
   return { ...closed, mode: 'interactive', terminal: true };
+}
+
+// The checkout finish-verb judges known limits in: the one given, else the
+// top of `cwd`'s ('' when git names none, which fails the judgment only when
+// there is something to judge).
+function finishRepoRoot(repoRoot, cwd) {
+  if (repoRoot !== undefined) return repoRoot;
+  const top = gitOut(cwd, ['rev-parse', '--show-toplevel']);
+  return top === null ? '' : top.replace(/\r?\n$/, '');
 }
 
 // ADR-0072 groundwork — finish-verb's outcome input: the one given (the JS
@@ -10751,6 +11560,8 @@ export async function recordVerifyRequest({
   // detail, its arguments `{}` (nextStepDetailPlan).
   recordDetail = false,
   nextStepDetail,
+  // finish-verb's, as appendPhase's.
+  knownLimitsRepoRoot,
 }) {
   validateHost(host);
   const { fields, parsed } = verifyRequestInput(nextStep, input);
@@ -10785,7 +11596,7 @@ export async function recordVerifyRequest({
       countCritiqueRound(frontmatter, body, { env, host, nextStep, verifyRequest: parsed });
       await recordCritiqueOutcome(workflowPath, frontmatter, body, { env, host, input: critiqueOutcome, now });
       // ADR-0072 Decision 2 — the cap decided on the findings just recorded.
-      await assertCapFindings(workflowPath, frontmatter, body, { env, host, nextStep, verifyRequest: parsed, input: critiqueOutcome });
+      await assertCapFindings(workflowPath, frontmatter, body, { env, host, nextStep, verifyRequest: parsed, input: critiqueOutcome, repoRoot: knownLimitsRepoRoot });
     }
     historyUpdated(frontmatter, host, isoUtc(now));
     const detail = await nextStepDetailFlags(frontmatter, detailPlan, { host, checkout: adviceCheckout, now });
@@ -13698,12 +14509,35 @@ function cliPrintHelp() {
       '  known-limits-write --workflow-path <path> --repo-root <checkout> --path <document>',
       '                     --request-file <path> [--host <host>]',
       '    ADR-0073 Decision 5 — one write of the document\'s closing Known limits',
-      '    section: {"upsert": [entry], "remove": ["K-<n>"], "label": "<label>"} in',
-      '    --request-file. An entry adds a limit under its key (finding:<id>, or a',
-      '    ledger finding {"id", "finding"}) or updates one by id; ids K-<n> are',
-      '    never reused. Recorded pending, written, then acknowledged; an',
+      '    section: {"upsert": [entry], "remove": ["K-<n>"], "label": "<label>",',
+      '    "limit_decision": "<ld-id>"} in --request-file. An entry adds a limit',
+      '    under its key (finding:<id>, or a ledger finding {"id", "finding"}) or',
+      '    updates one by id; ids K-<n> are never reused. limit_decision names the',
+      '    pending refine-cap decision the write is made for, whose entries it',
+      '    holds as decided. Recorded pending, written, then acknowledged; an',
       '    interrupted write is completed first from its record. Prints JSON;',
       '    inert under an autopilot run.',
+      '  review-limits-propose --workflow-path <path> --proposal-file <path> [--host <host>]',
+      '    ADR-0073 Decision 5 item 1 — record a refine-cap limit decision in the',
+      '    review ledger before the section is written: {"ledger", "generation",',
+      '    "run", "exit", "evidence_attempt", "pass", "items": [{"finding",',
+      '    "path", "severity", "statement", "accepted"?}]}. Prints the decision',
+      '    and each item\'s classification; refused whole otherwise. Inert under',
+      '    an autopilot run.',
+      '  review-limits-defer --workflow-path <path> --repo-root <checkout> --decision <ld-id>',
+      '                      --op <kl-id> [--host <host>]',
+      '    Apply the decision once known-limits-write <kl-id> wrote its entries.',
+      '    A stale decision is withdrawn (exit 2) and names the ids to take out;',
+      '    applied, a limit whose entry is gone or rewritten lapses (exit 2).',
+      '  known-limits-reconcile --workflow-path <path> --repo-root <checkout> [--host <host>]',
+      '                         [--ledger <id> --generation <n>]',
+      '    Take out of each section the entries a refine-cap decision wrote whose',
+      '    ledger finding a critique reopened or resolved, after completing an',
+      '    interrupted write; a limit whose entry is gone or rewritten lapses.',
+      '    Bound to the close that named --ledger and --generation. Prints JSON;',
+      '    exits 1 on a failure or a lapse. Writes nothing under an autopilot',
+      '    run, and exits 1 on the owner gate when an interactive limit is',
+      '    outstanding.',
       '',
       '  known-limits-read --workflow-path <path> [--repo-root <checkout> --path <document>]',
       '    Read-only. The known-limits record, and the section the document holds.',
@@ -14627,6 +15461,46 @@ async function cliRun(subcommand, flags) {
         return 0;
       }
 
+      // ADR-0073 Decision 5 item 1 (amendment of 2026-12-13) — the refine-cap
+      // resolution's decision in the review ledger, its application, and the
+      // reconcile of each section with what later critiques judged.
+      case 'review-limits-propose': {
+        cliTmpdirOnly(flags, ['workflow-path', 'proposal-file', 'host']);
+        cliRequire(flags, ['workflow-path', 'proposal-file']);
+        if (flags.host !== undefined) validateHost(flags.host);
+        const out = await proposeLimits({ workflowPath: flags['workflow-path'], proposal: readJsonFile(flags['proposal-file'], '--proposal-file'), host: flags.host });
+        process.stdout.write(`${JSON.stringify(out)}\n`);
+        return 0;
+      }
+
+      case 'review-limits-defer': {
+        cliTmpdirOnly(flags, ['workflow-path', 'repo-root', 'decision', 'op', 'host']);
+        cliRequire(flags, ['workflow-path', 'repo-root', 'decision', 'op']);
+        if (flags.host !== undefined) validateHost(flags.host);
+        const out = await deferLimits({ workflowPath: flags['workflow-path'], repoRoot: flags['repo-root'], decisionId: flags.decision, opId: flags.op, host: flags.host });
+        process.stdout.write(`${JSON.stringify(out)}\n`);
+        return out.outcome === 'withdrawn' || out.outcome === 'lapsed' ? 2 : 0;
+      }
+
+      case 'known-limits-reconcile': {
+        cliTmpdirOnly(flags, ['workflow-path', 'repo-root', 'host', 'ledger', 'generation']);
+        cliRequire(flags, ['workflow-path', 'repo-root']);
+        if (flags.host !== undefined) validateHost(flags.host);
+        if ((flags.ledger === undefined) !== (flags.generation === undefined)) throw new Error('known-limits-reconcile: --ledger and --generation go together');
+        let expect = null;
+        if (flags.ledger !== undefined) {
+          if (!/^[1-9][0-9]{0,8}$/.test(flags.generation)) throw new Error(`known-limits-reconcile: --generation ${JSON.stringify(flags.generation)} is not a generation number`);
+          expect = { ledger: flags.ledger, generation: Number(flags.generation) };
+        }
+        const out = await reconcileKnownLimits({ workflowPath: flags['workflow-path'], repoRoot: flags['repo-root'], host: flags.host, expect });
+        process.stdout.write(`${JSON.stringify(out)}\n`);
+        // A document it could not bring in line, a limit that lapsed, an
+        // interactive limit outstanding under autopilot, or, bound to a
+        // close, a removal it could not decide (M7) stops the caller's block.
+        return (out.failed ?? []).length > 0 || (out.lapsed ?? []).length > 0 || out.owner_gate !== undefined
+          || (expect !== null && out.removals_held !== undefined) ? 1 : 0;
+      }
+
       case 'known-limits-read': {
         cliTmpdirOnly(flags, ['workflow-path', 'repo-root', 'path']);
         cliRequire(flags, ['workflow-path']);
@@ -14807,7 +15681,7 @@ async function cliRun(subcommand, flags) {
           // The synthesis verdict settle records for a completed run.
           verdict: flags['settled-verdict'],
         } : undefined;
-        const checked = await critiqueCapCheck({ workflowPath: flags['workflow-path'], host: flags.host, nextStep, verifyRequest, findingsBytes, settle });
+        const checked = await critiqueCapCheck({ workflowPath: flags['workflow-path'], host: flags.host, nextStep, verifyRequest, findingsBytes, settle, repoRoot: flags['repo-root'] });
         process.stdout.write(`${JSON.stringify(checked)}\n`);
         if (checked.refusal !== null) throw new Error(checked.refusal);
         return 0;

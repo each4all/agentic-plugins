@@ -291,13 +291,23 @@ export function checkEntryInput(e, at = 'entry') {
 /** The record key an entry is written under, or null for an update by id alone. */
 export const entryKey = (e) => (e.ledger !== undefined ? `ledger:${e.ledger.id}:${e.ledger.finding}` : (e.key ?? null));
 
+// A refine-cap decision of the review ledger (lib/review-scope.mjs): the one
+// a write is made for, which its operation carries (ADR-0073 Decision 5 item
+// 1, amendment of 2026-12-13).
+const LIMIT_DECISION_RE = /^ld-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$/;
+
 /**
  * Validate a write request: `{ upsert?: [entry], remove?: ["K-<n>"],
- * label?: "<localized label>" }`. Returns it normalized (lists present).
+ * label?: "<localized label>", limit_decision?: "ld-<…>" }`, the last the
+ * refine-cap decision the write is made for. Returns it normalized (lists
+ * present).
  */
 export function checkRequest(request) {
   if (!isObject(request)) fail('the request is not an object', 'bad-request');
-  for (const k of Object.keys(request)) if (!['upsert', 'remove', 'label'].includes(k)) fail(`the request: unknown field ${JSON.stringify(k)}`, 'bad-request');
+  for (const k of Object.keys(request)) if (!['upsert', 'remove', 'label', 'limit_decision'].includes(k)) fail(`the request: unknown field ${JSON.stringify(k)}`, 'bad-request');
+  if (request.limit_decision !== undefined && !(typeof request.limit_decision === 'string' && LIMIT_DECISION_RE.test(request.limit_decision))) {
+    fail('the request\'s limit_decision is not a refine-cap decision id (ld-<time>-<hex>)', 'bad-request');
+  }
   const upsert = request.upsert ?? [];
   const remove = request.remove ?? [];
   if (!Array.isArray(upsert) || !Array.isArray(remove)) fail('upsert and remove are lists', 'bad-request');
@@ -323,7 +333,10 @@ export function checkRequest(request) {
   }
   if (new Set(remove).size !== remove.length) fail('remove lists an id twice', 'bad-request');
   if (request.label !== undefined) checkLabel(request.label);
-  return { upsert, remove, ...(request.label !== undefined ? { label: request.label } : {}) };
+  return {
+    upsert, remove, ...(request.label !== undefined ? { label: request.label } : {}),
+    ...(request.limit_decision !== undefined ? { limit_decision: request.limit_decision } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -506,9 +519,11 @@ export function documentEntries(text) {
  * Plan one write of the section: the request's upserts and removals applied
  * to `text`. `paths` is the record's mark for this path, `{ issued, keys }`.
  * Returns `{ unchanged, target, cut, from_region, to_region, counter, issued,
- * keys, assigned, removed, entries }`: `assigned` lists each entry upserted,
- * `{ id, key, new }`. Throws KnownLimitsError for a refused document or
- * request.
+ * keys, assigned, removed, entries, digests }`: `assigned` lists each entry
+ * upserted, `{ id, key, new }`, and `digests` each one's entry text before and
+ * after the write, `{ [id]: { from, to } }` (entryDigest; `from` null for a
+ * new one): whether the write changed that entry. Throws KnownLimitsError for
+ * a refused document or request.
  */
 export function planWrite(text, request, mark = { issued: 0, keys: {} }) {
   const req = checkRequest(request);
@@ -591,9 +606,12 @@ export function planWrite(text, request, mark = { issued: 0, keys: {} }) {
   if (back.cut !== cut || back.section === null || renderSection(back.section, eol) !== sectionText) {
     fail('the document\'s end does not take a closing section: the section written would not read back as written', 'end-unfit');
   }
+  const fromBlocks = entryBlocksIn(fromRegion);
+  const toBlocks = entryBlocksIn(toRegion);
+  const digests = Object.fromEntries(assigned.map(({ id }) => [id, { from: blockDigest(fromBlocks, id), to: blockDigest(toBlocks, id) }]));
   return {
     unchanged: target === text, target, cut, from_region: fromRegion, to_region: toRegion, counter,
-    issued: Math.max(mark.issued ?? 0, high), keys, assigned, removed, entries,
+    issued: Math.max(mark.issued ?? 0, high), keys, assigned, removed, entries, digests,
   };
 }
 
@@ -641,8 +659,11 @@ function recordProblem(doc) {
   for (const [i, op] of doc.ops.entries()) {
     const at = `ops[${i}]`;
     if (!isObject(op)) return `${at} is not an object`;
-    const allowed = ['id', 'path', 'run', 'state', 'request_sha256', 'cut', 'prefix_sha256', 'from_sha256', 'to_sha256', 'from_region', 'to_region', 'mode', 'prior_keys', 'assigned', 'removed', 'recorded_at', 'applied_at'];
+    const allowed = ['id', 'path', 'run', 'state', 'request_sha256', 'cut', 'prefix_sha256', 'from_sha256', 'to_sha256', 'from_region', 'to_region', 'mode', 'prior_keys', 'assigned', 'removed', 'limit_decision', 'limit_removal', 'recorded_at', 'applied_at'];
     for (const k of Object.keys(op)) if (!allowed.includes(k)) return `${at}: unknown field ${JSON.stringify(k)}`;
+    if (op.limit_decision !== undefined && !(typeof op.limit_decision === 'string' && LIMIT_DECISION_RE.test(op.limit_decision))) return `${at}.limit_decision is not a refine-cap decision id`;
+    if (op.limit_removal !== undefined && !(typeof op.limit_removal === 'string' && LIMIT_DECISION_RE.test(op.limit_removal))) return `${at}.limit_removal is not a review ledger decision id`;
+    if (op.limit_decision !== undefined && op.limit_removal !== undefined) return `${at} carries both a refine-cap decision and a removal decision`;
     if (!isKnownLimitsOpId(op.id) || ids.has(op.id)) return `${at}.id is not a fresh operation id`;
     ids.add(op.id);
     if (!isRepoPath(op.path) || doc.paths[op.path] === undefined) return `${at}.path names no recorded path`;
@@ -654,7 +675,8 @@ function recordProblem(doc) {
     if (!Number.isInteger(op.mode) || op.mode < 0 || op.mode > 0o7777) return `${at}.mode is not a file mode`;
     if (!isObject(op.prior_keys) || Object.entries(op.prior_keys).some(([k, v]) => !isKnownLimitsKey(k) || !isKnownLimitId(v))) return `${at}.prior_keys is malformed`;
     for (const k of ['from_region', 'to_region']) if (typeof op[k] !== 'string' || op[k].length > KNOWN_LIMITS_REGION_MAX) return `${at}.${k} is not a region within its bound`;
-    if (!Array.isArray(op.assigned) || !op.assigned.every((a) => isObject(a) && isKnownLimitId(a.id) && (a.key === null || isKnownLimitsKey(a.key)) && typeof a.new === 'boolean')) return `${at}.assigned is malformed`;
+    if (!Array.isArray(op.assigned) || !op.assigned.every((a) => isObject(a) && isKnownLimitId(a.id) && (a.key === null || isKnownLimitsKey(a.key)) && typeof a.new === 'boolean'
+      && (a.changed === undefined || typeof a.changed === 'boolean') && (a.entry_sha256 === undefined || (typeof a.entry_sha256 === 'string' && SHA_RE.test(a.entry_sha256))))) return `${at}.assigned is malformed`;
     if (!Array.isArray(op.removed) || !op.removed.every(isKnownLimitId)) return `${at}.removed is malformed`;
     if (typeof op.recorded_at !== 'string' || !ISO_RE.test(op.recorded_at)) return `${at}.recorded_at is not an ISO UTC time`;
     if (op.state === 'applied' ? !(typeof op.applied_at === 'string' && ISO_RE.test(op.applied_at)) : op.applied_at !== undefined) return `${at}.applied_at does not match its state`;
@@ -707,9 +729,12 @@ export function newOpId(nowIso, hex) {
 
 /**
  * The record with one operation recorded `pending`: the planned write, with
- * the path's mark moved on. `requestSha` binds the request it was made for.
+ * the path's mark moved on. `requestSha` binds the request it was made for,
+ * `limitDecision` the refine-cap decision it is made for (none by default),
+ * `limitRemoval` the review ledger's removal decision it makes (a reconcile's
+ * removal: its replay completes it only while that decision stands).
  */
-export function recordPending(doc, { opId, path, run, requestSha, plan, before, mode, now }) {
+export function recordPending(doc, { opId, path, run, requestSha, plan, before, mode, now, limitDecision = null, limitRemoval = null }) {
   const out = structuredClone(doc);
   if (out.ops.some((op) => op.state === 'pending')) fail('an operation is already pending', 'pending');
   const priorKeys = structuredClone(out.paths[path]?.keys ?? {});
@@ -718,7 +743,16 @@ export function recordPending(doc, { opId, path, run, requestSha, plan, before, 
     id: opId, path, run, state: 'pending', request_sha256: requestSha, cut: plan.cut,
     prefix_sha256: sha256(before.slice(0, plan.cut)), from_sha256: sha256(before), to_sha256: sha256(plan.target),
     from_region: plan.from_region, to_region: plan.to_region, mode, prior_keys: priorKeys,
-    assigned: plan.assigned.map(({ id, key, new: n }) => ({ id, key, new: n })), removed: plan.removed, recorded_at: now,
+    // Each assignment records whether the write changed that entry's text and
+    // the text it leaves (entryDigest): the write owns only the entries it
+    // changed, and only while they read as it wrote them.
+    assigned: plan.assigned.map(({ id, key, new: n }) => {
+      const d = plan.digests?.[id];
+      return d === undefined ? { id, key, new: n } : { id, key, new: n, changed: d.from !== d.to, ...(d.to === null ? {} : { entry_sha256: d.to }) };
+    }),
+    removed: plan.removed,
+    ...(limitDecision === null ? {} : { limit_decision: limitDecision }),
+    ...(limitRemoval === null ? {} : { limit_removal: limitRemoval }), recorded_at: now,
   });
   return out;
 }
@@ -792,6 +826,20 @@ function entryIdOf(item) {
     if (id.length > 16) return null;
   }
   return /^K-[1-9][0-9]{0,5}$/.test(id) ? id : null;
+}
+
+/**
+ * The digest of entry `id`'s text in `text`'s closing Known limits section
+ * (its list item's lines, line endings as LF), or null when the section does
+ * not hold it exactly once or cannot be found.
+ */
+export function entryDigest(text, id) {
+  return blockDigest(entryBlocksIn(closingSectionOf(text)), id);
+}
+
+function blockDigest(blocks, id) {
+  const b = blocks.get(id);
+  return b?.length === 1 ? sha256(b[0]) : null;
 }
 
 export function entryBlocksIn(sectionText) {

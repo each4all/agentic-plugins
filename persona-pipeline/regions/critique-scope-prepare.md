@@ -68,7 +68,8 @@ MAJOR finding by the path it lies on: on a frequent, natural path it is
 refine's work as before; on a rare one (a hand-made file, a gap of the same
 class as one already recorded, a special layout) it is deferred as a known
 limit, its severity kept. A CRITICAL, a recurring finding, a contested one
-(a peer conflict) and one a veto gate raised are never deferred. With a ledger
+(a peer conflict), one a veto gate raised and a refine-cap known limit this
+critique reopened are never deferred. With a ledger
 the close below decides each deferral; with none (`recorded: false`, a code
 deliverable) the note applies the same rule, listing such a finding under
 `### Known limits (deferred)` instead of handing it to refine.
@@ -81,6 +82,7 @@ severity kept, and the critique ends as a clean one does. The close below
 defers them in the ledger itself, carried, ambiguous and left-open ones
 included; with no ledger the note lists each under `### Known limits
 (deferred)` by its stable id and `critique-findings.json` records it
-`deferred`. A CRITICAL, a recurring, a contested and a veto finding still
-are never deferred: one left open ends the critique on `critique-cap`.
+`deferred`. A CRITICAL, a recurring, a contested and a veto finding, and a
+refine-cap known limit this critique reopened, still are never deferred: one
+left open ends the critique on `critique-cap`.
 {{/capability}}

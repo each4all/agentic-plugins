@@ -421,7 +421,56 @@ the verdict: it is fixed, not deferred.
    exists it records each limit as deferred, severity kept, its reason citing
    the `refine-cap` resolution, so the limit no longer counts as open; this is
    a ledger writer of its own, beside a critique's close and the autopilot
-   cap, at any round (Decision 8). A MINOR or SUGGESTION listed as a limit
+   cap, at any round (Decision 8). Its decision is recorded in the ledger
+   before the section is written (the critique it judged, the refine run,
+   the exit, its evidence and each finding's key), its evidence checked
+   against the refine-run record then and again when it is applied. The
+   evidence is real: the run's latest settled pass and its attempt, or, with
+   no pass settled, the critique attempt whose synthesis completed last
+   before the run started (by its completion time), as the workflow's
+   review record lists it; a run
+   that ended `incomplete` has none, nor has one with a pass open (a
+   rollback in progress included), nor one whose rollback since that pass
+   kept an edit to the document that no synthesis reviewed (Decision 3); and
+   it covers only findings raised by a critique that closed before the run
+   started. A finding the bound
+   critique reopened is not deferred again on it. The section's write for
+   the decision carries the decision's id, holds each decided entry as
+   decided and replaces or removes no accepted entry, or is refused; the
+   decision is applied after it, by that write only while the section
+   holds its entries as decided, only while that critique is still the last
+   closed one with none opened or run since; otherwise it is withdrawn, and
+   the entries whose text that write changed for it under this ledger, which
+   nothing else holds, are removed or rewritten as accepted (an entry it
+   bound or listed unchanged is not its own). A replay of an interrupted write completes a removal the
+   ledger decided, or a write for a decision, only while that decision
+   stands and its entries are still as decided. A later critique that
+   restates such a limit leaves it deferred at its severity; one that names
+   its `K-<n>` (shown as `limit` in the critique's scope) in a `reopen`,
+   reports it CRITICAL or flags it `veto` or `conflict` opens it, and one
+   that resolves it resolves it. After each critique's close the reconcile,
+   bound to the ledger and generation that close recorded, settles what an
+   interruption left, takes out each entry of those the known-limits record
+   still traces whose text a refine-cap decision's write last changed and
+   still reads as written, whose limit was reopened or resolved or whose
+   decision was withdrawn (never a MINOR, not-MAJOR or already-deferred
+   entry its write listed; one rewritten since is kept and reported), and
+   lapses a limit whose entry the section no longer shows as decided, its
+   finding open again, before any commit or handoff; a section it cannot
+   read, a rewritten entry, a lapse, a removal it cannot decide, or a
+   ledger unreadable or replaced stops the handoff (ADR-0063 *Deferral in
+   the ledger*). The writer stays inert under an autopilot run (Decision
+   1), so the reconcile there, bound and judging as it does interactively,
+   writes nothing; what it cannot read stops the critique, and when a limit
+   made interactively was reopened or resolved and its entry still shows,
+   or would lapse, it exits non-zero naming the owner gate, and the
+   critique goes no further until the owner reconciles it interactively;
+   the critique's finalize under the run refuses to end the loop while that
+   holds. Both cover the entries the record still traces: the record drops
+   its oldest applied writes past either bound, a decision's write as any
+   other, and an entry whose write was dropped is no longer the reconcile's
+   to remove (history, known limits). *Amended 2026-12-13 (the decision record, the reader, the
+   reconcile): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-13--the-refine-cap-limit-in-the-review-ledger-s5).* A MINOR or SUGGESTION listed as a limit
    leaves the ledger unchanged. An accepted entry leaves the ledger as the
    accepting gate's own rule leaves it (accepting at `critique-cap` leaves the
    ledger as it is, ADR-0063 § Critique convergence).
@@ -505,7 +554,8 @@ the verdict: it is fixed, not deferred.
    and the key each entry was written under, and each write as an operation;
    past 32 operations, 96 KiB or the room the frontmatter's bound leaves, the
    oldest applied operations are dropped and counted, never a pending one nor
-   the per-path marks, and a record this reader cannot use is never
+   the per-path marks (a refine-cap decision's write is dropped as any other,
+   Decision 5 item 1), and a record this reader cannot use is never
    overwritten. The acknowledgement of a new write is sized before the file is
    replaced, at the revision it will be written at and with room kept below
    the bound, so a write the record could not acknowledge is refused before
@@ -527,6 +577,8 @@ the verdict: it is fixed, not deferred.
    *Amended 2026-12-12 (the entry's id inside an emphasis or a link, a bold
    over two lines, a directory gone from the path):
    [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-sixth-critique-of-the-known-limits-write-s4).*
+   *Amended 2026-12-13 (a refine-cap decision's write dropped as any other):
+   [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-13--the-refine-cap-limit-in-the-review-ledger-s5).*
 5. **Review binding (K-3).** A limits write made after the last synthesis
    leaves ADR-0069's review binding as it is. Before exit (b) closes a
    refine run with limits, the evidence that the only difference between the
@@ -715,7 +767,11 @@ autopilot the ceremony passes automatically, as today (ADR-0063 D4).
 This decision changes interactive refine in the three personas, through the
 persona-pipeline sources and each persona's authored refine text. It does not
 change autopilot behavior, ADR-0072 Decisions 1 to 3, `recurring-finding` or
-`critique-cap`, beyond what Decision 3 says about how they meet the budget.
+`critique-cap`, beyond what Decision 3 says about how they meet the budget and
+one stop Decision 5 item 1 adds: under an autopilot run a critique does not
+end while a refine-cap known limit made interactively is outstanding or would
+lapse, or its section cannot be read; the owner reconciles it interactively.
+*Amended 2026-12-13 (the autopilot stop on outstanding limits): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-13--the-refine-cap-limit-in-the-review-ledger-s5).*
 
 On acceptance, two ADRs are amended to match (ADR-0070), in the change that
 implements this decision:
@@ -727,8 +783,9 @@ implements this decision:
   does. Its § Critique convergence ledger rule, which gives deferral to a
   critique's close from round 2 and to the autopilot cap, gains the
   `refine-cap` resolution as a third writer, at any round, for MAJOR
-  findings (Decision 5 item 1). These add to ADR-0063 without reversing it:
-  an amendment.
+  findings, and its reader (K-4) (Decision 5 item 1). These add to ADR-0063
+  without reversing it: an amendment. *Amended 2026-12-13 (the reader):
+  [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-13--the-refine-cap-limit-in-the-review-ledger-s5).*
 - **ADR-0042 SD4 item 5**: a refine that ends at this decision's exit (c) ends
   without converging, and one that ends at exit (b) converges only with its
   known limits counted as closed, so the item's "until findings converge" is
@@ -788,8 +845,12 @@ These are mechanics; the invariants above bind them.
 
 **Neutral**:
 
-- Autopilot behavior, ADR-0072 Decisions 1 to 3, `recurring-finding` and
-  `critique-cap` are unchanged.
+- Autopilot behavior is unchanged but for one stop: under an autopilot run a
+  critique does not end while a refine-cap known limit made interactively is
+  outstanding or would lapse, or its section cannot be read (Decision 5 item
+  1). ADR-0072 Decisions 1 to 3, `recurring-finding` and `critique-cap` are
+  unchanged. *Amended 2026-12-13 (the autopilot stop):
+  [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-13--the-refine-cap-limit-in-the-review-ledger-s5).*
 - A standalone `/<persona>:refine` keeps its confirmation of each change; only
   the lifecycle batches.
 
@@ -836,3 +897,4 @@ The records behind this decision, in [the history file](history/0073-bounded-int
 - 2026-12-12, amendment: [the fourth critique of the Known limits write (S4)](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-fourth-critique-of-the-known-limits-write-s4)
 - 2026-12-12, amendment: [the fifth critique of the Known limits write (S4)](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-fifth-critique-of-the-known-limits-write-s4)
 - 2026-12-13, observation: [the Known limits counter and the review ledger (S4b)](history/0073-bounded-interactive-refine.md#observation-2026-12-13--the-known-limits-counter-and-the-review-ledger-s4b)
+- 2026-12-13, amendment: [the refine-cap limit in the review ledger (S5)](history/0073-bounded-interactive-refine.md#amendment-2026-12-13--the-refine-cap-limit-in-the-review-ledger-s5)

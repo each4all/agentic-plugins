@@ -55,18 +55,21 @@ export async function reviewScopeBlocks(persona) {
   const MAKE = 'tmpdir-make --kind "$MAKE_KIND"';
   const blocks = (text, id) => shellBlocks(region(text, id)).map((b) => b.text).filter((b) => !b.includes(MAKE));
   const [prepare] = blocks(critique, 'critique-scope-prepare');
-  const [close] = blocks(critique, 'critique-scope-close');
+  const [close, reconcile] = blocks(critique, 'critique-scope-close');
   const [status, record] = blocks(refine, 'refine-scope-record');
   const makes = [critique, 'critique-scope-close', refine, 'refine-scope-record'];
   const makeOf = (text, id) => shellBlocks(region(text, id)).map((b) => b.text).filter((b) => b.includes(MAKE));
   return {
-    P, state, critique, refine, status,
+    P, state, critique, refine, status, reconcile,
     makes: [makeOf(makes[0], makes[1]), makeOf(makes[2], makes[3])],
     make: makeOf(critique, 'critique-scope-close')[0],
     ROOT_ENV: `AGENTIC_${persona.toUpperCase()}_ROOT`,
     prepare: () => fill(prepare, "'<profile, empty for the default>'", "''"),
     close: (texts, generation, ledger) => fill(fill(fill(close, "'<directory holding findings.json>'", `'${texts}'`), "'<generation from critique-scope>'", `'${generation}'`), "'<ledger from critique-scope>'", `'${ledger}'`),
     record: (texts) => fill(record, "'<directory holding targets.txt>'", `'${texts}'`),
+    // The reconcile after a close, bound to the ledger and generation the
+    // close named (C1-F8).
+    reconcileFor: (generation, ledger) => fill(fill(reconcile, "'<generation from critique-scope>'", `'${generation}'`), "'<ledger from critique-scope>'", `'${ledger}'`),
   };
 }
 

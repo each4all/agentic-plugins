@@ -121,6 +121,12 @@ export const REFINE_VERIFY_TYPE = 'refine-verify';
 const RUN_ID_RE = /^rr-\d{8}T\d{6}Z-[0-9a-f]{6}$/;
 const PASS_ID_RE = /^(rr-\d{8}T\d{6}Z-[0-9a-f]{6})\.p([1-9][0-9]?)$/;
 const ATTEMPT_ID_RE = /^[A-Za-z0-9._:-]{1,160}$/;
+/**
+ * Whether `v` is a review attempt id as the refine-run record holds one: the
+ * one rule a refine-cap decision's evidence attempt follows too
+ * (lib/review-scope.mjs).
+ */
+export const isAttemptId = (v) => typeof v === 'string' && ATTEMPT_ID_RE.test(v) && !v.includes('..');
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 const RUN_KEYS = new Set(['id', 'state', 'started_at', 'ended_at', 'passes', 'rejected_batches', 'final_grant']);
 const PASS_KEYS = new Set(['id', 'state', 'opened_at', 'after_attempt', 'final', 'recritique_only', 'number', 'settled_at', 'attempt', 'converged', 'batch']);
@@ -313,7 +319,7 @@ export function refineRunsProblem(doc) {
       if (typeof pass.final !== 'boolean') return `${pat}.final is not true or false`;
       if (typeof pass.recritique_only !== 'boolean') return `${pat}.recritique_only is not true or false`;
       if (pass.after_attempt !== undefined && pass.after_attempt !== null
-        && !(typeof pass.after_attempt === 'string' && ATTEMPT_ID_RE.test(pass.after_attempt) && !pass.after_attempt.includes('..'))) return `${pat}.after_attempt is not an attempt id`;
+        && !isAttemptId(pass.after_attempt)) return `${pat}.after_attempt is not an attempt id`;
       // A pass opened once the budget is spent is the final pass, and only it:
       // a third pass with no grant, or a final one before pass 2, is refused.
       if (pass.final !== (settled >= REFINE_PASS_BUDGET)) return `${pat}.final is ${pass.final}, but ${settled} passes settled before it`;
@@ -336,7 +342,7 @@ export function refineRunsProblem(doc) {
         if (!isIso(pass.settled_at)) return `${pat}.settled_at is not an ISO UTC time`;
         const a = pass.attempt;
         if (a === null || typeof a !== 'object' || Array.isArray(a) || Object.keys(a).some((k) => k !== 'id' && k !== 'outcome')) return `${pat}.attempt is not {id, outcome}`;
-        if (!(typeof a.id === 'string' && ATTEMPT_ID_RE.test(a.id) && !a.id.includes('..'))) return `${pat}.attempt.id is not an attempt id`;
+        if (!isAttemptId(a.id)) return `${pat}.attempt.id is not an attempt id`;
         if (!COUNTING_SET.has(a.outcome)) return `${pat}.attempt.outcome is not one of ${COUNTING_OUTCOMES.join(', ')}`;
         if (attemptIds.has(a.id)) return `${pat}.attempt ${a.id} is the evidence of another pass`;
         attemptIds.add(a.id);
