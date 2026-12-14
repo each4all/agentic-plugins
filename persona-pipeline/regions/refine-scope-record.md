@@ -11,10 +11,24 @@ CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
 # does not stop the refine: it runs as it always has.
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || REPO_ROOT="$PWD"
 ACTIVE="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")"
+# ADR-0073 Decision 5 item 1 (amendment of 2026-12-13) — the reconcile the
+# last critique's close ran, again: one it could not finish is finished here.
+if [ -n "$ACTIVE" ]; then
+  node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" known-limits-reconcile \
+    --workflow-path "$ACTIVE" --repo-root "$REPO_ROOT" \
+    --host "${AGENTIC_HOST:-claude}" >/dev/null \
+    || echo '{"reconciled": false, "reason": "known-limits-reconcile-failed"}' >&2
+fi
 [ -n "$ACTIVE" ] && node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" review-status \
   --workflow-path "$ACTIVE" \
   || echo '{"ledger": false, "reason": "review-status-failed"}'
 ```
+
+- `reconciled: false` (on stderr): the Known limits section still holds a limit a
+  critique reopened or resolved, or a limit lapsed (its entry gone or
+  rewritten: its finding is open again, and `carry` below lists it); run
+  `known-limits-reconcile` (the critique close's block shows it) before this
+  refine ends.
 
 - `ledger: false`: no critique of this workflow recorded a document
   deliverable, the ledger cannot be read, the last critique never closed, or

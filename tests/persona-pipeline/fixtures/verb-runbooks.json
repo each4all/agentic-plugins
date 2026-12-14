@@ -9110,6 +9110,10 @@
             "$ACTIVE"
           ],
           [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
             "--host",
             "${AGENTIC_HOST:-claude}"
           ],
@@ -9134,7 +9138,7 @@
       "runbooks": [
         "engineer/critique"
       ],
-      "why": "C176 (ADR-0063 amendment of 2026-11-09), ADR-0072 Decision 2: with dispatch_target on, the consensus finalize checks the critique cap before settle, right after the outcome check, for every form that is not an owner gate or a conflict: the next step as positional parameters (the verb form's verb, refine, NEXT_STEP_KIND, or the verify request's file), the findings the last write reads (critique-findings.json, or empty for the review ledger) and the run it settles (--settled-run-id, or a no-run attempt's key, type and reason in the positional parameters); the check runs in critique only (its guard names the verb), and refuses only under an autopilot run."
+      "why": "C176 (ADR-0063 amendment of 2026-11-09), ADR-0072 Decision 2: with dispatch_target on, the consensus finalize checks the critique cap before settle, right after the outcome check, for every form that is not an owner gate or a conflict: the next step as positional parameters (the verb form's verb, refine, NEXT_STEP_KIND, or the verify request's file), the findings the last write reads (critique-findings.json, or empty for the review ledger) and the run it settles (--settled-run-id, or a no-run attempt's key, type and reason in the positional parameters); the check runs in critique only (its guard names the verb), and refuses only under an autopilot run; given the checkout (--repo-root), it refuses to end the loop while known-limits-reconcile would stop for the owner (ADR-0073 Decision 5 item 1)."
     },
     {
       "op": "insert-call",
@@ -9147,6 +9151,10 @@
           [
             "--workflow-path",
             "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
           ],
           [
             "--host",
@@ -9173,7 +9181,7 @@
       "runbooks": [
         "engineer/decide"
       ],
-      "why": "C176 (ADR-0063 amendment of 2026-11-09), ADR-0072 Decision 2: with dispatch_target on, the consensus finalize checks the critique cap before settle, right after the outcome check, for every form that is not an owner gate or a conflict: the next step as positional parameters (the verb form's verb, compose, NEXT_STEP_KIND, or the verify request's file), the findings the last write reads (critique-findings.json, or empty for the review ledger) and the run it settles (--settled-run-id, or a no-run attempt's key, type and reason in the positional parameters); the check runs in critique only (its guard names the verb), and refuses only under an autopilot run."
+      "why": "C176 (ADR-0063 amendment of 2026-11-09), ADR-0072 Decision 2: with dispatch_target on, the consensus finalize checks the critique cap before settle, right after the outcome check, for every form that is not an owner gate or a conflict: the next step as positional parameters (the verb form's verb, compose, NEXT_STEP_KIND, or the verify request's file), the findings the last write reads (critique-findings.json, or empty for the review ledger) and the run it settles (--settled-run-id, or a no-run attempt's key, type and reason in the positional parameters); the check runs in critique only (its guard names the verb), and refuses only under an autopilot run; given the checkout (--repo-root), it refuses to end the loop while known-limits-reconcile would stop for the owner (ADR-0073 Decision 5 item 1)."
     },
     {
       "op": "insert-call",
@@ -9186,6 +9194,10 @@
           [
             "--workflow-path",
             "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
           ],
           [
             "--host",
@@ -9212,7 +9224,7 @@
       "runbooks": [
         "engineer/investigate"
       ],
-      "why": "C176 (ADR-0063 amendment of 2026-11-09), ADR-0072 Decision 2: with dispatch_target on, the consensus finalize checks the critique cap before settle, right after the outcome check, for every form that is not an owner gate or a conflict: the next step as positional parameters (the verb form's verb, frame, NEXT_STEP_KIND, or the verify request's file), the findings the last write reads (critique-findings.json, or empty for the review ledger) and the run it settles (--settled-run-id, or a no-run attempt's key, type and reason in the positional parameters); the check runs in critique only (its guard names the verb), and refuses only under an autopilot run."
+      "why": "C176 (ADR-0063 amendment of 2026-11-09), ADR-0072 Decision 2: with dispatch_target on, the consensus finalize checks the critique cap before settle, right after the outcome check, for every form that is not an owner gate or a conflict: the next step as positional parameters (the verb form's verb, frame, NEXT_STEP_KIND, or the verify request's file), the findings the last write reads (critique-findings.json, or empty for the review ledger) and the run it settles (--settled-run-id, or a no-run attempt's key, type and reason in the positional parameters); the check runs in critique only (its guard names the verb), and refuses only under an autopilot run; given the checkout (--repo-root), it refuses to end the loop while known-limits-reconcile would stop for the owner (ADR-0073 Decision 5 item 1)."
     },
     {
       "op": "insert-call",
@@ -10266,6 +10278,93 @@
       "from": "--next-step-confidence",
       "to": "$@",
       "why": "ADR-0074 Decision 5, item 2 (C1): the verb form's last write takes the checked next-step.json and its digest (--next-step-detail-file, --next-step-detail-sha256) as positional parameters (\"$@\", no array: the block runs in any POSIX shell), set only when the check ran"
+    },
+    {
+      "runbooks": [
+        "designer/critique",
+        "engineer/critique",
+        "founder/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs critique-close",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "known-limits-reconcile",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--ledger",
+            "<ledger from critique-scope>"
+          ],
+          [
+            "--generation",
+            "<generation from critique-scope>"
+          ]
+        ]
+      },
+      "why": "ADR-0073 Decision 5 item 1 (amendment of 2026-12-13, O2 = A): after a successful critique-close, a block of its own finds the workflow again and runs known-limits-reconcile, so a refine-cap known limit the close reopened or resolved leaves the document's Known limits section before any commit or handoff"
+    },
+    {
+      "runbooks": [
+        "designer/critique",
+        "engineer/critique",
+        "founder/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs critique-close",
+      "from": "state.mjs known-limits-reconcile",
+      "to": {
+        "script": "state.mjs",
+        "sub": "find-active",
+        "args": [
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ]
+        ]
+      },
+      "why": "ADR-0073 Decision 5 item 1 (amendment of 2026-12-13, O2 = A): after a successful critique-close, a block of its own finds the workflow again and runs known-limits-reconcile, so a refine-cap known limit the close reopened or resolved leaves the document's Known limits section before any commit or handoff"
+    },
+    {
+      "runbooks": [
+        "designer/refine",
+        "engineer/refine",
+        "founder/refine"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#3",
+      "from": "state.mjs review-status",
+      "to": {
+        "script": "state.mjs",
+        "sub": "known-limits-reconcile",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ]
+        ]
+      },
+      "why": "ADR-0073 Decision 5 item 1 (amendment of 2026-12-13, O2 = A): refine's ledger read runs known-limits-reconcile first, as recovery for a reconcile the last critique's close could not finish"
     }
   ],
   "runbooks": {

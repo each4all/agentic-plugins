@@ -441,6 +441,12 @@ const LOCK_SITES = {
   writeRefineBatch: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   // ADR-0073 Decision 5 — a document's Known limits section and its record.
   writeKnownLimits: { calls: 1, writers: ['LANE_WRITERS.plain'] },
+  // ADR-0073 Decision 5 item 1 (amendment of 2026-12-13) — the refine-cap
+  // decision in the review ledger, its application, and the reconcile, which
+  // writes the section through writeKnownLimitsHeld under its own lock.
+  proposeLimits: { calls: 1, writers: ['LANE_WRITERS.plain'] },
+  deferLimits: { calls: 1, writers: ['LANE_WRITERS.plain'] },
+  reconcileKnownLimits: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   setAwaitingOwner: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   directionApprove: { calls: 1, writers: ['LANE_WRITERS.plain'] },
   directionMark: { calls: 1, writers: ['LANE_WRITERS.plain'] },
@@ -485,6 +491,9 @@ const WRITER_SUBCOMMANDS = [
   'continue-claim',
   // ADR-0073 Decision 5 — one write of a document's Known limits section.
   'known-limits-write',
+  // ADR-0073 Decision 5 item 1 (amendment of 2026-12-13) — the refine-cap
+  // resolution's ledger decision, its application, and the reconcile.
+  'review-limits-propose', 'review-limits-defer', 'known-limits-reconcile',
 ];
 const READER_SUBCOMMANDS = [
   'find-active', 'resolve-workflow', 'list-workflows', 'dispatch-selection', 'read', 'review-status', 'ensemble-verdict',
@@ -525,7 +534,7 @@ const IMPORTS = {
 
 // Every mention of withFileLock in state.mjs: its definition, the calls above
 // and the comments and messages that name it.
-const WITH_FILE_LOCK_MENTIONS = 70;
+const WITH_FILE_LOCK_MENTIONS = 73;
 
 const FUNCTION_RE = /^(?:export )?(?:async )?function (\w+)/gm;
 

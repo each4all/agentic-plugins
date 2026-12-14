@@ -1037,19 +1037,21 @@ itself. A recurring finding, one a peer contested and one a persona veto
 gate raised (designer accessibility, founder regulatory or safety) are never
 deferred. A subtask also gets a cap of critique rounds, 3 by default (the
 owner's grants included). At the cap every MAJOR still open that is not
-recurring, contested or vetoed is deferred too, whatever its path, its severity kept: in the review ledger, or for a
+recurring, contested or vetoed, nor a refine-cap known limit that critique
+reopened (ADR-0073 Decision 5 item 1), is deferred too, whatever its path, its severity kept: in the review ledger, or for a
 code deliverable under `### Known limits (deferred)` in the critique's note.
 The critique then proceeds as a clean one does, to the commit (through the
 commit gate's verification). A critique at the cap with a CRITICAL, a
-recurring finding, one a peer contested or one a persona veto gate raised
-still open parks its lane on the owner gate `critique-cap`, and the owner
+recurring finding, one a peer contested, one a persona veto gate raised or
+a reopened refine-cap known limit still open parks its lane on the owner
+gate `critique-cap`, and the owner
 decides; so may one whose review vouches for nothing (an attempt that
 reviewed nothing), which ends on `critique-cap` or dispatches the review
 again. An owner gate already set, `peer-conflict` included, ends the
 critique on its own gate first. The findings deferred at the cap travel with the change: the
 commit body lists each in one line, and the landing pull request's body
 carries the same list (D3a), so the owner reads them at review; a deferred
-finding opens no gate of its own. *Amended 2026-12-04 (ADR-0072 Decision 2): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072).*
+finding opens no gate of its own. *Amended 2026-12-04 (ADR-0072 Decision 2): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072).* *Amended 2026-12-13 (a reopened refine-cap limit at the cap): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-13--the-refine-cap-limit-writer-and-its-reader-adr-0073).*
 
 - *The gate.* `critique-cap` is a stored engineer owner gate (heading
   `### Critique cap reached`, anchor `critique-cap`), settable only with
@@ -1112,7 +1114,9 @@ finding opens no gate of its own. *Amended 2026-12-04 (ADR-0072 Decision 2): [hi
   with the same limit, and the
   recurring, contested and veto findings the gate protects are identified
   without a ledger, so the cap's decision is code's. *Amended 2026-12-04 (ADR-0072 Decision 2): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072).*
-- *Deferral in the ledger.* `closeGeneration` alone decides it. A reference
+- *Deferral in the ledger.* `closeGeneration` decides it, beside the
+  `refine-cap` resolution of ADR-0073, a third writer at the end of this
+  item. A reference
   may carry `defer` (its known limit, one line), `veto: true` and
   `conflict: true`. A deferral is taken only from round 2, for a finding
   that is MAJOR after this judgment, not recurring (computed before any
@@ -1120,8 +1124,9 @@ finding opens no gate of its own. *Amended 2026-12-04 (ADR-0072 Decision 2): [hi
   `conflict` (the flags are sticky across generations), and when every
   reference to it in this close carries `defer`, with no `resolved` verdict
   and one severity. Otherwise it stays open and the result names the refusal
-  (`deferral_refused`: round, critical, not-major, recurring, veto, conflict
-  or ambiguous). At the cap neither the round nor an ambiguous judgment
+  (`deferral_refused`: round, critical, not-major, recurring, veto, conflict,
+  ambiguous or reopened, the last a refine-cap known limit this close
+  reopened, *amended 2026-12-13*). At the cap neither the round nor an ambiguous judgment
   holds a MAJOR back. The close first judges, as at any round: a full
   critique resolves an ordinary finding it did not report. It then defers
   every MAJOR still open that is not protected (below), such as one a scoped critique carried from an
@@ -1137,6 +1142,69 @@ finding opens no gate of its own. *Amended 2026-12-04 (ADR-0072 Decision 2): [hi
   not block convergence. A later critique that does not report it, a full
   one included, leaves it deferred; one that reports it with no `defer`
   opens it again; a `resolved` verdict resolves it. The schema stays `review-ledger-1`.
+  The third writer is the `refine-cap` resolution (ADR-0073 Decision 5
+  item 1), at any round, for an open or left-open MAJOR no gate protects
+  (not CRITICAL, recurring, `veto` or `conflict`). It records its decision in
+  the ledger before the document's Known limits section is written, bound to
+  the last closed critique, the refine run, its exit and its evidence, which
+  are checked against the workflow's refine-run record when the decision is
+  recorded and again when it is applied (the record's last run, not ended
+  `incomplete`; an exit that writes limits; the run's latest settled pass
+  and that pass's attempt, or with no pass settled the critique attempt
+  whose synthesis completed last before the run started; no pass open, a
+  rollback in progress included, and no rollback since that pass keeping an
+  unreviewed edit to the document; each finding deferred raised by a
+  critique that closed before the run started; a record that cannot be read
+  refuses). A finding the bound
+  critique reopened as a refine-cap limit is not deferred again on it. The
+  section's write for the decision carries the decision's id, holds each
+  decided entry as decided and replaces or removes no accepted entry, or is
+  refused. The decision is applied after the write only by that write,
+  whose entries the section still holds as decided (unaccepted, with the
+  decided severity and statement, rewritten by no later write), and only
+  while that critique is still the last closed one and none has opened or
+  run since; otherwise the decision is withdrawn and the finding stays open,
+  and only the entries that write changed for it under this ledger, which
+  the reconcile would remove, are named for removal (an entry it bound or
+  listed with its text unchanged is an earlier write's).
+  A finding it deferred carries that provenance (`deferred_by`,
+  `known_limit` with the entry's `K-<n>` and the generation the deferral
+  names), active only while it is deferred in that generation with the
+  reason the decision wrote: a critique's deferral that copies the reason is
+  the critique's. A later critique reads an active limit so: restated, with
+  or without `defer` and at any severity, or resolved outside a scoped
+  critique's passages, or not reported, by any mode and as a refine's target
+  included, it stays deferred at the severity it was deferred with; reported
+  with a `reopen` naming its `K-<n>`, as a CRITICAL, or flagged `veto` or
+  `conflict`, it opens, MAJOR at least, and that close does not defer it
+  again (the cap's sweep included, and at the cap it is protected, ending on
+  the owner gate), a `reopen` and a resolution of it in one close, or in one
+  reference, included; resolved, it is resolved. A critique's own deferral
+  keeps the rule above. After the close, bound to the ledger and generation
+  that close recorded (a ledger that cannot be read, or one replaced since,
+  fails it), `known-limits-reconcile` first settles what an interruption
+  left (an interrupted write for a decision that no longer stands, or whose
+  entries are no longer as decided, is withdrawn unwritten; a decision whose
+  write landed is applied or withdrawn), then removes each entry whose text
+  a refine-cap decision's write last changed, while it still reads as that
+  write wrote it, whose limit was since reopened or resolved or whose
+  decision was withdrawn, unless a pending decision may still write it (an
+  entry rewritten since is kept and fails it), and
+  lapses each active limit whose entry its section no longer shows as
+  decided, its finding open again. Each removal is decided in the ledger
+  first, only on the last closed critique with none open or unrecorded,
+  checked against the ledger's own shape, and made only on the text it was
+  decided on; a document whose section it cannot read fails it, and so do a
+  lapse and, bound to a close, a removal it cannot decide. Every other entry
+  the record still traces is kept: an accepted one, one bound to another
+  ledger, a restated limit, and a MINOR, not-MAJOR or already-deferred entry
+  a write listed beside the decided ones. Under an autopilot run it is bound,
+  reads and judges the same way and writes nothing: an interactive limit a
+  critique reopened or resolved whose entry still shows, or one that would
+  lapse, stops the critique for the owner, and what it cannot read fails it
+  (ADR-0073 Decision 5 item 1); the critique's finalize under the run
+  refuses to end the loop while it would. *Amended 2026-12-13 (the
+  refine-cap writer and its reader): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-13--the-refine-cap-limit-writer-and-its-reader-adr-0073).*
 - *The owner's exits.* Clearing `critique-cap` with
   `--grant-critique-rounds <n>` (n of 1 or more) and a verb as the next step
   sets the limit to the rounds counted plus n in the same write. Or the owner
@@ -1147,9 +1215,10 @@ finding opens no gate of its own. *Amended 2026-12-04 (ADR-0072 Decision 2): [hi
   a grant on any other gate is refused; every clear stays refused under
   autopilot (Q2). A `peer-conflict` at the cap ends on its own gate. The
   owner meets `critique-cap` for the findings deferral never takes
-  (ADR-0072 Decision 2, item 2) and for a review at the cap that vouches for
-  nothing; an open MAJOR the close did not defer is no owner's matter, but
-  a finding record to correct before the finalize is run again. *Amended 2026-12-04 (ADR-0072 Decision 2): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072).*
+  (ADR-0072 Decision 2, item 2), a refine-cap known limit the critique
+  at the cap reopened among them, and for a review at the cap that vouches
+  for nothing; any other open MAJOR the close did not defer is no owner's
+  matter, but a finding record to correct before the finalize is run again. *Amended 2026-12-04 (ADR-0072 Decision 2): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072).* *Amended 2026-12-13 (a reopened refine-cap limit at the cap): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-13--the-refine-cap-limit-writer-and-its-reader-adr-0073).*
 
 The budget is per workflow: a replacement attempt of a subtask starts its
 count again. Engineer and orchestrator ship this in one release: an older
@@ -1957,3 +2026,4 @@ The records behind this decision, in [the history file](history/0063-autopilot-f
 - 2026-12-04, amendment: [confidence below HIGH and the critique cap (ADR-0072)](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-04--confidence-below-high-and-the-critique-cap-adr-0072)
 - 2026-12-05, amendment: [the `refine-cap` gate (ADR-0073)](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-05--the-refine-cap-gate-adr-0073)
 - 2026-12-13, amendment: [the Known limits counter (ADR-0073)](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-13--the-known-limits-counter-adr-0073)
+- 2026-12-13, amendment: [the refine-cap limit writer and its reader (ADR-0073)](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-13--the-refine-cap-limit-writer-and-its-reader-adr-0073)

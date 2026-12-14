@@ -673,9 +673,10 @@ export function projectLedger(ledger, { entries, prior = null, round, atCap }) {
  *   generation is this critique's closed one (`entries`, the body's raw
  *   critique entries, as projectLedger checks): an open or left-open CRITICAL
  *   or MAJOR counts, and one flagged `veto` or `conflict` (sticky across the
- *   ledger's generations), or recurred (recurredFindings: whatever its
+ *   ledger's generations), recurred (recurredFindings: whatever its
  *   severity now, so one a later critique reported lower stays protected),
- *   is protected.
+ *   or a refine-cap limit this critique reopened (its close refuses to
+ *   defer it), is protected.
  *
  * With neither, `known` is false, and the caller fails closed: at the cap a
  * critique proceeds only on findings it can read.
@@ -712,13 +713,17 @@ export function capFindings({ findings = null, ledger = null, entries = null, pr
       || (f.disposition === 'deferred' && f.severity === 'CRITICAL'));
     const open = unresolved.filter((f) => BLOCKING_SEVERITIES.includes(f.severity));
     const recurring = new Set(recurredFindings(ledger));
+    // A refine-cap limit this critique reopened (K-4, ADR-0073 Decision 5
+    // item 1): its close never defers it, at the cap included, so only the
+    // owner's critique-cap gate ends it.
+    const reopened = (f) => f.history.some((h) => h.generation === gen.id && h.limit === 'reopened');
     return {
       known: true,
       reason: 'ledger',
       open_critical: open.filter((f) => f.severity === 'CRITICAL').length,
       open_major: open.filter((f) => f.severity === 'MAJOR').length,
       critical: open.filter((f) => f.severity === 'CRITICAL').map((f) => f.id),
-      protected: unresolved.filter((f) => f.veto === true || f.conflict === true || recurring.has(f.id)).map((f) => f.id),
+      protected: unresolved.filter((f) => f.veto === true || f.conflict === true || recurring.has(f.id) || reopened(f)).map((f) => f.id),
     };
   }
   return unknown('no-findings');

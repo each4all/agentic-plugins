@@ -29,11 +29,16 @@ const CC = ['tests/persona-pipeline/test-critique-convergence.mjs'];
 // ADR-0072 Decision 2 — the cap decision on findings and the deferral at the cap.
 const CD = ['tests/persona-pipeline/test-critique-cap-defer.mjs'];
 
-export const TESTS = [...T, RB, ...CC, ...CD];
+// ADR-0073 Decision 5 item 1 (amendment of 2026-12-13): the refine-cap
+// ledger deferral, its reader and its writers.
+const TL = ['tests/persona-pipeline/test-refine-cap-ledger.mjs'];
+
+export const TESTS = [...T, RB, ...CC, ...CD, ...TL];
 
 const PERSONAS = ['designer', 'engineer', 'founder'];
 const LIB = PERSONAS.map((p) => `plugins/${p}/scripts/lib/review-scope.mjs`);
 const STATE = PERSONAS.map((p) => `plugins/${p}/scripts/state.mjs`);
+const KL = PERSONAS.map((p) => `plugins/${p}/scripts/lib/known-limits.mjs`);
 const OUTCOME = PERSONAS.map((p) => `plugins/${p}/scripts/lib/critique-outcome.mjs`);
 const CRITIQUE = PERSONAS.map((p) => `plugins/${p}/commands/critique.md`);
 const SNAPSHOT = PERSONAS.map((p) => `plugins/${p}/scripts/lib/peer-snapshot.mjs`);
@@ -590,7 +595,7 @@ export const MUTATIONS = [
   },
   {
     id: 'K11', tests: CC,
-    prepare: every(LIB, '      flag(finding, references);\n', ''),
+    prepare: every(LIB, '      flag(finding, references);\n      judge(finding, references, { mustBeSingle: targets.has(finding.id) });\n', '      judge(finding, references, { mustBeSingle: targets.has(finding.id) });\n'),
     why: 'a veto or conflict raised on an earlier finding is never stored, so that finding is deferred like any MAJOR',
   },
   {
@@ -646,7 +651,7 @@ export const MUTATIONS = [
   },
   {
     id: 'K15', tests: CD,
-    prepare: every(STATE, '    if ((clearTerminalMarker || requireOpen) && frontmatter.terminal_marker === true) frontmatter.terminal_marker = false;\n    if (countCritique) {\n      countCritiqueRound(frontmatter, body, { env, host, nextStep });\n      await recordCritiqueOutcome(workflowPath, frontmatter, body, { env, host, input: critiqueOutcome, now });\n      // ADR-0072 Decision 2 — the cap decided on the findings just recorded.\n      await assertCapFindings(workflowPath, frontmatter, body, { env, host, nextStep, input: critiqueOutcome });\n', '    if ((clearTerminalMarker || requireOpen) && frontmatter.terminal_marker === true) frontmatter.terminal_marker = false;\n    if (countCritique) {\n      countCritiqueRound(frontmatter, body, { env, host, nextStep });\n      await recordCritiqueOutcome(workflowPath, frontmatter, body, { env, host, input: critiqueOutcome, now });\n'),
+    prepare: every(STATE, '    if ((clearTerminalMarker || requireOpen) && frontmatter.terminal_marker === true) frontmatter.terminal_marker = false;\n    if (countCritique) {\n      countCritiqueRound(frontmatter, body, { env, host, nextStep });\n      await recordCritiqueOutcome(workflowPath, frontmatter, body, { env, host, input: critiqueOutcome, now });\n      // ADR-0072 Decision 2 — the cap decided on the findings just recorded.\n      await assertCapFindings(workflowPath, frontmatter, body, { env, host, nextStep, input: critiqueOutcome, repoRoot: knownLimitsRepoRoot });\n', '    if ((clearTerminalMarker || requireOpen) && frontmatter.terminal_marker === true) frontmatter.terminal_marker = false;\n    if (countCritique) {\n      countCritiqueRound(frontmatter, body, { env, host, nextStep });\n      await recordCritiqueOutcome(workflowPath, frontmatter, body, { env, host, input: critiqueOutcome, now });\n'),
     why: "finish-verb's locked write takes a commit at the cap with a MAJOR open, so a finalize that skips the check before settle commits it",
   },
   {
@@ -718,5 +723,361 @@ export const MUTATIONS = [
     id: 'K29', tests: CD,
     prepare: every(STATE, '    const atCap = cap.at_cap && autopilotMode(', '    const atCap = false && autopilotMode('),
     why: "critique-close never runs at the cap, so a document's open MAJORs are never deferred and every document subtask parks on the gate (C4-F4)",
+  },
+  // ── ADR-0073 Decision 5 item 1 (amendment of 2026-12-13): the refine-cap
+  // resolution as the ledger's third deferral writer, and its reader (K-4) ──
+  {
+    id: 'Q1', tests: [...TL, ...CC],
+    prepare: every(LIB, "      const shown = references.some((r) => r.reopen !== undefined || r.severity === 'CRITICAL' || r.veto === true || r.conflict === true);\n", '      const shown = true;\n'),
+    why: 'a critique that restates a refine-cap limit reopens it, and the limit loops back into refine (K-4)',
+  },
+  {
+    id: 'Q2', tests: TL,
+    prepare: every(LIB, '      if (finding === undefined || !activeLimit(finding) || finding.known_limit.id !== f.reopen.limit) {\n', '      if (finding === undefined || !activeLimit(finding)) {\n'),
+    why: 'a reopen naming another limit\'s id reopens this one',
+  },
+  {
+    id: 'Q3', tests: TL,
+    prepare: every(LIB, "      if (references === undefined) {\n        finding.history.push({ generation: id, verdict: 'not-judged', limit: 'kept' });\n", "      if (references === undefined) {\n        if (targets.has(finding.id)) finding.disposition = 'open';\n        finding.history.push({ generation: id, verdict: 'not-judged', limit: 'kept' });\n"),
+    why: 'a refine-cap limit a refine once targeted is reopened by a scoped or partial critique that does not report it',
+  },
+  {
+    id: 'Q4', tests: TL,
+    prepare: every(LIB, "    if (f.severity === 'CRITICAL' || recurred.has(f.id) || f.veto === true || f.conflict === true) {\n", "    if (f.severity === 'CRITICAL') {\n"),
+    why: 'a recurred, vetoed or contested MAJOR becomes a refine-cap limit without the owner gate',
+  },
+  {
+    id: 'Q5', tests: TL,
+    prepare: every(LIB, "  if (last === undefined || last.id !== generation) return 'stale-generation';\n", "  if (last === undefined) return 'stale-generation';\n"),
+    why: 'a decision made on an older critique is applied after a newer one judged again',
+  },
+  {
+    id: 'Q6', tests: TL,
+    prepare: every(LIB, "  if (unrecordedCritique(ledger, entries, 0)) return 'unrecorded-critique';\n", ''),
+    why: 'a decision is made and applied while a critique ran that the ledger never recorded',
+  },
+  {
+    id: 'Q7', tests: TL,
+    prepare: every(STATE, "  const gate = limitsInert(env, host, 'review-limits-defer');\n  if (gate.inert) return gate.out;\n", "  const gate = limitsInert(env, host, 'review-limits-defer');\n"),
+    why: 'review-limits-defer writes the ledger under an autopilot run, past refine\'s interactive budget',
+  },
+  {
+    id: 'Q8', tests: TL,
+    prepare: every(STATE, "    if (op.state !== 'applied') throw new Error(`review-limits-defer: the operation ${opId} is ${op.state}: run known-limits-write again to complete it, then defer; nothing was written`);\n", ''),
+    why: 'a limit is deferred in the ledger while the write of its entry is still pending',
+  },
+  {
+    id: 'Q9', tests: TL,
+    prepare: every(LIB, " || !K_ID_RE.test(kId ?? '') || accepted.includes(kId)) continue;\n", " || !K_ID_RE.test(kId ?? '')) continue;\n"),
+    why: 'the reconcile removes an entry an owner gate accepted',
+  },
+  {
+    id: 'Q10', tests: TL,
+    prepare: every(STATE, "      if (where === 'before' && pending.limit_removal !== undefined\n", "      if (false && where === 'before' && pending.limit_removal !== undefined\n"),
+    why: 'an interrupted removal is applied after the ledger that decided it was replaced (G3)',
+  },
+  {
+    id: 'Q11', tests: TL,
+    prepare: every(LIB, "    && typeof f.defer_reason === 'string' && f.known_limit.reason_sha256 === sha256(f.defer_reason);\n", '    ;\n'),
+    why: 'the provenance an older reader leaves after it defers the finding again reads as an active limit (G5)',
+  },
+  // The S5 code review (plan-verify-20261213T054512Z-2ec8fe), items 1 to 10.
+  {
+    id: 'Q12', tests: TL,
+    prepare: every(LIB, '  const evidence = limitEvidenceProblem(runs, {\n', '  const evidence = null && limitEvidenceProblem(runs, {\n'),
+    why: 'a decision is recorded on a refine run, pass or exit the refine-run record does not hold (item 1)',
+  },
+  {
+    id: 'Q13', tests: TL,
+    prepare: every(LIB, "  if (named !== latest) return 'superseded-pass';\n", ''),
+    why: 'a decision whose pass a later settled pass superseded is still applied (item 1)',
+  },
+  {
+    id: 'Q14', tests: TL,
+    prepare: every(STATE, '    if (last !== null && record.ops.indexOf(last) > record.ops.indexOf(op)) return refuse(', '    if (false) return refuse('),
+    why: 'an older write applies the deferral after a later one rewrote its entry (item 2)',
+  },
+  {
+    id: 'Q15', tests: TL,
+    prepare: every(STATE, '    if (e.severity !== it.severity) return refuse(', '    if (false) return refuse('),
+    why: 'a MAJOR is deferred while the section holds its entry as MINOR (item 2)',
+  },
+  {
+    id: 'Q16', tests: TL,
+    prepare: every(STATE, '        fail(path, section.error);\n        continue;\n      }\n      if (section.gone) continue;\n', '        continue;\n      }\n      if (section.gone) continue;\n'),
+    why: 'the reconcile skips a document it cannot read and reports success with the limit still shown (item 3)',
+  },
+  {
+    id: 'Q17', tests: TL,
+    prepare: every(STATE, '        if (pending.limit_decision !== undefined) {\n', '        if (false) {\n'),
+    why: 'an interrupted write is replayed for a decision that no longer stands, an update included (item 4, C1-F2)',
+  },
+  {
+    id: 'Q18', tests: TL,
+    prepare: every(STATE, "    for (const d of (ledger.limit_decisions ?? []).filter((x) => x.kind === 'defer' && x.state === 'pending')) {\n", '    for (const d of []) {\n'),
+    why: 'a deferral left pending between its write and its application is never recovered (item 4)',
+  },
+  {
+    id: 'Q19', tests: TL,
+    prepare: every(LIB, '  if (problem !== null) throw refusal(`no removal is decided while', '  if (false) throw refusal(`no removal is decided while'),
+    why: 'a removal is decided again on a critique a newer open one is judging (item 5)',
+  },
+  {
+    id: 'Q20', tests: TL,
+    prepare: every(LIB, '  if (bindingProblem(ledger, decision.ledger_generation, entries) !== null) return false;\n', ''),
+    why: 'an interrupted removal is replayed while a critique is open or ran unrecorded (item 5)',
+  },
+  {
+    id: 'Q21', tests: TL,
+    prepare: every(STATE, '      const guard = (text) => (knownLimitsSha(text) === readSha ? null :', '      const guard = (text) => (true ? null :'),
+    why: 'the reconcile removes an entry rewritten as accepted after it decided the removal (item 6)',
+  },
+  {
+    id: 'Q22', tests: TL,
+    prepare: every(STATE, " take_out: takeOut(code !== 'runs-unreadable' && code !== 'critiques-unreadable'),\n", ' take_out: takeOut(true),\n'),
+    why: 'a deferral refused on a record it cannot read names its entries to take out, though the reconcile would keep its decision pending (m2)',
+  },
+  // C1-F15: take_out's guards and the deferral's accepted check, each alone.
+  // Q23b (a later write's entry) and Q23c (an accepted entry) are gone with
+  // the second refine pass: take_out is the reconcile's predicate (Q23), and
+  // an entry another write rewrote, an owner's acceptance included, no
+  // longer reads as the decision's write wrote it (Q52), so dropping either
+  // guard alone is an equivalent mutation.
+  {
+    id: 'Q23', tests: TL,
+    prepare: every(STATE, '  return limitRemovals(view, decision.path, mine, accepted).map((it) => it.k_id);\n', '  return mine.map((c) => c.k_id);\n'),
+    why: 'a withdrawn deferral names the entry an active replacement or a pending decision holds to take out (item 7, C1-F15, m2)',
+  },
+  {
+    id: 'Q23d', tests: TL,
+    prepare: every(STATE, '    if (e.accepted === true) return refuse(', '    if (false) return refuse('),
+    why: 'a deferral is applied to an entry the owner accepted since its write (C1-F15)',
+  },
+  {
+    id: 'Q24', tests: TL,
+    prepare: every(LIB, '    && isKnownLimit(f.known_limit) && f.deferred_in === f.known_limit.generation\n', '    && isKnownLimit(f.known_limit)\n'),
+    why: 'a critique deferral that copies a removed limit\'s reason reactivates the limit (item 9)',
+  },
+  {
+    id: 'Q25', tests: TL,
+    prepare: every(LIB, '    if (!carries) {\n', '    if (false) {\n'),
+    why: 'an applied decision answers already for another write, leaving its new entry beside an open finding (item 10)',
+  },
+  {
+    id: 'Q26', tests: TL,
+    prepare: every(OUTCOME, ' || recurring.has(f.id) || reopened(f)).map((f) => f.id),\n', ' || recurring.has(f.id)).map((f) => f.id),\n'),
+    why: 'the cap decision defers a refine-cap limit the close reopened and refused to defer (item 8)',
+  },
+  // The S5 critique, refine pass 1 (C1-F1 to C1-F13).
+  {
+    id: 'Q27', tests: TL,
+    prepare: every(STATE, '  if (pending && op.limit_decision !== decision.id) {\n', '  if (false) {\n'),
+    why: 'a plain write of the same keys applies a decision it was not made for (C1-F1)',
+  },
+  {
+    id: 'Q28', tests: TL,
+    prepare: every(STATE, " && o.state === 'applied' && o.limit_decision === decision.id) ?? null;\n", " && o.state === 'applied') ?? null;\n"),
+    why: 'the reconcile recovers a pending deferral from a write that does not carry its id (C1-F1)',
+  },
+  {
+    id: 'Q29', tests: TL,
+    prepare: every(STATE, "    if (kept === undefined || JSON.stringify(kept) !== JSON.stringify(e)) return 'accepted-entry';\n", ''),
+    why: 'a write for a decision replaces an entry the owner accepted (C1-F2)',
+  },
+  {
+    id: 'Q30', tests: TL,
+    prepare: every(STATE, "    if (e === undefined || e.accepted === true || e.severity !== it.severity || e.statement !== it.statement) return 'not-as-decided';\n", ''),
+    why: 'a write for a decision holds its entries otherwise than decided (C1-F2)',
+  },
+  {
+    id: 'Q31', tests: TL,
+    prepare: every(LIB, "  if (found.state === 'incomplete') return 'run-incomplete';\n", ''),
+    why: 'a run that ended incomplete is evidence for a limit (C1-F3)',
+  },
+  {
+    id: 'Q32', tests: TL,
+    prepare: every(LIB, "some((x) => paths.includes(x)))) return 'unreviewed-edits';\n", "some((x) => paths.includes(x)))) return null;\n"),
+    why: 'a rollback that kept an unreviewed edit to the document leaves the evidence standing (C1-F3)',
+  },
+  {
+    id: 'Q33', tests: TL,
+    prepare: every(LIB, "    return fed !== undefined && fed.id === evidenceAttempt ? null : 'evidence-mismatch';\n", '    return null;\n'),
+    why: 'with no pass settled, any attempt id is taken as the evidence (C1-F3)',
+  },
+  {
+    id: 'Q34', tests: TL,
+    prepare: every(STATE, "  if (review.state !== 'ok' && review.state !== 'absent') return null;\n", ''),
+    why: 'a review attempt record that cannot be read reads as no critique, not as unreadable (C1-F3)',
+  },
+  {
+    id: 'Q35', tests: TL,
+    prepare: every(LIB, '    if (!wrote || !limitEntryUnheld(', '    if (!limitEntryUnheld('),
+    why: 'the reconcile removes a MINOR or already-deferred entry a decision\'s write listed (C1-F4)',
+  },
+  {
+    id: 'Q36', tests: TL,
+    prepare: every(LIB, '    && ids.has(it.finding) && it.key === ledgerKey(ledger.ledger_id, it.finding)', '    && true'),
+    why: 'a removal naming a finding the ledger does not hold, or another ledger\'s key, is recorded (C1-F5)',
+  },
+  {
+    id: 'Q37', tests: TL,
+    prepare: every(STATE, '      const unheld = unheldLimits(ledger, path, section.entries);\n', '      const unheld = [];\n'),
+    why: 'the reconcile leaves a limit active whose entry is gone from the section (C1-F6)',
+  },
+  {
+    id: 'Q38', tests: TL,
+    prepare: every(STATE, "    else if (e.severity !== 'MAJOR' || sha256Of(e.statement) !== f.known_limit.statement_sha256) {\n", "    else if (e.severity !== 'MAJOR') {\n"),
+    why: 'a retried deferral answers already while its entry was reworded by hand (C1-F6)',
+  },
+  {
+    id: 'Q39', tests: TL,
+    prepare: every(STATE, '    && (o.assigned.some((a) => a.id === id && a.changed !== false) || o.removed.includes(id))) ?? null;\n', '    && (o.assigned.some((a) => a.id === id) || o.removed.includes(id))) ?? null;\n'),
+    why: 'a decision\'s write that bound or listed an entry unchanged owns it: withdrawn, it names it to take out, and the reconcile removes it (C1-F7, M2)',
+  },
+  // Q40 is gone with the second refine pass: an entry whose text a plain
+  // write last changed carries no decision, so limitRemovals finds no write
+  // of it (no item, no deferral in its finding's history) and keeps it;
+  // dropping decisionWritten's own check alone is an equivalent mutation.
+  {
+    id: 'Q41', tests: TL,
+    prepare: every(STATE, '    if (ledger.ledger_id !== expect.ledger) throw', '    if (false) throw'),
+    why: 'the reconcile runs on a ledger other than the one the close named (C1-F8)',
+  },
+  {
+    id: 'Q42', tests: TL,
+    prepare: every(STATE, '    if (last !== expect.generation) throw', '    if (false) throw'),
+    why: 'the reconcile runs after another critique closed than the one that named it (C1-F8)',
+  },
+  {
+    id: 'Q43', tests: TL,
+    prepare: every(STATE, '    ledger = await readReviewLedger(paths, frontmatter.workflow_id);\n  } catch (err) {\n    if (err instanceof ReviewScopeError) throw new Error(`known-limits-reconcile: the review ledger cannot be read', '    ledger = await readReviewLedger(paths, frontmatter.workflow_id).catch(() => null);\n  } catch (err) {\n    if (err instanceof ReviewScopeError) throw new Error(`known-limits-reconcile: the review ledger cannot be read'),
+    why: 'the reconcile reads an unreadable ledger as none and succeeds (C1-F8)',
+  },
+  {
+    id: 'Q44', tests: TL,
+    prepare: every(STATE, '    if (outstanding.length === 0 && lapsed.length === 0) return { ...gate.out, failed };\n', '    return { ...gate.out, failed };\n'),
+    why: 'an autopilot reconcile passes an interactive limit a critique reopened, its entry still shown (C1-F9)',
+  },
+  {
+    id: 'Q45', tests: TL,
+    prepare: every(LIB, '    if (reopenedIn(f, generation)) {\n', '    if (false) {\n'),
+    why: 'a limit is deferred again on the critique that reopened it (C1-F10)',
+  },
+  {
+    id: 'Q46', tests: TL,
+    prepare: every(STATE, '    if (req === null && pending === undefined) return { replayed };\n', ''),
+    why: 'a reconcile with nothing recorded reads the checkout (C1-F13)',
+  },
+  {
+    id: 'Q47', tests: TL,
+    prepare: every(LIB, '      ...(activeLimit(f) ? { limit: f.known_limit.id } : {}),\n', '      ...(f.known_limit ? { limit: f.known_limit.id } : {}),\n'),
+    why: 'the review status names a former limit\'s id after a critique copied its reason (C1-F11)',
+  },
+  // Its verification (refine-verify-20261213T075517Z-a77537): M1 to M7.
+  {
+    id: 'Q48', tests: TL,
+    prepare: every(STATE, '  const { frontmatter, entries, ledger } = await reconcileLedger(workflowPath, expect);\n', '  const { frontmatter, entries, ledger } = await reconcileLedger(workflowPath, null);\n'),
+    why: 'an autopilot reconcile runs on a ledger or generation other than the close named (M1)',
+  },
+  {
+    id: 'Q49', tests: TL,
+    prepare: every(STATE, '    out.lapsed.push(...lapseLimits(view, unheldLimits(view, path, section.entries)).lapsed);\n', ''),
+    why: 'an autopilot reconcile passes a limit whose entry was deleted (M1)',
+  },
+  {
+    id: 'Q50', tests: TL,
+    prepare: every(STATE, '    if (outstanding.length === 0 && lapsed.length === 0) return { ...gate.out, failed };\n', '    if (outstanding.length === 0 && lapsed.length === 0) return { ...gate.out, failed: [] };\n'),
+    why: 'an autopilot reconcile that cannot read a section succeeds (M1)',
+  },
+  {
+    id: 'Q51', tests: TL,
+    prepare: every(KL, '      return d === undefined ? { id, key, new: n } : { id, key, new: n, changed: d.from !== d.to,', '      return d === undefined ? { id, key, new: n } : { id, key, new: n, changed: true,'),
+    why: 'a write that lists an entry unchanged is recorded as changing it, and takes it over (M2)',
+  },
+  {
+    id: 'Q52', tests: TL,
+    prepare: every(STATE, "    const intact = typeof a.entry_sha256 === 'string' && sectionText !== null && knownLimitEntryDigest(sectionText, e.id) === a.entry_sha256;\n", '    const intact = true;\n'),
+    why: 'the reconcile removes an entry rewritten by hand since its decision wrote it (M3)',
+  },
+  {
+    id: 'Q53', tests: TL,
+    prepare: every(LIB, "  if (found.passes.some((p) => p.state === 'open')) return 'pass-open';\n", ''),
+    why: 'a decision is recorded or applied while a pass is open, its rollback in progress (M4)',
+  },
+  {
+    id: 'Q54', tests: TL,
+    prepare: every(LIB, "    const fed = critiques.filter((c) => typeof c?.completed === 'string' && Date.parse(c.completed) <= Date.parse(found.started_at))\n", "    const fed = critiques.filter((c) => typeof c?.began === 'string' && Date.parse(c.began) < Date.parse(found.started_at))\n"),
+    why: 'a critique begun before the run but completed after it started is taken as its evidence (M5)',
+  },
+  {
+    id: 'Q55', tests: TL,
+    prepare: every(LIB, "  return late ? 'finding-after-run' : null;\n", '  return null;\n'),
+    why: 'a settled pass defers a finding a critique raised after its run started (M5)',
+  },
+  {
+    id: 'Q56', tests: TL,
+    prepare: every(STATE, '\n          || (expect !== null && out.removals_held !== undefined) ? 1 : 0;\n', ' ? 1 : 0;\n'),
+    why: 'a bound reconcile that could decide no removal exits 0, and the block goes on (M7)',
+  },
+  // Its second verification (refine-verify-20261213T090741Z-d48e30).
+  {
+    id: 'Q57', tests: TL,
+    prepare: every(STATE, '    if (made) record = recordKnownLimitsApplied(record, { opId: pending.id, now: isoUtc(now) });\n', ''),
+    why: 'an autopilot reconcile misses a decision\'s write that reached the file before its acknowledgement (#1)',
+  },
+  {
+    id: 'Q58', tests: TL,
+    prepare: every(STATE, '    refusal = await knownLimitsGateRefusal({ workflowPath, repoRoot, env });\n', ''),
+    why: 'the critique cap check ends the loop under autopilot past an outstanding known limit (#2)',
+  },
+  {
+    id: 'Q59', tests: TL,
+    prepare: every(STATE, '    const last = lastTextOp(record, op.path, a.id);\n', "    const last = [...record.ops].reverse().find((o) => o.path === op.path && o.state === 'applied' && o.assigned.some((x) => x.id === a.id)) ?? null;\n"),
+    why: 'a write that lists an entry unchanged reads as a later write of it, and the pending deferral is withdrawn (#3)',
+  },
+  {
+    id: 'Q60', tests: TL,
+    prepare: every(LIB, '      .reduce((best, c) => (best === undefined || Date.parse(c.completed) >= Date.parse(best.completed) ? c : best), undefined);\n', '      .at(-1);\n'),
+    why: 'the critique listed last, not the one completed last, is taken as the run\'s evidence (#4)',
+  },
+  {
+    id: 'Q61', tests: TL,
+    prepare: every(STATE, "      if (r.refused === undefined && r.outcome !== 'withdrawn') return [];\n", ''),
+    why: 'a refused earlier write names an entry the decision\'s latest write still applies to take out (#5)',
+  },
+  {
+    id: 'Q62', tests: TL,
+    prepare: every(STATE, '      if (rewritten.length > 0) failed.push({ path, reason: rewrittenReason(path, rewritten) });\n', '      if (rewritten.length > 0) fail(path, rewrittenReason(path, rewritten));\n'),
+    why: 'one rewritten entry hides another limit\'s lapse on its path (#7)',
+  },
+  {
+    id: 'Q63', tests: TL,
+    prepare: every(STATE, '  return limitDecisionProblem(ledger, decision, { entries: critiqueEntries(body), runs: decodeRefineRuns(frontmatter[REFINE_RUNS_KEY]), critiques: critiqueEvidence(frontmatter) });\n', "  return ((p) => (p === 'pass-open' ? null : p))(limitDecisionProblem(ledger, decision, { entries: critiqueEntries(body), runs: decodeRefineRuns(frontmatter[REFINE_RUNS_KEY]), critiques: critiqueEvidence(frontmatter) }));\n"),
+    why: 'a decision\'s write, or its replay, is made while a pass is open (#12)',
+  },
+  {
+    id: 'Q65', tests: TL,
+    prepare: every(LIB, '        // Open, it shows no deferral reason (#10).\n        delete finding.defer_reason;\n', ''),
+    why: 'a reopened limit\'s finding still shows its deferral reason (#10)',
+  },
+  {
+    id: 'Q66', tests: TL,
+    prepare: every(STATE, '    const gate = await knownLimitsGateRefusal({ workflowPath, repoRoot, env });\n    if (gate !== null) throw new Error(gate);\n', ''),
+    why: 'finish-verb\'s locked write ends the critique past an outstanding limit that its finalize\'s check missed (verify #1)',
+  },
+  {
+    id: 'Q67', tests: TL,
+    prepare: every(STATE, '    const r = judgeDeferral({ ledger: view, decisionId: d.id, op, record, held: section.entries, heldText: section.text, entries, runs, critiques, nowIso });\n', '    const r = { ledger: view };\n'),
+    why: 'the autopilot reconcile keeps a pending deferral whose write no longer stands, and misses the entry the interactive one removes (verify #6)',
+  },
+  {
+    id: 'Q68', tests: TL,
+    prepare: every(STATE, "completedSynthesis(a) && typeof a.recorded_at === 'string')", "completedSynthesis(a) && attemptBegan(a) !== null && typeof a.recorded_at === 'string')"),
+    why: 'a critique whose record names no registration time is passed over, and an older synthesis taken as the run\'s evidence (verify #4)',
+  },
+  {
+    id: 'Q69', tests: TL,
+    prepare: every(LIB, '        delete finding.deferred_in;\n        reopenedNow.add(finding.id);\n', '        reopenedNow.add(finding.id);\n'),
+    why: 'a reopened limit\'s finding keeps the generation it was deferred in (verify #11)',
   },
 ];

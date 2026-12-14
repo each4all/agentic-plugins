@@ -1516,3 +1516,179 @@ code.
 - A counter deleted by hand, or replaced by prose, is now a prose change,
   where it was code, unless reader 1 reads a changed line as code on its own
   (ADR-0063, amendment of 2026-12-13).
+
+## Amendment 2026-12-13 — the refine-cap limit in the review ledger (S5)
+
+**Why.** Decision 5 item 1 said the ledger records each limit as deferred,
+citing the `refine-cap` resolution, but not when that record is made against
+which review, nor how a later critique reads such a limit. The Plan-verify
+review of slice S5 found that a record made after the section
+write, from whatever pass was settled at the time, could bind a limit to a
+review it was not made on (G2), and that an interrupted removal could be
+replayed after the ledger that decided it was replaced (G3).
+
+**What changed.** Decision 5 item 1 now states the decision record, written
+in the ledger before the section, applied only while its critique stands and
+withdrawn otherwise; the replay rule for an interrupted removal the ledger
+decided; the reader (a restatement keeps the limit, a `reopen` naming its
+`K-<n>`, a CRITICAL report or a `veto` or `conflict` flag opens it, a
+resolution resolves it); and the reconcile after each close. Decision 8's
+ADR-0063 bullet gains "and its reader (K-4)". ADR-0063 *Deferral in the
+ledger* holds the rule in full (its amendment of the same date, with the
+owner's O1 to O4).
+
+The code review of the implementation (plan-verify-20261213T054512Z-2ec8fe)
+added to the item: the evidence is checked against the refine-run record
+at the proposal and at the application; the decision is applied only by its
+own write, while the section holds its entries as decided; what a withdrawn
+decision names for removal is only what its write made and nothing else
+carries; a replay of an interrupted addition is made only while its
+decision stands; a restatement keeps the limit's severity; and the
+reconcile settles what an interruption left and fails on a section it
+cannot read.
+
+The critique of the refined implementation (its first refine pass, C1-F1 to
+C1-F16) added: the section's write carries the decision's id, and only that
+write applies it (no decision is inferred from keys and times); a write for
+a decision, and its replay, holds every decided entry as decided, updates
+included, and never replaces or removes an accepted entry; the evidence of
+exit (b) with no pass settled is the critique attempt that fed the run, a
+run ended `incomplete` holds none, and a rollback since the evidence that
+kept an unreviewed edit to the document leaves none; a finding the bound
+critique reopened is not deferred again on it; the reconcile is bound to the
+ledger and generation the close recorded, removes only entries a refine-cap
+decision wrote, checks each removal against the ledger's shape, lapses a
+limit whose entry is gone or rewritten, and under an autopilot run, where it
+writes nothing, stops for the owner when an interactive limit is
+outstanding; the critique's scope shows each active limit's id.
+
+Its verification (refine-verify-20261213T075517Z-a77537, the second refine
+pass) added: the reconcile under an autopilot run is bound and judged as
+the interactive one, failing on what it cannot read and stopping for the
+owner on a limit that would lapse, only its writing inert; a write owns an
+entry only when it changed that entry's text, so a write that binds or
+lists an entry unchanged takes over nothing; an entry is removed only while
+it still reads as its decision's write wrote it, a rewritten one kept and
+reported; no decision is written or applied while the run has a pass open,
+a rollback in progress included; the critique that feeds a run with no pass
+settled is the last whose synthesis completed before the run started, and
+a decision defers only findings raised by a critique that closed before the
+run started; a bound reconcile that cannot decide a removal fails; and a
+replay binds a removal to a ledger decision only when the operation names
+it. The reconcile and the owner gate cover the entries the record still
+traces (Known limits below).
+
+Its second verification (refine-verify-20261213T090741Z-d48e30, the third
+refine pass) added: the autopilot reconcile reads an interrupted write whose
+text reached the file as the interactive replay would acknowledge it; under
+an autopilot run the critique's finalize does not end the loop while the
+reconcile would stop for the owner, and recovery after a crash runs the
+reconcile first; every reader of an entry's owner takes one rule (the last
+write that changed its text), so a write that lists an entry unchanged
+neither invalidates a pending deferral nor takes it over; the critique that
+fed a run is the one whose synthesis completed last before it started,
+whatever order the record lists attempts in; what a refused deferral names
+to take out follows the write recovery judges; one rewritten entry no
+longer hides another limit's lapse on its path; a reopened or resolved
+limit's finding shows no deferral reason.
+
+Its third verification (the S5 refine-verify after the third pass) found
+the cap reached; the owner decided a last narrow pass, with no further
+peer verification. It added: finish-verb's locked write judges the same
+known-limits stop as the finalize's check, so a finalize whose limits
+changed after that check is refused at its last write; the autopilot
+reconcile judges each pending refine-cap deferral as the interactive one
+does, from the write that carries its id, in memory; and the critique that
+fed a run with no pass settled is chosen by its completion alone, whether
+or not its record names when it was registered. The record's eviction
+went back to oldest first (the third pass had dropped a decision's latest
+write last, which let an evicted later write restore the decision's
+ownership of an entry the author had rewritten); the limit that follows
+is stated below. The rest of that verification is stated as known limits.
+
+**Implementation notes.**
+
+- The call sequence for slice S8: `review-limits-propose` (the proposal file
+  names the ledger, the critique generation, the run, the exit, the evidence
+  attempt, the pass and the items), `known-limits-write` with the `ledger`
+  bindings and `limit_decision` set to the decision's id (the operation
+  records it as its `limit_decision`), then `review-limits-defer --decision
+  <ld-id> --op <kl-id>`. A withdrawn decision (exit 2) or a refusal after
+  the write names the ids S8 removes or rewrites as accepted; a lapsed one
+  (exit 2) names the limits whose entry is gone or rewritten.
+- The critique close's reconcile block passes `--ledger` and
+  `--generation`, the values the close itself was given.
+- With no pass settled, the evidence attempt is the last critique attempt of
+  type `review` or `adversarial-scan` that closed with a completed
+  synthesis recorded (its `recorded_at`) no later than the run's start, to
+  the second; the review attempt record
+  that cannot be read refuses (`critiques-unreadable`). The attempt id
+  follows the refine-run record's rule (`isAttemptId`, up to 160
+  characters, no `..`).
+- The exits a decision names are `a` (its evidence the settled final pass)
+  and `b`; with no pass settled, `pass` is null and exit `a` is refused. A
+  `known-limits-write` that only binds an unchanged entry to its ledger key
+  is recorded as an operation of its own and returns its id.
+- `known-limits-reconcile` exits 1 when `failed` names a document (an
+  entry rewritten since its decision's write included), when a limit
+  lapsed, under an autopilot run when `owner_gate` is set, and with
+  `--ledger` when `removals_held` names why no removal was decided; the
+  critique close block stops there, and refine's recovery read reports it
+  and goes on. With no known-limits record and nothing to settle it reads
+  no checkout.
+- A removal the ledger decided is recognized by its operation's
+  `limit_removal`, which only the reconcile records: such a removal is
+  completed on replay only while that `remove` decision of the current
+  ledger holds it. Any other removal, of a ledger-keyed entry or not,
+  replays as recorded.
+- Each assignment of an operation records `changed` (whether the write
+  changed that entry's text) and `entry_sha256` (the text it left). An
+  assignment recorded before these fields counts as a change, never a
+  decision's.
+
+**Known limits.**
+
+- A limit is one finding's in one document: a finding named for two paths
+  is refused.
+- A restatement filed as `NEW` opens a new finding (slice S9 maps limits to
+  ids in the prompts).
+- A plain write (no `limit_decision`) whose request differs from the last
+  one but leaves the section's text and keys as they are records nothing
+  and returns no operation id. A write for a decision is always recorded.
+- An entry whose text a decision's write left unchanged (bound, or listed
+  beside the decided ones) is the earlier writer's: withdrawn, the decision
+  takes nothing out, and the reconcile never removes it.
+- MAJOR, kept as a known limit (rare path): the reconcile and the owner
+  gate cover only the entries the known-limits record still traces. The
+  record drops its oldest applied operations past either of its bounds, 32
+  operations or 96 KiB, a refine-cap decision's write as any other, and a
+  few long entries reach the byte bound after a single later write. Once a
+  decision's write is dropped, or when a hand edit broke the history (a
+  neighbouring entry edited by hand after an interrupted write, so the
+  replay withdrew it), the entry is no longer recognized as a decision's:
+  it stays in the section, and neither the reconcile nor, under an
+  autopilot run, the owner gate detects that its trace was lost.
+- MAJOR, kept as a known limit (rare path, the review cap reached; its
+  third verification's #3): a direct `review-limits-defer` and the
+  reconcile can disagree after an interrupted plain write that reached the
+  file. The deferral reads the record, where that write is still pending,
+  and applies the decision; the reconcile first acknowledges the write,
+  which then carries the entry, and withdraws the decision. Recovery runs
+  the reconcile first (the finalize reference says so).
+- MAJOR, kept as a known limit (rare path; #5): what a refused deferral
+  names to take out can name an entry of another document when a later
+  plain write of another document carries identical text: the judgment of
+  the decision's latest write reads the section of the operation it was
+  given. The reconcile removes only the decision's own document's entries.
+- MAJOR, kept as a known limit (rare path; #7): the ledger keeps at most 32
+  limit decisions, dropping settled ones first. After 32 proposals that
+  supersede a pending decision with no write between them, the withdrawn
+  decision is pruned while its write is still recorded; once its finding
+  resolves, neither reconcile removes that entry, since no decision of the
+  ledger holds it.
+- MINOR, kept as known limits (records altered by hand): a finding whose
+  originating generation was removed from the ledger by hand passes the
+  check that the critique raising it closed before the run started; and a
+  removal operation whose `limit_removal` was replaced by hand with another
+  well-formed id is still judged by its operation id, so its replay can
+  complete it.

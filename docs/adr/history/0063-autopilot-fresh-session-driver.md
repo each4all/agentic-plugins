@@ -2199,3 +2199,167 @@ on the text Git captured, which the classifier reads.
   endings, read in the writer's form in the captured blob, so its counter is
   exempt there. The classifier reads only the blob, and the counter alone is
   exempt, so nothing but that comment is read as prose.
+
+## Amendment 2026-12-13 — the refine-cap limit writer and its reader (ADR-0073)
+
+**Why.** ADR-0073 Decision 8 asked this ADR's ledger rule to gain the
+`refine-cap` resolution as a third deferral writer, and its Decision 5
+item 1 says the ledger records each limit the resolution writes. Without a
+reader for such a limit, a later critique that mentioned it reopened it
+(today's rule for a critique's deferral), and the refine looped back on the
+same finding (the K-4 risk in ADR-0073's Context).
+
+**What changed.** *Deferral in the ledger* read "`closeGeneration` alone
+decides it." It now names the third writer and states its rule at the end
+of the item: a decision recorded before the section is written and applied
+only while the critique it was made on stands; the provenance, active only
+while the finding is deferred with the reason the decision wrote; the
+reader (restated, resolved outside the passages or not reported, it stays;
+a `reopen` naming its id, a CRITICAL report or a `veto` or `conflict` flag
+opens it, and that close does not defer it again; resolved, it is resolved);
+and the reconcile that takes a reopened or resolved limit's entry out of the
+section after the close.
+
+The owner's decisions, on the S5 plan after its Plan-verify:
+
+- O1 = A: a `reopen` naming the limit's id reopens it, and so does a
+  CRITICAL report or a `veto` or `conflict` flag without one; a `reopen` and
+  a resolution in one close reopen it (fail closed), and no close re-defers
+  a limit it reopened.
+- O2 = A: the reconcile runs right after `critique-close`, and again at
+  refine's ledger read as recovery.
+- O3 = A: the decision is a `limit_decisions` record in the review ledger,
+  written before the section.
+- O4 = A (i): the counter's exemption (the amendment above) landed first.
+
+The code review of the implementation (plan-verify-20261213T054512Z-2ec8fe)
+found the decision bound to evidence nothing checked, applied by a write
+that no longer carried its entry, answered `already` for another write,
+and reactivated by a critique deferral that copied its reason; the
+reconcile skipping a document it could not read, replaying an addition
+before judging its decision, deciding a removal again while a newer
+critique was open, and removing an entry rewritten as accepted between its
+reads; `take_out` naming entries other writes or a replacement carried; and
+a limit reopened at the cap left to the cap's sweep in the cap decision.
+The rule above states each fix: the evidence checked at both ends, the
+decision's own write and entry, the generation in the provenance, the
+reconcile's order and failure, the removal's binding and text, the scope of
+what is named for removal, and the cap's protection.
+
+The critique of that implementation (its first refine pass, C1-F1 to
+C1-F16) found the decision's write inferred from keys and times rather than
+named; a replay judging only the entries a write added; the evidence of
+exit (b) with no settled pass taken on trust, from an `incomplete` run, or
+past a rollback that kept unreviewed edits; the reconcile removing every
+entry under a ledger key (a critique's own deferral, a MINOR entry) and
+copying a key's suffix into a removal the ledger's validator refused;
+nothing noticing a limit whose entry was deleted or rewritten; `take_out`
+naming entries of a write that only bound keys; the reconcile running on
+whatever ledger it found, an unreadable one read as none, and reading the
+checkout with nothing to do; a limit re-deferred on the critique that
+reopened it; and, under autopilot, an outstanding interactive limit passing
+silently. The rule above states each fix; the cap text in *Critique
+convergence* names a reopened limit among the findings the owner meets at
+the cap.
+
+Its verification (refine-verify-20261213T075517Z-a77537) found the second
+pass short: the reconcile under autopilot unbound and reading failures as
+nothing; ownership judged by the whole document's bytes, so a write that
+listed an entry unchanged beside a new one took it over; an entry rewritten
+by hand removed with the rest; a write or deferral allowed while a pass was
+open or its rollback in progress; a critique taken as the run's evidence
+when it had begun, not finished, before the run; a bound reconcile that
+could not decide a removal exiting 0; a replay inferring a ledger removal
+from the operation's shape, so an ordinary removal of a ledger-keyed entry
+interrupted was withdrawn; the cap's recovery message and the scope
+prompt's protected list leaving out a reopened limit, and the refusal list
+above without `reopened`. The rule above states each fix; the history of
+ADR-0073 records the rare paths left as known limits. Its second
+verification (refine-verify-20261213T090741Z-d48e30) found an interrupted
+write that reached the file missed under autopilot, the finalize's recovery
+ending the loop past an outstanding limit, unchanged assignments still read
+as later writes when a deferral is judged, the feeding critique chosen by
+registration order, take_out judging another write than recovery, one
+rewritten entry hiding another's lapse, and a stale deferral reason on a
+reopened finding; the third pass fixes each. Its third verification found
+finish-verb's last write ending the loop past an outstanding limit, the
+autopilot reconcile skipping the write judgment of a pending deferral, the
+feeding critique still filtered by registration, and the third pass's
+eviction order restoring a rewritten entry to its decision; the last pass,
+with the review cap reached, fixes these and states the rest in ADR-0073's
+history as known limits.
+
+**Implementation.** These are notes on the code, not rules:
+
+- `persona-pipeline/files/scripts/lib/review-scope.mjs`: `activeLimit`,
+  `proposeLimitDecision`, `applyLimitDecision`, `limitRemovals`,
+  `recordRemovalDecision`, `limitRemovalStands`, `settleLimitDecisions`; the
+  reader in `closeGeneration` (results `limits_reopened`, `limits_resolved`,
+  and the refusal reason `reopened`); `decideScope` and `outstandingTargets`
+  leave an active limit out of the targets; `reviewStatus` gains
+  `ledger_id`. The ledger keeps at most 32 decisions, dropping settled ones
+  first. The schema stays `review-ledger-1`: an older reader ignores the new
+  keys, and the digest of the reason makes the provenance it leaves inert.
+- `state.mjs`: `review-limits-propose`, `review-limits-defer` and
+  `known-limits-reconcile`, each under the workflow's lock and inert under an
+  autopilot run; `writeKnownLimits` is a lock wrapper around
+  `writeKnownLimitsHeld`, which the reconcile calls inside its own lock.
+- Tests: `tests/persona-pipeline/test-refine-cap-ledger.mjs`. Mutation cases
+  Q1 to Q26 in `scripts/mutation-specs/review-scope.mjs`.
+- After the code review: `limitEvidenceProblem` (the exits that write
+  limits are `a` and `b`), `limitDecisionProblem` and
+  `withdrawLimitDecision` in `lib/review-scope.mjs`; `known_limit.generation`
+  (schema still `review-ledger-1`: no ledger had shipped with
+  `known_limit`); `capFindings` in `lib/critique-outcome.mjs` protects a
+  limit reopened by the critique it reads. In `state.mjs`, `judgeDeferral`
+  holds the deferral's checks for `review-limits-defer` and the reconcile;
+  the reconcile reports `deferrals`, `failed` (the CLI exits 1 on any) and
+  `removals_held`; a key-only binding of an unchanged entry is recorded as
+  an applied operation, whose id the write returns.
+- After the critique: a Known limits operation carries `limit_decision`
+  (`lib/known-limits.mjs`, request field `limit_decision`);
+  `decisionWriteProblem` judges a decision's write and its replay;
+  `limitRemovals` takes the entries the record shows a decision wrote
+  (`decisionWritten`, passing over a key-only binding); `recordRemovalDecision`
+  validates its items and the ledger (`bad-removal`); `lapseLimits` and
+  `known_limit.statement_sha256` back the lapse (the reconcile's `lapsed`,
+  and `review-limits-defer`'s `outcome: lapsed`); `reviewStatus` names an
+  active limit's `limit`; `known-limits-reconcile` takes `--ledger` and
+  `--generation`, and under autopilot reports `owner_gate:
+  known-limits-outstanding` with its `outstanding` entries (exit 1).
+  Mutation cases Q27 onward.
+- After its verification: each assignment of a Known limits operation
+  records `changed` and `entry_sha256` (`lib/known-limits.mjs` `planWrite`'s
+  `digests`, `entryDigest`), and `decisionWritten` takes an entry's text
+  owner from the last assignment that changed it, `intact` while its digest
+  holds; `deferralTakeOut` is `limitRemovals` on the ledger with the
+  decision withdrawn; a reconcile's removal is recorded with `limit_removal`,
+  the only operation a replay binds to its decision; `limitEvidenceProblem`
+  refuses `pass-open` and takes the critique by `completed` (the closed
+  attempt's `recorded_at`), and `findingAfterRunProblem` refuses
+  `finding-after-run`; the autopilot reconcile (`outstandingLimits`) shares
+  `reconcileLedger` and `removalsOf` and reports `lapsed` and `failed`; the
+  CLI exits 1 on `removals_held` when bound. Mutation cases Q48 onward.
+- After its second verification: `lastTextOp` is the one owner rule
+  (`judgeDeferral` asks whether a write since the deferral's changed the
+  entry); `decisionWriteOp` picks the write recovery judges, and take_out
+  consults it; the autopilot read acknowledges a landed pending write in
+  memory; `critique-cap-check` takes `--repo-root` and refuses
+  `known-limits-outstanding` (`knownLimitsGateRefusal`). A reopened or
+  resolved limit's finding loses `defer_reason` and `deferred_in`.
+  Mutation cases Q57 onward.
+- After its third verification (the last pass, no further verification):
+  `assertCapFindings`, finish-verb's locked check, refuses the same
+  `known-limits-outstanding` stop, in the checkout finish-verb runs in
+  (`repoRoot`, else the top of its working directory); `outstandingLimits`
+  judges each pending deferral with `judgeDeferral`, in memory;
+  `critiqueEvidence` no longer leaves out an attempt with no
+  `registered_at`. Eviction is oldest first again (ADR-0073 history, known
+  limits). Mutation cases Q66 onward.
+
+**Known limits.**
+
+- A restatement a critique files as `NEW` rather than under the finding's
+  id opens a new finding; the limit stays deferred beside it until the
+  prompts map a limit to its id (ADR-0073 slice S9).
+- A decision is one document's: limits for two documents take two.

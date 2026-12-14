@@ -52,7 +52,9 @@ describe('verb runbook characterization (PC2a2 T0)', () => {
       // C73: decide resolves its arguments before any workflow write.
       // ADR-0072: a critique's outcome, checked and staged before settle.
       // ADR-0074: the proposal's session field, recorded in a phase note as live.
-      ok(/^(?:PC2(?:a[234]|b)|PC3b?|ADR-0067-WP|CP|C130|C120|R4|HP|VR|C73|C109|C133|C163|C175|C176|ADR-0072|ADR-0074) /.test(d.why), `${d.where}: a change with its reason`);
+      // ADR-0073: the refine-cap limits' reconcile after a critique's close
+      // and at refine's ledger read (Decision 5 item 1, amendment of 2026-12-13).
+      ok(/^(?:PC2(?:a[234]|b)|PC3b?|ADR-0067-WP|CP|C130|C120|R4|HP|VR|C73|C109|C133|C163|C175|C176|ADR-0072|ADR-0073|ADR-0074) /.test(d.why), `${d.where}: a change with its reason`);
       if (structural) ok(STRUCTURAL_OPS.includes(d.op), `${d.where}: a known op`);
       else ok(typeof d.from === 'string' && typeof d.to === 'string' && d.from !== d.to && d.from.length > 0, `${d.where}: a string change`);
     }
