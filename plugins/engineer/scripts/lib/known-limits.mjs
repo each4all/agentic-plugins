@@ -211,9 +211,10 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isRepoPath = (v) => typeof v === 'string' && v.length > 0 && v.length <= 4096 && !v.startsWith('/')
   && !v.includes('\\') && !/[\x00-\x1f\x7f]/.test(v) && v.split('/').every((s) => s !== '' && s !== '.' && s !== '..');
 
-// The CommonMark reference parser, loaded on first use.
+// The CommonMark reference parser, loaded on first use (the Phase 7 driver
+// reads a worker's body with it too).
 let commonmark = null;
-function parseCommonMark(text) {
+export function parseCommonMark(text) {
   commonmark ??= createRequire(import.meta.url)('./vendor/commonmark.min.cjs');
   return new commonmark.Parser().parse(text);
 }
