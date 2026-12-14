@@ -19,8 +19,10 @@
 //   --mode plan
 //     Read the workflow, compute the staging set (git_changes vs
 //     commit_manifest), classify cross-package routes (P12 enum), and
-//     suggest subjects. Emit a structured JSON plan on stdout. NO git
-//     mutations. The agent presents the plan to the user; the user
+//     suggest subjects. Emit a structured JSON plan on stdout. It commits
+//     and stages nothing; its review comparison may fetch the landing
+//     branch (its remote-tracking ref and FETCH_HEAD) and add unreachable
+//     objects. The agent presents the plan to the user; the user
 //     accepts / edits / cancels via the agent dialog.
 //
 //   --mode execute
@@ -94,7 +96,11 @@ import {
   reviewGateCheck,
   reviewHoldText,
   readCritiqueOutcome,
+  refineCommitAdmission,
+  RefineHeldError,
 } from './state.mjs';
+import { CODE_LIMITS_KEY, REFINE_LIMITS_HEADING, activeCodeLimits, codeLimitLines, decodeCodeLimits } from './lib/code-limits.mjs';
+import { parseCommonMark } from './lib/known-limits.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -555,25 +561,76 @@ export function deferredAtCapLimits(read) {
  * blank line, none for an empty list. A worker's body that already wrote the
  * section, or a rerun, gets one section, never two.
  */
-export function withDeferredLimitsSection(text, limits) {
+// The body without the section `heading` opens (the heading, then its limit
+// lines and blank lines). A heading inside a code block of the worker's body
+// is the body's own text, never a generated section, and stays (ADR-0073,
+// implementation note of 2026-12-13). The code blocks are what the CommonMark
+// reference parser reads (lib/known-limits.mjs parseCommonMark): fenced ones,
+// nested in a list item or a quote included, and indented ones. An inline
+// span of three backticks is none, and a fence never closed protects
+// nothing: CommonMark runs it to the end of its container, which would keep a
+// stale section after it beside the new one.
+function fencedLines(lines) {
+  const fenced = new Set();
+  const walker = parseCommonMark(lines.join('\n')).walker();
+  for (let ev = walker.next(); ev !== null; ev = walker.next()) {
+    const node = ev.node;
+    if (!ev.entering || node.type !== 'code_block' || node.sourcepos === null) continue;
+    const [[from], [to]] = node.sourcepos;
+    // A fence is closed when the parser's content stops a line short of the
+    // block's end, which is then its closing fence: the parser alone decides
+    // both ends (a line indented four blanks never closes one).
+    if (node._isFenced && (node.literal ?? '').split('\n').length - 1 !== to - from - 1) continue;
+    for (let k = from - 1; k <= to - 1; k += 1) fenced.add(k);
+  }
+  return fenced;
+}
+function withoutGeneratedSection(text, heading) {
   const lines = normalizeBodyText(text).split('\n');
+  const fenced = fencedLines(lines);
   const kept = [];
   for (let i = 0; i < lines.length; i += 1) {
-    if (lines[i].trim() !== DEFERRED_LIMITS_HEADING) {
+    if (fenced.has(i) || lines[i].trim() !== heading) {
       kept.push(lines[i]);
       continue;
     }
     let j = i + 1;
-    while (j < lines.length && (lines[j].trim() === '' || LIMIT_LINE_RE.test(lines[j].trim()))) j += 1;
+    while (j < lines.length && !fenced.has(j) && (lines[j].trim() === '' || LIMIT_LINE_RE.test(lines[j].trim()))) j += 1;
     i = j - 1;
   }
-  const base = normalizeBodyText(kept.join('\n').replace(/\n{3,}/g, '\n\n'));
+  return normalizeBodyText(kept.join('\n').replace(/\n{3,}/g, '\n\n'));
+}
+
+export function withDeferredLimitsSection(text, limits) {
+  const base = withoutGeneratedSection(text, DEFERRED_LIMITS_HEADING);
   if (!Array.isArray(limits) || limits.length === 0) return base;
   const section = [DEFERRED_LIMITS_HEADING, ...limits.map((d) => `- ${d.id} (${d.severity}): ${d.limit}`)].join('\n');
   return base === '' ? section : `${base}\n\n${section}`;
 }
 
-export function composeBody({ originalRequest, diffStat, ensembleSummary, workflowId, intendedBody = null, deferredLimits = null }) {
+// ADR-0073 Decision 5, item 2 (implementation note of 2026-12-13) — the
+// limits a refine run left (lib/code-limits.mjs), one line per entry under
+// their own heading, after the critique cap's section and before the
+// trailer: the two sources are never merged by finding id, which repeats
+// across critiques. Whole entries, never shortened: the record is bounded
+// instead. Reconciled once, as the critique cap's section is.
+export function withRefineLimitsSection(text, entries) {
+  const base = withoutGeneratedSection(text, REFINE_LIMITS_HEADING);
+  if (!Array.isArray(entries) || entries.length === 0) return base;
+  const section = [REFINE_LIMITS_HEADING, ...codeLimitLines(entries)].join('\n');
+  return base === '' ? section : `${base}\n\n${section}`;
+}
+
+/**
+ * The refine limits to list, from the workflow's code limits record: its
+ * entries, [] with none, null when it cannot be read (the commit's admission
+ * refuses that before any write; refineCommitAdmission).
+ */
+export function refineLimitsOf(frontmatter) {
+  return activeCodeLimits(decodeCodeLimits(frontmatter?.[CODE_LIMITS_KEY]));
+}
+
+export function composeBody({ originalRequest, diffStat, ensembleSummary, workflowId, intendedBody = null, deferredLimits = null, refineLimits = null }) {
   const parts = [];
   // W8 (ADR-0028 §P1 note of 2026-11-11) — a body the worker wrote stands in
   // for the topic, the diff stat and the summary; the Workflow-ID trailer is
@@ -584,7 +641,7 @@ export function composeBody({ originalRequest, diffStat, ensembleSummary, workfl
   if (typeof intendedBody === 'string' && normalizeBodyText(intendedBody).length > 0) {
     const problems = checkBodyText({ body: intendedBody });
     if (problems.length > 0) throw new Error(`composeBody: the intended body is refused: ${problems.join('; ')}`);
-    parts.push(withDeferredLimitsSection(intendedBody, deferredLimits));
+    parts.push(withRefineLimitsSection(withDeferredLimitsSection(intendedBody, deferredLimits), refineLimits));
     if (typeof workflowId === 'string' && workflowId.length > 0) parts.push(`${WORKFLOW_ID_TRAILER_PREFIX} ${workflowId}`);
     return parts.join('\n\n');
   }
@@ -602,6 +659,9 @@ export function composeBody({ originalRequest, diffStat, ensembleSummary, workfl
   }
   if (Array.isArray(deferredLimits) && deferredLimits.length > 0) {
     parts.push(withDeferredLimitsSection('', deferredLimits));
+  }
+  if (Array.isArray(refineLimits) && refineLimits.length > 0) {
+    parts.push(withRefineLimitsSection('', refineLimits));
   }
   // PR4 A2 — append the Workflow-ID trailer as the LAST block. Trailer
   // shape (`Key: value`) keeps it harmless to readers that ignore
@@ -908,11 +968,12 @@ export function checkSubjectRule({ subject, rule }) {
  * A landed commit touching several packages fails as such: it should have
  * been split (ADR-0016). Nothing with no package map.
  */
-function landedSubjectProblems({ repoRoot, shas, packageMap, topicCut = null }) {
+export function landedSubjectProblems({ repoRoot, shas, packageMap, topicCut = null }) {
   const out = [];
   for (const sha of shas) {
-    const subject = gitSync(repoRoot, ['log', '-1', '--format=%s', sha], { allowFailure: true }) ?? '';
-    const touched = commitTouchedPaths(repoRoot, sha);
+    const subject = gitSync(repoRoot, ['log', '-1', '--format=%s', sha], { allowFailure: true });
+    if (subject === null) throw new Error(`the subject of landed commit ${sha.slice(0, 7)} cannot be read; nothing was committed`);
+    const touched = landedTouchedPaths(repoRoot, sha);
     const label = `landed commit ${sha.slice(0, 7)}`;
     const routes = detectCrossPackageRoutes(touched, packageMap);
     if (routes.perPackageCommits.length > 1) {
@@ -968,19 +1029,128 @@ function topicCutProblem(subject, topicCut) {
     : [];
 }
 
-// The commits in baseline..HEAD carrying this workflow's Workflow-ID trailer,
-// newest first; none when there is no baseline or git cannot list them.
-function markedCommitShas({ repoRoot, frontmatter }) {
+// The history reads below share one contract: a read that fails (git exits
+// non-zero, cannot be run, or its output passes `maxBuffer`) is null, which
+// no caller takes for "none"; each refuses on it.
+const HISTORY_READ_MAX_BUFFER = 256 * 1024 * 1024;
+function gitRead(repoRoot, args, maxBuffer = HISTORY_READ_MAX_BUFFER) {
+  try {
+    return execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8', maxBuffer, stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Object names, one per line, each exactly `hexLength` hex digits (40 for
+ * sha1, 64 for sha256), the last line ended by its newline; null for any
+ * other framing (a truncated or malformed read), never a shorter list.
+ */
+export function parseObjectNames(text, hexLength) {
+  if (typeof text !== 'string' || (hexLength !== 40 && hexLength !== 64)) return null;
+  if (text === '') return [];
+  if (!text.endsWith('\n')) return null;
+  const names = text.slice(0, -1).split('\n');
+  const re = new RegExp(`^[0-9a-f]{${hexLength}}$`);
+  return names.every((n) => re.test(n)) ? names : null;
+}
+
+const ERE_SPECIAL_RE = /[\\^$.|?*+()[\]{}]/g;
+
+/**
+ * The commits in baseline..HEAD that name `workflowId` in a `Workflow-ID`
+ * line anywhere in their message, newest first: the candidates. The match is
+ * at least what the driver always matched (`--grep` on the message, the key
+ * in any case, any blanks around the colon), whatever git's trailer
+ * configuration, so it errs toward more: the landed-subject check, a refusal
+ * gate, takes every candidate, and the recovery, which grants, judges each
+ * one again (recoveryTrailerMatch). A baseline taken on an unborn branch
+ * reads all of HEAD, and [] while HEAD is still unborn, as
+ * lib/continue-claim.mjs markedCommits reads them; null when the history
+ * cannot be read, its framing is not whole object names, or the baseline is
+ * no commit.
+ */
+export function workflowCandidateShas({ repoRoot, baselineHead, workflowId, maxBuffer = HISTORY_READ_MAX_BUFFER }) {
+  // A workflow begun on an unborn branch records an all-zero baseline, or
+  // `HEAD`, which is what `git rev-parse HEAD` prints there: every commit
+  // since is the workflow's to read, and while HEAD is still unborn there is
+  // none. Any other baseline over an unborn HEAD is unreadable.
+  const unbornBaseline = /^0+$/.test(baselineHead) || baselineHead === 'HEAD';
+  if (gitRead(repoRoot, ['rev-parse', '--verify', '-q', 'HEAD^{commit}']) === null) {
+    const symbolic = gitRead(repoRoot, ['symbolic-ref', '-q', 'HEAD']);
+    const headRef = symbolic === null ? '' : symbolic.trim();
+    const unborn = headRef.startsWith('refs/heads/') && gitRead(repoRoot, ['for-each-ref', '--format=%(refname)', headRef]) === '';
+    return unborn && unbornBaseline ? [] : null;
+  }
+  const format = gitRead(repoRoot, ['rev-parse', '--show-object-format']);
+  const hexLength = format === null ? null : { sha1: 40, sha256: 64 }[format.trim()];
+  if (hexLength === undefined || hexLength === null) return null;
+  let range;
+  if (unbornBaseline) {
+    range = 'HEAD';
+  } else {
+    const base = gitRead(repoRoot, ['rev-parse', '--verify', '-q', `${baselineHead}^{commit}`]);
+    if (base === null || parseObjectNames(base, hexLength) === null) return null;
+    range = `${baselineHead}..HEAD`;
+  }
+  const pattern = `workflow-id[[:space:]]*:[[:space:]]*${workflowId.replace(ERE_SPECIAL_RE, '\\$&')}`;
+  return parseObjectNames(gitRead(repoRoot, ['log', '--format=%H', '-i', '-E', `--grep=${pattern}`, range], maxBuffer), hexLength);
+}
+
+// A trailer line (`Token: value`), as git writes one.
+const TRAILER_LINE_RE = /^[A-Za-z0-9][A-Za-z0-9-]*[ \t]*:/;
+
+/**
+ * Whether a message's trailer block names `workflowId` beyond doubt, for the
+ * recovery, which grants: its last paragraph (a line of blanks ends one; the
+ * title is none) is wholly trailer lines and their continuations (an indented
+ * line after a trailer or another continuation), with no line of prose or
+ * fence among them, and one of its trailers is exactly `Workflow-ID: <id>`
+ * (the key in any case, a colon, blanks, then the whole value), not
+ * continued on the next line.
+ * Anything else is no match, and a candidate with no match blocks the
+ * recovery: a layout this rule does not read is the owner's to judge.
+ */
+export function recoveryTrailerMatch(message, workflowId) {
+  const lines = String(message ?? '').replace(/\r\n?/g, '\n').split('\n');
+  let end = lines.length;
+  while (end > 0 && lines[end - 1].trim() === '') end -= 1;
+  let from = end;
+  while (from > 0 && lines[from - 1].trim() !== '') from -= 1;
+  if (from === 0) return false;
+  // One forward pass: every line is a trailer or continues the trailer
+  // before it; the match is a Workflow-ID trailer no continuation follows.
+  let found = false;
+  let candidate = false;
+  for (let i = from; i < end; i += 1) {
+    const line = lines[i];
+    if (/^[ \t]/.test(line)) {
+      if (i === from) return false;
+      candidate = false;
+      continue;
+    }
+    if (!TRAILER_LINE_RE.test(line)) return false;
+    if (candidate) found = true;
+    const m = /^workflow-id[ \t]*:[ \t]*(\S+)[ \t]*$/i.exec(line);
+    candidate = m !== null && m[1] === workflowId;
+  }
+  return found || candidate;
+}
+
+// The commits in baseline..HEAD this workflow may have landed (the
+// candidates), for the landed-subject check: none when there is no baseline
+// or id. A history that cannot be read refuses (throws): a retry's landed
+// commits are never taken for none.
+export function markedCommitShas({ repoRoot, frontmatter, maxBuffer = undefined }) {
   const baselineHead = frontmatter.git_baseline && frontmatter.git_baseline.head;
   const workflowId = frontmatter.workflow_id;
   if (typeof baselineHead !== 'string' || baselineHead.length === 0) return [];
   if (typeof workflowId !== 'string' || workflowId.length === 0) return [];
-  const revList = gitSync(
-    repoRoot,
-    ['log', '--format=%H', '-F', `--grep=${WORKFLOW_ID_TRAILER_PREFIX} ${workflowId}`, `${baselineHead}..HEAD`],
-    { allowFailure: true },
-  );
-  return (revList ?? '').split('\n').map((s) => s.trim()).filter((s) => s.length > 0);
+  const shas = workflowCandidateShas({ repoRoot, baselineHead, workflowId, maxBuffer });
+  if (shas === null) {
+    throw new Error(`the history since the workflow's baseline (${baselineHead}..HEAD) cannot be read, so the commits this workflow already landed are unknown; nothing was committed`);
+  }
+  return shas;
 }
 
 // Prints the subjects that fail their rule: a refusal under autopilot (the
@@ -1156,15 +1326,18 @@ export function decideStagingBranch({
   acceptCurrentTree = false,
   includeExtras = [],
 }) {
+  // A clean tree has nothing to stage, whatever the override says: it is a
+  // recovery or a close (classifyNoChanges), never a new commit (ADR-0073,
+  // implementation note of 2026-12-13).
+  if (gitChanges.length === 0) {
+    return { branch: 'no-changes', stagingSet: [], askUser: false };
+  }
   if (acceptCurrentTree) {
     return {
       branch: 'accept-current-tree',
       stagingSet: gitChanges,
       askUser: false,
     };
-  }
-  if (gitChanges.length === 0) {
-    return { branch: 'no-changes', stagingSet: [], askUser: false };
   }
   if (manifestPaths.length === 0) {
     return { branch: 'empty-manifest', stagingSet: gitChanges, askUser: true };
@@ -1447,8 +1620,13 @@ async function planMode({ workflowPath, repoRoot, frontmatter, acceptCurrentTree
   // which execute compares inside its first write's lock when given it
   // (--expect-projection). Null, with why, where no tree can be projected.
   const projection = commitProjection(repoRoot, stagingSet);
+  // ADR-0073 Decision 3, exit (c) — a new commit execute would refuse after
+  // an incomplete refine run (or over a record this reader cannot use); null
+  // when none, and on a clean tree (a recovery and a close land nothing new).
+  const refusal = branchDecision.branch === 'no-changes' ? null : refineCommitAdmission(frontmatter, { workflowPath });
   return {
     mode: 'plan',
+    refine_hold: refusal === null ? null : refineHoldView(refusal),
     projected: projection.projected,
     projected_reason: projection.reason,
     workflow_path: workflowPath,
@@ -1941,36 +2119,33 @@ function describeSaved(saved, pending) {
  * the caller falls back to the legacy no-changes error rather than
  * incorrectly skipping the commit loop.
  */
-function probeLandedRecovery({ repoRoot, baselineHead, workflowId, manifestPaths }) {
-  // Step 1 — rev list with the workflow's marker. `--grep` matches
-  // against the full commit message (subject + body), and the
-  // trailer is in the body block. `-F` makes the match literal so a
-  // workflow id containing regex metacharacters does not blow up.
-  // Failures fall open (empty list → not landed).
-  const grepArg = `${WORKFLOW_ID_TRAILER_PREFIX} ${workflowId}`;
-  const revRange = `${baselineHead}..HEAD`;
-  const revList = gitSync(
-    repoRoot,
-    ['log', '--format=%H', '-F', `--grep=${grepArg}`, revRange],
-    { allowFailure: true },
-  );
-  if (revList === null || typeof revList !== 'string' || revList.trim().length === 0) {
+function probeLandedRecovery({ repoRoot, baselineHead, workflowId, manifestPaths, maxBuffer = undefined }) {
+  // Step 1 — the candidates (workflowCandidateShas), each judged again by
+  // the recovery's own rule (recoveryTrailerMatch): one it does not read
+  // beyond doubt makes the recovery `ambiguous`, never a match, and a
+  // history that cannot be read is `failed`, never "no commits".
+  const shas = workflowCandidateShas({ repoRoot, baselineHead, workflowId, maxBuffer });
+  if (shas === null) return { landed: false, failed: true, coveredBy: [], missingManifest: manifestPaths };
+  if (shas.length === 0) {
     return { landed: false, coveredBy: [], missingManifest: manifestPaths };
   }
-  const shas = revList.split('\n').map((s) => s.trim()).filter((s) => s.length > 0);
-
-  // Step 2 — per-sha touched-paths list (`commitTouchedPaths`). Both
-  // endpoints of a rename count (C90): with rename detection on, only the new
-  // path is listed and a manifest that records the old one reads as
-  // partial-commit.
-  //
-  // Supported topology: Phase 7 makes only single-parent commits, and a root
-  // commit is never in baseline..HEAD. A marked merge commit (made by hand)
-  // shows a combined diff, which can omit paths it touched, so it reads as
-  // partial-commit, the safe side.
   const markedCommits = [];
   for (const sha of shas) {
-    markedCommits.push({ sha, touched: commitTouchedPaths(repoRoot, sha) });
+    const message = gitRead(repoRoot, ['log', '-1', '--format=%B', sha]);
+    if (message === null) return { landed: false, failed: true, coveredBy: [], missingManifest: manifestPaths };
+    if (!recoveryTrailerMatch(message, workflowId)) return { landed: false, ambiguous: true, coveredBy: [], missingManifest: manifestPaths };
+    // Step 2 — per-sha touched-paths list (`commitTouchedPaths`). Both
+    // endpoints of a rename count (C90): with rename detection on, only the
+    // new path is listed and a manifest that records the old one reads as
+    // partial-commit.
+    //
+    // Supported topology: Phase 7 makes only single-parent commits, and a
+    // root commit is never in baseline..HEAD. A marked merge commit (made by
+    // hand) shows a combined diff, which can omit paths it touched, so it
+    // reads as partial-commit, the safe side.
+    const touched = commitTouchedPaths(repoRoot, sha);
+    if (touched === null) return { landed: false, failed: true, coveredBy: [], missingManifest: manifestPaths };
+    markedCommits.push({ sha, touched });
   }
 
   return evaluateLandedRecovery({ workflowId, manifestPaths, markedCommits });
@@ -1982,14 +2157,20 @@ function probeLandedRecovery({ repoRoot, baselineHead, workflowId, manifestPaths
  * paths, NUL-delimited under `-z` so a quoted path matches the manifest;
  * `--no-renames` lists both endpoints of a rename (C90), and
  * `--ignore-submodules=none` a moved submodule a configured
- * `diff.ignoreSubmodules` would hide. A git failure reads as no paths.
+ * `diff.ignoreSubmodules` would hide. A read that fails or passes
+ * `maxBuffer` is null, which every caller refuses on: never no paths.
  */
-function commitTouchedPaths(repoRoot, sha) {
-  return splitZ(gitSync(
-    repoRoot,
-    ['show', '--name-only', '--no-renames', '--ignore-submodules=none', '-z', '--pretty=format:', sha],
-    { allowFailure: true },
-  ));
+export function commitTouchedPaths(repoRoot, sha, { maxBuffer = HISTORY_READ_MAX_BUFFER } = {}) {
+  const raw = gitRead(repoRoot, ['show', '--root', '--name-only', '--no-renames', '--ignore-submodules=none', '-z', '--pretty=format:', sha], maxBuffer);
+  return raw === null ? null : splitZ(raw);
+}
+
+// The paths a landed commit touched, for a check that refuses: a read that
+// fails throws.
+function landedTouchedPaths(repoRoot, sha) {
+  const touched = commitTouchedPaths(repoRoot, sha);
+  if (touched === null) throw new Error(`the paths landed commit ${sha.slice(0, 7)} touched cannot be read; nothing was committed`);
+  return touched;
 }
 
 /**
@@ -2005,7 +2186,11 @@ function commitTouchedPaths(repoRoot, sha) {
  *               baseline head) and the last verb recorded `next_step_kind:
  *               done`: the no-changes close.
  *   blocked   — anything else, with a reason:
- *               git-probe-failed     `git status` failed: clean is unproven;
+ *               git-probe-failed     `git status`, or the history read, failed:
+ *                                    clean, or what landed, is unproven;
+ *               ambiguous-trailer    a commit names the workflow's id, but
+ *                                    not in a trailer the recovery reads
+ *                                    beyond doubt (recoveryTrailerMatch);
  *               status-not-clean     `git status` reports a change the change
  *                                    list does not (a staged change the
  *                                    working tree reverted);
@@ -2021,7 +2206,7 @@ function commitTouchedPaths(repoRoot, sha) {
  * A close therefore never follows a commit of this workflow's, and a recovery
  * never follows an empty history: the two stay distinguishable.
  */
-export function classifyNoChanges({ repoRoot, frontmatter, manifestPaths }) {
+export function classifyNoChanges({ repoRoot, frontmatter, manifestPaths, maxBuffer = undefined }) {
   const baselineHead = frontmatter.git_baseline && frontmatter.git_baseline.head;
   const workflowId = frontmatter.workflow_id;
   const base = {
@@ -2045,8 +2230,10 @@ export function classifyNoChanges({ repoRoot, frontmatter, manifestPaths }) {
   }
   const headMoved = headSha !== baselineHead;
   const probe = typeof workflowId === 'string' && workflowId.length > 0
-    ? probeLandedRecovery({ repoRoot, baselineHead, workflowId, manifestPaths })
+    ? probeLandedRecovery({ repoRoot, baselineHead, workflowId, manifestPaths, maxBuffer })
     : { landed: false, coveredBy: [], missingManifest: manifestPaths };
+  if (probe.failed) return { path: 'blocked', reason: 'git-probe-failed', ...base, head_moved: headMoved };
+  if (probe.ambiguous) return { path: 'blocked', reason: 'ambiguous-trailer', ...base, head_moved: headMoved };
   const facts = {
     head_moved: headMoved,
     marked_commits: probe.coveredBy,
@@ -2083,7 +2270,10 @@ const NO_CHANGES_REASONS = {
     'nothing was committed, and the last verb did not record next_step_kind done ' +
     '(it asked for a commit, or recorded no next step)',
   'no-baseline': 'the workflow has no baseline head, or HEAD could not be read',
-  'git-probe-failed': 'git status failed, so a clean tree cannot be proven',
+  'git-probe-failed': 'git status or the history since the baseline could not be read, so a clean tree or what this workflow already landed cannot be proven',
+  'ambiguous-trailer':
+    'a commit since the baseline names this workflow\'s id, but not in a trailer block the recovery reads beyond doubt ' +
+    '(exactly `Workflow-ID: <id>` in the message\'s last paragraph); check that commit, and recover or close by hand',
   'status-not-clean':
     'git status still reports changes (for example a staged change the working tree reverted) ' +
     'that the change list does not show',
@@ -2359,7 +2549,20 @@ async function commitStaged({ repoRoot, subject, body, stderr }) {
   }
 }
 
-async function executeMode({
+// ADR-0073 Decision 3, exit (c) — beginCommit admits a new commit again under
+// the workflow's lock, and refuses it there (RefineHeldError) when a hold was
+// recorded after the early check: nothing was written, and the refusal is the
+// early check's.
+async function executeMode(args) {
+  try {
+    return await executeModeAdmitted(args);
+  } catch (err) {
+    if (err instanceof RefineHeldError) return refineHeldResult(err.refusal, args.stderr);
+    throw err;
+  }
+}
+
+async function executeModeAdmitted({
   workflowPath,
   repoRoot,
   frontmatter,
@@ -2496,7 +2699,7 @@ async function executeMode({
       const recovering = await reviewAdmission({ workflowPath, repoRoot, stderr, flags, paths: [], enforce: enforceSubjects });
       if (recovering) return recovering;
       // ADR-0063 — non-terminal until the gates pass, as in the loop below.
-      const begun = await beginCommit({ workflowPath, host: flags.host, ...commitBasis({ flags, repoRoot, paths: [] }) });
+      const begun = await beginCommit({ workflowPath, host: flags.host, admit: false, ...commitBasis({ flags, repoRoot, paths: [] }) });
       const recovered = await underCommitOperation({ workflowPath, flags, stderr, id: begun.operation }, () => runPostCommitGatesOnly({
         workflowPath,
         repoRoot,
@@ -2513,6 +2716,12 @@ async function executeMode({
       `(${noChanges.path}${noChanges.reason ? `/${noChanges.reason}` : ''}: ${describeNoChanges(noChanges)})`,
     );
   }
+  // ADR-0073 Decision 3, exit (c) — a new commit after an incomplete refine
+  // run is the owner's: refused here, read only and before anything is
+  // written or the staging set is put to the user, and again under the first
+  // write's lock (beginCommit).
+  const refineHeld = await refineAdmission({ workflowPath, stderr });
+  if (refineHeld) return refineHeld;
   if (branchDecision.askUser && !(flags['confirm-non-interactive'] === true || flags['non-interactive'] === true)) {
     throw new Error(
       `ask-user-required: staging branch '${branchDecision.branch}' requires user ` +
@@ -2668,7 +2877,9 @@ async function executeMode({
   // workflow. Phase 7's terminal write after the gates turns it back on.
   const begun = await beginCommit({ workflowPath, host: flags.host, ...commitBasis({ flags, repoRoot, paths: stagingSet }) });
   const committed = await underCommitOperation({ workflowPath, flags, stderr, id: begun.operation }, () => commitAll({
-    workflowPath, repoRoot, frontmatter, flags, stderr, shape, subjects, bodies: picked.bodies, ensembleSummary,
+    // The workflow as beginCommit admitted it under its lock: the commits
+    // are composed from it, never from the read before the lock.
+    workflowPath, repoRoot, frontmatter: begun.frontmatter, flags, stderr, shape, subjects, bodies: picked.bodies, ensembleSummary,
   }));
   return { ...committed, checks: checksOf(begun, { projection: true }) };
 }
@@ -2727,7 +2938,7 @@ async function precheckBasis(workflowPath, flags) {
 function landedCommitKeys({ repoRoot, frontmatter, packageMap }) {
   const keys = new Set();
   for (const sha of markedCommitShas({ repoRoot, frontmatter })) {
-    const routes = detectCrossPackageRoutes(commitTouchedPaths(repoRoot, sha), packageMap);
+    const routes = detectCrossPackageRoutes(landedTouchedPaths(repoRoot, sha), packageMap);
     for (const c of routes.perPackageCommits) keys.add(c.package);
     if (routes.docsCommit || routes.perPackageCommits.length === 0) keys.add('docs');
   }
@@ -2756,6 +2967,13 @@ async function commitAll({ workflowPath, repoRoot, frontmatter, flags, stderr, s
   } catch (err) {
     stderr.write(`⚠ the critique outcome could not be read (${err?.message ?? err}); no finding deferred at the critique cap is listed in the commit body.\n`);
   }
+  // ADR-0073 Decision 5, item 2 — and the limits a refine run left, from the
+  // workflow as beginCommit admitted it under its lock (a record it cannot
+  // read was refused there, before any write), never read again: a record
+  // changed since is not this commit's, and one that cannot be read is never
+  // listed as none.
+  const refineLimits = refineLimitsOf(frontmatter);
+  if (refineLimits === null) throw new Error('commitAll: the admitted code limits record cannot be read; nothing is committed (ADR-0073 Decision 5, item 2)');
   const landed = [];
   // C84 — the whole staging set is checked before the first git write, so a
   // refusal in a later package's files (an unapproved, recreated or partly
@@ -2876,6 +3094,7 @@ async function commitAll({ workflowPath, repoRoot, frontmatter, flags, stderr, s
       // W8 — the body the worker wrote for this commit, when it wrote one.
       intendedBody: bodies[i] ?? null,
       deferredLimits,
+      refineLimits,
     });
 
     const commitResult = await commitStaged({
@@ -3086,6 +3305,44 @@ async function heldReviewRefusal({ workflowPath, repoRoot, stderr, flags = {}, p
   return { ok: false, reason: 'review-held', landed: [] };
 }
 
+// ADR-0073 Decision 3, exit (c), and Decision 5, item 2 (implementation note
+// of 2026-12-13) — the exit a refused new commit takes, whatever the mode.
+export const REFINE_HELD_EXIT = 12;
+
+// The refusal of a new commit after an incomplete refine run, or over a
+// record this reader cannot use (state.mjs refineCommitAdmission), read from
+// the workflow file as it is now: null when the commit is admitted.
+async function refineAdmission({ workflowPath, stderr }) {
+  const { frontmatter } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+  return refineHeldResult(refineCommitAdmission(frontmatter, { workflowPath }), stderr);
+}
+
+function refineHeldResult(refusal, stderr) {
+  if (refusal === null) return null;
+  // Nothing committed, staged or written to the workflow: HEAD, the index
+  // and the workflow are as they were. The review comparison before the
+  // check may leave git objects in the object store, which nothing reaches,
+  // and, given --landing-branch, fetch that branch (its remote-tracking ref
+  // and FETCH_HEAD).
+  stderr.write(`✗ phase7-commit refused: ${refusal.message}. Nothing was committed or staged, and the workflow was not written.\n`);
+  return { ok: false, reason: 'refine-held', landed: [], refine_hold: refineHoldView(refusal) };
+}
+
+// What a plan or a refusal reports of the hold.
+function refineHoldView(refusal) {
+  return {
+    state: refusal.hold?.state ?? 'limits-unknown',
+    reason: refusal.hold?.reason ?? 'limits-unreadable',
+    run: refusal.hold?.run ?? null,
+    ended_at: refusal.hold?.ended_at ?? null,
+    // With a pass open: an incomplete run before it, which still holds once
+    // the pass is settled ({run, ended_at}), or null.
+    incomplete: refusal.hold?.incomplete ?? null,
+    limits: refusal.limits.state,
+    message: refusal.message,
+  };
+}
+
 // C163 A2b (ADR-0069 Decision 3) — the admission of a commit or a recovery,
 // just before its first write. Under autopilot, heldReviewRefusal. Interactively
 // a change that differs from what was reviewed goes back to critique: it is
@@ -3115,6 +3372,40 @@ async function reviewAdmission({ workflowPath, repoRoot, stderr, flags, paths, e
   }
   stderr.write(`⚠ review binding: ${hold}. Interactively this is a warning; under autopilot the commit is refused.\n`);
   return null;
+}
+
+/**
+ * The autopilot commit's staging-set gate: the note, the next step and the
+ * gate in one write, so the gate's pointer never names a section that is not
+ * there. It is the commit's first write, so it admits the commit again under
+ * its lock (ADR-0073 Decision 3, exit (c)): a hold recorded after the early
+ * check returns `{ refine_held }`, nothing written.
+ */
+export async function recordStagingSetGate({ workflowPath, host, note, basis, env = process.env }) {
+  try {
+    return await appendPhase({
+      workflowPath,
+      host,
+      phaseLabel: 'Phase 7 plan',
+      phaseNote: note,
+      nextAction: `Owner: confirm the staging set with ${commandPrefix()}commit`,
+      nextStep: { kind: 'owner-decision', confidence: 'HIGH' },
+      ownerGate: { gate: 'staging-set', anchor: 'phase7-plan' },
+      event: 'updated',
+      // ADR-0074 Decision 5, item 2 (C1) — the next step's detail, and the
+      // basis compared as at any first write.
+      recordDetail: true,
+      basis,
+      // ADR-0068 Decision 2, item 7 — the commit's one write: an operation
+      // admitted as any first write is, that leaves no entry.
+      childOperation: { point: 'once', kind: 'commit' },
+      admitRefine: true,
+      env,
+    });
+  } catch (err) {
+    if (err instanceof RefineHeldError) return { refine_held: err.refusal };
+    throw err;
+  }
 }
 
 async function autopilotMode({ workflowPath, repoRoot, frontmatter, flags, stderr }) {
@@ -3164,6 +3455,12 @@ async function autopilotMode({ workflowPath, repoRoot, frontmatter, flags, stder
   if (plan.branch !== 'no-changes') {
     const refused = await heldReviewRefusal({ workflowPath, repoRoot, stderr, flags, paths: plan.staging_set });
     if (refused) return refused;
+    // ADR-0073 Decision 3, exit (c) — a commit after an incomplete refine run
+    // is the owner's: refused before the staging-set gate's write, as a held
+    // review is; the worker never decides it (refine-commit-allow refuses
+    // under autopilot).
+    const held = await refineAdmission({ workflowPath, stderr });
+    if (held) return held;
   }
   if (plan.branch === 'no-changes') {
     const { path, reason } = plan.no_changes;
@@ -3200,25 +3497,8 @@ async function autopilotMode({ workflowPath, repoRoot, frontmatter, flags, stder
       `Changes outside the manifest:\n${list(plan.extras)}\n\n` +
       `All changes:\n${list(plan.git_changes)}\n\n` +
       `Resolve it in an interactive ${commandPrefix()}commit, which clears the staging-set gate once the owner confirms the set.`;
-    // The note, the next step and the gate go in one write, so the gate's
-    // pointer never names a section that is not there.
-    const gated = await appendPhase({
-      workflowPath,
-      host: flags.host,
-      phaseLabel: 'Phase 7 plan',
-      phaseNote: note,
-      nextAction: `Owner: confirm the staging set with ${commandPrefix()}commit`,
-      nextStep: { kind: 'owner-decision', confidence: 'HIGH' },
-      ownerGate: { gate: 'staging-set', anchor: 'phase7-plan' },
-      event: 'updated',
-      // ADR-0074 Decision 5, item 2 (C1) — the next step's detail, and the
-      // basis compared as at any first write.
-      recordDetail: true,
-      basis,
-      // ADR-0068 Decision 2, item 7 — the commit's one write: an operation
-      // admitted as any first write is, that leaves no entry.
-      childOperation: { point: 'once', kind: 'commit' },
-    });
+    const gated = await recordStagingSetGate({ workflowPath, host: flags.host, note, basis });
+    if (gated.refine_held) return refineHeldResult(gated.refine_held, stderr);
     stderr.write('⏸ the staging set needs the owner: recorded the staging-set gate; nothing was committed.\n');
     // The gate commits nothing, so a projection given is left unchecked.
     return { ok: true, action: 'staging-set', gate: 'staging-set', staging_set: plan.staging_set, extras: plan.extras, checks: checksOf(gated) };
@@ -3263,7 +3543,9 @@ Required:
 
 Plan mode:
   Emits a JSON plan on stdout (staging set, classification, suggested
-  subjects). NO git mutations. Use the plan to confirm the staging
+  subjects). It commits and stages nothing; its review comparison may
+  fetch the landing branch (its remote-tracking ref and FETCH_HEAD) and
+  add unreachable objects. Use the plan to confirm the staging
   intent with the user before --mode execute.
 
 Execute mode requires the user-confirmed subject:
@@ -3519,6 +3801,12 @@ async function runMain(argv) {
         autopilot: autopilot.active,
       });
       process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
+      // ADR-0073 Decision 3, exit (c) — the plan is printed whole, and its
+      // exit says execute would refuse the commit.
+      if (plan.refine_hold !== null) {
+        process.stderr.write(`✗ the commit is held: ${plan.refine_hold.message}.\n`);
+        return REFINE_HELD_EXIT;
+      }
       return 0;
     } catch (err) {
       process.stderr.write(`✗ plan-mode failed: ${err.message}\n`);
@@ -3545,6 +3833,7 @@ async function runMain(argv) {
           'subject-refused': 9,
           'body-refused': 9,
           'review-held': 10,
+          'refine-held': REFINE_HELD_EXIT,
         };
         return codeMap[result.reason] ?? 1;
       }
@@ -3598,6 +3887,7 @@ async function runMain(argv) {
         'subject-refused': 9,
         'body-refused': 9,
         'review-binding-mismatch': 10,
+        'refine-held': REFINE_HELD_EXIT,
       };
       return codeMap[result.reason] ?? 1;
     }

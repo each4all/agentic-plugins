@@ -506,7 +506,8 @@ the agent dialog between the two CLI invocations):
    `commit_manifest`, computes `git_changes` (tracked + untracked
    minus workflow storage), intersects, classifies cross-package
    routes (ADR-0028 §P12), and emits a JSON plan with suggested
-   subjects + ask-user signals. NO git mutations.
+   subjects + ask-user signals. It commits and stages nothing (its
+   review comparison may fetch the landing branch and write `FETCH_HEAD`).
 2. Codex (or Claude) presents the suggested subjects + staging set to
    the user, with the `session` field of that confirmation (`same`: the
    user is deciding now; `entry-routing-contract.md` § Session advice);
@@ -527,6 +528,18 @@ the agent dialog between the two CLI invocations):
    and prints the corrected subject: pass the warning and the corrected
    subject to the user, who can amend the commit or retitle the pull
    request with it.
+   When the plan's `refine_hold` is set (the plan exits 12), execute refuses
+   a new commit (ADR-0073 Decision 3, exit (c)): show its `message` and stop.
+   By its `reason`: `incomplete` (the last refine run ended incomplete) is
+   lifted by a refine run that completes after a new critique, or by the
+   owner's own decision, `state.mjs refine-commit-allow --workflow-path
+   <workflow> --run-id <run> --note-file <the owner's reason>`, which only
+   the owner runs and is refused under an autopilot run; `pass-open` (a pass
+   open, or its batch pending) by settling that pass with its re-critique or
+   rolling its batch back; `unreadable`, and `limits-unreadable` (the code
+   limits record cannot be read), by repairing the record or upgrading the
+   plugin. No decision of the owner's lifts the last three, and a `limits`
+   other than `ok` or `absent` holds the commit whatever the `reason`.
    When the plan's `review_hold` is set, a review outcome holds this commit back:
    show the user that line before asking anything. It names the attempt
    and the ways on, and execute warns only as it commits, so this is where

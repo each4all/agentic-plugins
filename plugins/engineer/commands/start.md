@@ -1110,6 +1110,33 @@ its reviews: show that line, and when `review_binding.state` is `different`,
 go back to the critique phase unless the owner accepts it (`state.mjs
 review-binding-accept`): execute refuses it (ADR-0069 Decision 3).
 
+When the plan's `refine_hold` is set (the plan exits 12), execute refuses a
+new commit (ADR-0073 Decision 3, exit (c)); a recovery and a close are never
+held. Show the user its `message` and stop. The way on depends on its
+`reason`:
+
+- `incomplete`: the last refine run ended incomplete. A new critique
+  followed by a refine run that completes, or the owner's own decision to
+  commit anyway, `state.mjs refine-commit-allow --workflow-path <workflow>
+  --run-id <run> --note-file <the owner's reason>`, which binds to that run,
+  only the owner runs, and is refused under an autopilot run.
+- `pass-open`: a refine run has a pass open (its edits not yet reviewed, or
+  its batch pending). Settle that pass with its re-critique, or roll its
+  batch back, in a refine; no decision of the owner's lifts it. When
+  its `incomplete` is set, a run before it ended incomplete too: that hold
+  stays once the pass is settled, and its way on is `incomplete`'s, for the
+  run it names.
+- `unreadable` (`state` `unknown`): a record the hold reads cannot be read.
+  Repair it, or upgrade the plugin to the release that wrote it; no decision
+  of the owner's lifts it.
+- `limits-unreadable` (`state` `limits-unknown`): the code limits record
+  cannot be read, so the commit would drop its known limits. Repair it, or
+  upgrade the plugin; no decision of the owner's lifts it.
+
+Whatever the `reason`, a `limits` other than `ok` or `absent` (the code
+limits record cannot be read) holds the commit as well: the way on for the
+reason leaves that standing, and its `message` names both.
+
 When the plan's `review_hold` is set, a review outcome holds this commit back:
 show the user that line before asking anything. It names the attempt and the
 ways on, and execute warns only as it commits, so this is where the user
@@ -1126,8 +1153,9 @@ if [ -z "${ACTIVE:-}" ]; then
   ACTIVE="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
 fi
 [ -n "$ACTIVE" ] || { echo "✗ No active workflow on this branch; Phase 7 has nothing to commit." >&2; exit 1; }
-# Step 1 — plan mode: read the workflow and git, suggest subjects. It writes
-# nothing.
+# Step 1 — plan mode: read the workflow and git, suggest subjects. It commits
+# and stages nothing; its review comparison may fetch the landing branch and
+# add unreachable objects.
 node "$CLAUDE_PLUGIN_ROOT/scripts/phase7-commit.mjs" \
   --mode plan \
   --workflow-path "$ACTIVE" \
