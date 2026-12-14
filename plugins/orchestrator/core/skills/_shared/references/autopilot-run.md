@@ -79,8 +79,10 @@ runs `node plugins/orchestrator/scripts/land-prepare.mjs --subtask <id>
 --macro <macro-id>` (a dry run that reports the stage), then with `--execute`:
 it rebases onto the integration branch, records the committed comparison for
 the new head, pushes with a lease, opens or reuses the pull request (its body
-carrying, once, the known limits the critique deferred at its cap, ADR-0072
-Decision 2, item 3), waits for CI on that head and prints the merge command,
+carrying, once each, the known limits the critique deferred at its cap,
+ADR-0072 Decision 2, item 3, and those the refine run left in the engineer's
+code limits record, ADR-0073 Decision 5, item 2), waits for CI on that head
+and prints the merge command,
 which stays the owner's to run (ADR-0062, amendment of 2026-11-11). It refuses
 inside a run.
 

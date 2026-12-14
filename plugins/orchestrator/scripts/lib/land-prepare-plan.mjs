@@ -411,22 +411,150 @@ const LIMIT_LINE_RE = /^- [A-Za-z0-9._:-]{1,80} \((?:CRITICAL|MAJOR|MINOR|SUGGES
 const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const FENCE_CLOSE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
+// ADR-0073 Decision 5, item 2 — the limits a refine run left in the engineer's
+// code limits record (lib/code-limits.mjs), which the landing pull request's
+// body carries under their own heading, after the critique cap's section, as
+// the Phase 7 commit body does (phase7-commit.mjs withRefineLimitsSection).
+// The two sources are never merged by finding id, which repeats across
+// critiques. The heading and line form are the engineer's
+// (REFINE_LIMITS_HEADING, codeLimitLines): a single-commit pull request that
+// takes the commit body as its own keeps each section once.
+export const REFINE_LIMITS_HEADING = 'Known limits deferred at the refine cap (ADR-0073):';
+// The reply version of the engineer's `state.mjs code-limits` this helper
+// knows (CODE_LIMITS_REPLY_VERSION), and the record version inside it.
+const REFINE_REPLY_VERSION = 1;
+const REFINE_RECORD_VERSION = 1;
+// The record's bounds and its entries' field rules (lib/code-limits.mjs,
+// lib/known-limits.mjs fieldProblem): every entry is rendered whole.
+const REFINE_ENTRIES_MAX = 64;
+const REFINE_FIELD_MAX = 1000;
+const REFINE_ID_RE = /^K-[1-9][0-9]{0,5}$/;
+// The v1 entry as the engineer's decoder holds it (code-limits.mjs
+// entryProblem): its fields, its finding key, its origin (a refine run, or the
+// gate clear that accepted it, with that clear's own acceptance) and the time
+// it was written. A reply that breaks any of them is not one that reader gives.
+const REFINE_ENTRY_KEYS = new Set(['id', 'key', 'state', 'severity', 'statement', 'why', 'effect', 'revisit', 'origin', 'accepted_by', 'written_at']);
+const REFINE_KEY_RE = /^finding:[A-Za-z0-9._:-]{1,96}$/;
+const REFINE_RUN_RE = /^rr-\d{8}T\d{6}Z-[0-9a-f]{6}$/;
+const REFINE_EXITS = { 'critique-cap': ['accept-known-limit'], 'recurring-finding': ['defer'] };
+const ISO_SECOND_RE = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)Z$/;
+
+// A UTC time to the second that names a calendar time.
+function isCalendarUtc(v) {
+  const m = typeof v === 'string' ? ISO_SECOND_RE.exec(v) : null;
+  if (!m) return false;
+  const d = new Date(v);
+  return !Number.isNaN(d.getTime()) && d.toISOString() === `${v.slice(0, 19)}.000Z`;
+}
+// One line of entry text as the record holds it.
+const isRefineField = (v) => typeof v === 'string' && v.length > 0 && v.length <= REFINE_FIELD_MAX
+  && !/[\x00-\x1f\x7f-\x9f\u2028\u2029\ufeff]/.test(v) && v.isWellFormed() && v === v.trim();
+
 /**
- * The body `text` with the known limits section reconciled to `limits`, once.
- * `limits` null (the record says nothing: none, or unknown) leaves the text as
- * it reads (normalized). An array removes every section already in it, outside
- * a fenced block as CommonMark delimits it (its heading line, blank lines before its first finding line,
- * its finding lines and one blank line after them, never a line of another
- * shape, so the owner's text after it stays), and appends the current one after
- * a blank line, or none for an empty list (a deferral since resolved). The
- * result of a result is itself: a rerun, a retry or an edit of a body that
- * holds the section writes the same body.
+ * The limits a refine run left, from the engineer's own reader of the child's
+ * code limits record (`state.mjs code-limits --format json`, its JSON reply
+ * parsed): `{ state, limits, reason }`. `listed` only for a reply of the
+ * version this helper knows that decoded a record of the version it knows
+ * (`state` ok), with every entry shaped as the record holds it, an empty list
+ * included; `unknown` for anything else: a reply of another version, a record
+ * the reader could not read (later-version, unreadable), an entry not shaped
+ * as one. It is asked only of a child whose frontmatter names the record, so a
+ * reader that answers `absent` contradicts the frontmatter and is unknown too.
  */
-export function withDeferredLimits(text, limits) {
-  const base = normalizeText(text ?? '');
-  if (!Array.isArray(limits)) return base;
-  const lines = base === '' ? [] : base.split('\n');
+export function refineLimitsOf(reply) {
+  const unknown = (reason) => ({ state: 'unknown', limits: [], reason });
+  if (reply === null || typeof reply !== 'object' || Array.isArray(reply)) return unknown('no reply the helper can read');
+  if (reply.v !== REFINE_REPLY_VERSION) return unknown(`a reply of version ${JSON.stringify(reply.v ?? null)}, not ${REFINE_REPLY_VERSION}`);
+  if (reply.state !== 'ok') {
+    const word = typeof reply.state === 'string' && /^[a-z][a-z-]{0,39}$/.test(reply.state) ? reply.state : 'an unknown state';
+    return unknown(`the reader answers ${word}${typeof reply.diagnostic === 'string' && reply.diagnostic && !/[\x00-\x1f\x7f]/.test(reply.diagnostic) ? ` (${reply.diagnostic.slice(0, 200)})` : ''}`);
+  }
+  // A successful reply carries no diagnostic: one that does contradicts itself.
+  if (reply.diagnostic !== null) return unknown('an ok reply with a diagnostic');
+  if (reply.record_v !== REFINE_RECORD_VERSION) return unknown(`a record of version ${JSON.stringify(reply.record_v ?? null)}, not ${REFINE_RECORD_VERSION}`);
+  if (!Array.isArray(reply.entries)) return unknown('a reply with no entries');
+  if (reply.entries.length > REFINE_ENTRIES_MAX) return unknown(`a record of more than ${REFINE_ENTRIES_MAX} entries`);
+  const limits = [];
+  const ids = new Set();
+  for (const e of reply.entries) {
+    if (e === null || typeof e !== 'object' || Array.isArray(e)) return unknown('an entry not shaped as one');
+    if (typeof e.id !== 'string' || !REFINE_ID_RE.test(e.id) || ids.has(e.id)) return unknown('an entry with no usable id');
+    const at = `entry ${e.id}`;
+    if (Object.keys(e).some((k) => !REFINE_ENTRY_KEYS.has(k))) return unknown(`${at} has a field the v1 record does not`);
+    if (typeof e.key !== 'string' || !REFINE_KEY_RE.test(e.key)) return unknown(`${at} has no finding key`);
+    if (!isCalendarUtc(e.written_at)) return unknown(`${at} has no time it was written`);
+    const o = e.origin;
+    const fromRun = o !== null && typeof o === 'object' && !Array.isArray(o) && o.kind === 'refine-run'
+      && Object.keys(o).every((k) => k === 'kind' || k === 'run') && typeof o.run === 'string' && REFINE_RUN_RE.test(o.run);
+    const fromGate = o !== null && typeof o === 'object' && !Array.isArray(o) && o.kind === 'gate' && e.state === 'accepted'
+      && Object.keys(o).every((k) => ['kind', 'gate', 'exit', 'decided_at'].includes(k))
+      && e.accepted_by !== null && typeof e.accepted_by === 'object'
+      && o.gate === e.accepted_by.gate && o.exit === e.accepted_by.exit && o.decided_at === e.accepted_by.decided_at;
+    if (!fromRun && !fromGate) return unknown(`${at} has no origin the v1 record allows (a refine run, or the gate clear that accepted it)`);
+    if (!LIMIT_SEVERITIES.has(e.severity)) return unknown(`${at} has no severity`);
+    if (e.state !== 'deferred' && e.state !== 'accepted') return unknown(`${at} is neither deferred nor accepted`);
+    if (!isRefineField(e.statement) || !isRefineField(e.revisit)) return unknown(`${at} has no one-line statement and revisit condition`);
+    if (e.state === 'deferred') {
+      // A protected finding is a limit only as an accepted entry.
+      if (e.severity === 'CRITICAL') return unknown(`${at} is a deferred CRITICAL`);
+      if (!isRefineField(e.why) || e.effect !== undefined || e.accepted_by !== undefined) return unknown(`${at} is not a deferred entry (why, and no acceptance)`);
+      limits.push({ id: e.id, severity: e.severity, state: 'deferred', statement: e.statement, why: e.why, revisit: e.revisit });
+    } else {
+      const a = e.accepted_by;
+      if (!isRefineField(e.effect) || e.why !== undefined || a === null || typeof a !== 'object' || Array.isArray(a)
+        || Object.keys(a).some((k) => !['gate', 'exit', 'decided_at'].includes(k))
+        || typeof a.gate !== 'string' || !Object.hasOwn(REFINE_EXITS, a.gate) || !REFINE_EXITS[a.gate].includes(a.exit) || !isCalendarUtc(a.decided_at)) {
+        return unknown(`${at} is not an accepted entry (effect, and the gate, exit and time that accepted it)`);
+      }
+      limits.push({ id: e.id, severity: e.severity, state: 'accepted', statement: e.statement, effect: e.effect, revisit: e.revisit, accepted_by: { gate: a.gate, exit: a.exit, decided_at: a.decided_at } });
+    }
+    ids.add(e.id);
+  }
+  return { state: 'listed', limits, reason: null };
+}
+
+/**
+ * JSON with every object's members in sorted order, arrays kept in theirs: two
+ * records that differ only in member order (a record imported or rewritten
+ * by hand, which the engineer's reader decodes alike) compare equal.
+ */
+export function canonicalJson(v) {
+  const sort = (x) => (Array.isArray(x) ? x.map(sort)
+    : x !== null && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, sort(x[k])])) : x);
+  return JSON.stringify(sort(v));
+}
+
+/** The section's lines: the heading, then one line per entry in the engineer's form (codeLimitLines). */
+export function refineLimitsLines(limits) {
+  return [REFINE_LIMITS_HEADING, ...limits.map((e) => (e.state === 'accepted'
+    ? `- ${e.id} (${e.severity}): accepted at ${e.accepted_by.gate} (exit ${e.accepted_by.exit}, decided ${e.accepted_by.decided_at}): ${e.statement} — effect: ${e.effect}; revisit: ${e.revisit}`
+    : `- ${e.id} (${e.severity}): ${e.statement} — why it does not change the verdict: ${e.why}; revisit: ${e.revisit}`))];
+}
+
+// The sources in the order their sections follow each other, as the Phase 7
+// commit body writes them: the critique cap's, then the refine cap's.
+// A refine cap's line names a code limit (K-<n>), never a critique finding:
+// an owner's line in the critique's form after that section is the owner's,
+// and stays (critique C2-F3).
+const REFINE_LINE_RE = /^- K-[1-9][0-9]{0,5} \((?:CRITICAL|MAJOR|MINOR|SUGGESTION)\): \S/;
+const SECTION_SOURCES = [
+  { key: 'critique', heading: DEFERRED_LIMITS_HEADING, lines: (l) => deferredLimitsLines(l) },
+  { key: 'refine', heading: REFINE_LIMITS_HEADING, lines: (l) => refineLimitsLines(l) },
+];
+
+/**
+ * The body's lines read for the sections under `headings`: `kept`, the lines
+ * outside every such section; `sections`, each one found, `{ heading, lines }`
+ * (its finding lines, trimmed); `fence`, the fence the text leaves open, or
+ * null. A section is its heading line outside a fenced block as CommonMark
+ * delimits it at the top level, blank lines before its first finding line, its
+ * finding lines, and one blank line after them; never a line of another
+ * shape, so the owner's text after it stays.
+ */
+function scanSections(text, headings) {
+  const lines = text === '' ? [] : text.split('\n');
   const kept = [];
+  const sections = [];
   // The open fence, { ch, len }, or null outside one.
   let fence = null;
   for (let i = 0; i < lines.length; i += 1) {
@@ -443,28 +571,86 @@ export function withDeferredLimits(text, limits) {
       kept.push(lines[i]);
       continue;
     }
-    if (line !== DEFERRED_LIMITS_HEADING) {
+    if (!headings.includes(line)) {
       kept.push(lines[i]);
       continue;
     }
+    const found = [];
+    const lineRe = line === REFINE_LIMITS_HEADING ? REFINE_LINE_RE : LIMIT_LINE_RE;
     let j = i + 1;
     while (j < lines.length && lines[j].trim() === '') j += 1;
-    if (j < lines.length && LIMIT_LINE_RE.test(lines[j].trim())) {
-      while (j < lines.length && LIMIT_LINE_RE.test(lines[j].trim())) j += 1;
+    if (j < lines.length && lineRe.test(lines[j].trim())) {
+      while (j < lines.length && lineRe.test(lines[j].trim())) {
+        found.push(lines[j].trim());
+        j += 1;
+      }
     } else {
       j = i + 1;
     }
     if (j < lines.length && lines[j].trim() === '') j += 1;
+    sections.push({ heading: line, lines: found });
     i = j - 1;
   }
+  return { kept, sections, fence };
+}
+
+/**
+ * The body `text` with the known limits sections reconciled to `sources`,
+ * `{ critique, refine }`, each once. A source null (its record says nothing:
+ * none, or unknown) leaves its sections as they read. A source given as an
+ * array has every section already under its heading removed, and its current
+ * one appended after a blank line, or none for an empty list (a limit since
+ * resolved); the critique cap's goes before the refine cap's. The result of a
+ * result is itself: a rerun, a retry or an edit of a body that holds the
+ * sections writes the same body.
+ */
+export function withLimitSections(text, sources = {}) {
+  const base = normalizeText(text ?? '');
+  const given = SECTION_SOURCES.filter((s) => Array.isArray(sources[s.key]));
+  if (given.length === 0) return base;
+  const { kept, fence } = scanSections(base, given.map((s) => s.heading));
   let rest = kept.join('\n').trim();
-  if (limits.length === 0) return rest;
+  const appended = given.filter((s) => sources[s.key].length > 0).map((s) => s.lines(sources[s.key]).join('\n'));
+  if (appended.length === 0) return rest;
   // A fence the text leaves open runs to its end: it is closed first, so the
-  // section is appended outside it (where the next reconciliation finds it)
-  // and the owner's block renders as it did.
+  // sections are appended outside it (where the next reconciliation finds
+  // them) and the owner's block renders as it did.
   if (fence !== null) rest = `${rest}\n${fence.ch.repeat(fence.len)}`;
-  const section = deferredLimitsLines(limits).join('\n');
-  return rest === '' ? section : `${rest}\n\n${section}`;
+  const sections = appended.join('\n\n');
+  return rest === '' ? sections : `${rest}\n\n${sections}`;
+}
+
+/** The critique cap's section alone (ADR-0072 Decision 2, item 3), as before the refine cap's was added. */
+export function withDeferredLimits(text, limits) {
+  return withLimitSections(text, { critique: limits });
+}
+
+/**
+ * Whether `text` carries each source's list as recorded: `{ critique, refine }`,
+ * each null when its source is null (the record says nothing), else true only
+ * when the body holds exactly one section under its heading with exactly its
+ * lines, or none for an empty list. Judged per section, so a section another
+ * source's edit moved stays carried, and one source's stale section never
+ * reads as the other's.
+ */
+export function limitSectionsCarried(text, sources = {}) {
+  const base = normalizeText(text ?? '');
+  const out = {};
+  for (const s of SECTION_SOURCES) {
+    const list = sources[s.key];
+    if (!Array.isArray(list)) {
+      out[s.key] = null;
+      continue;
+    }
+    const found = scanSections(base, [s.heading]).sections;
+    if (list.length === 0) {
+      out[s.key] = found.length === 0;
+      continue;
+    }
+    const want = s.lines(list).slice(1);
+    out[s.key] = found.length === 1 && found[0].lines.length === want.length && found[0].lines.every((l, k) => l === want[k]);
+  }
+  return out;
 }
 
 /**

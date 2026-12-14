@@ -1949,3 +1949,94 @@ took the recommendation on each choice:
     after decoding, and a commit that touched one can be read as covering a
     manifest that recorded the other. Comparing the exact bytes, or
     refusing a name that is not valid UTF-8, is left to a later change.
+
+## Implementation note 2026-12-14 — the landing pull request reads the code limits record (S7)
+
+**What was built.** Decision 5 item 2's landing half: the orchestrator's
+landing pull request helper (`plugins/orchestrator/scripts/land-prepare.mjs`,
+`lib/land-prepare-plan.mjs`) reads the archived child's `code_limits` record
+beside the critique outcome's `deferred_at_cap`, through the engineer's own
+reader (`state.mjs code-limits --format json`, reply version 1), and the pull
+request body carries both lists, each under its own heading, one line per
+entry in the commit body's form, the critique cap's section first. Each
+section is reconciled once in the body the helper opens, is given or reuses,
+and judged carried on its own; a body missing either list gets no merge
+command. ADR-0063 D3a states the rule (amendment of 2026-12-14).
+
+**Unknown, never none.** A child whose frontmatter names no `code_limits`
+record has none, and the engineer is not asked. One that names it is read
+whatever the installed engineer's source says: an engineer too old to know
+the command (it exits 2), a reader that fails or replies in a form or version
+the helper does not know, and a record the reader cannot decode
+(later-version, unreadable, or `absent`, which contradicts the frontmatter)
+are unknown, refuse `--execute` before any write and withhold the merge
+commands.
+
+**The owner's decisions on plan v2 (2026-12-14).**
+
+- O1 = A: the helper keeps its own fence scanner for the body. It differs from
+  the Phase 7 driver's CommonMark reading only for a heading line held inside
+  an indented or nested code block of the body (read as a section and
+  replaced) or an unclosed fence; a test pins that behaviour. Stated limit.
+- O2 = A: every archived copy of the child is read, and copies whose limits
+  read differently refuse (`child-ambiguous`) rather than land with the first
+  copy's.
+
+**Also from the plan's review.** A split's default body is reconciled before
+it is judged against the body size rule; an open pull request whose body gh
+does not give as text is never rewritten from nothing
+(`pr-body-unreadable`, unless the owner passes `--body-file`); the text
+report's headline says when the limits withhold the merge of a ready pull
+request.
+
+**Release order.** An orchestrator release without this slice, beside an
+engineer with S6, neither reads the code limits record nor checks the refine
+cap's section: a single-commit default body that passes the body rules keeps
+the section Phase 7 wrote, but one those rules refuse (it falls back to a
+line of its own), a body the owner gives or edits, or one built from several
+commits, can lose or misstate it, and the merge commands are printed all the same. Install
+this orchestrator release on both hosts before a release that writes refine
+limits (S8, S10). A child with no `code_limits` record lands as before, with
+any engineer.
+
+**Known limits.**
+
+- A pull request opened by hand carries the lists only when its author copies
+  the commit body (Decision 5, item 2).
+- GitHub has no compare-and-swap on a body: an owner edit landing between the
+  helper's read and its edit is overwritten (ADR-0072, unchanged).
+- O1's difference from the Phase 7 driver's Markdown reading, above.
+- From the code review (run review-20261214T131256Z-4c0cec), rare cases
+  left as they are, most of them shared with the critique cap's section:
+  an archived file of the same workflow id that claims another parent or
+  subtask is not read as a copy; the records are read once, before the CI
+  wait, though an archived child's record does not change after its close;
+  a blank line, or a line of the owner's own (one in a critique finding's
+  form included, refine-verify run 7ed13c), that an owner puts between two
+  entries ends the section there, so the entries after it stay as prose and
+  are appended again; an existing
+  refine section whose record is gone stays where it is, so a critique
+  section added later follows it; a dry run does not read the pull request
+  again after its CI look; and a critique limit holding a lone surrogate
+  keeps an edit from settling (`unsettled`).
+- From the critique (run review-20261214T132235Z-640fc6): a section inside an
+  HTML comment of the body, or after an unclosed one, reads as carried,
+  though a Markdown renderer hides it. The scanner reads fences only (O1).
+- From the refine's verification (run refine-verify-20261214T133430Z-335c55):
+  the helper checks each entry's shape, origin and one-line fields, and
+  trusts the engineer's reader, which decoded the record, for the rest of
+  its rules: the text the known limits fields refuse (a discovery label, a
+  comment delimiter), a finding key listed twice for one source, and the
+  record's size bound. Only a reader that answers `ok` for a record it
+  should refuse reaches the body with such an entry.
+- From critique round 2 (run review-20261214T134432Z-0feeb9, C2-F1, a MAJOR
+  deferred as a known limit): an archived copy of the child whose
+  frontmatter has no closing delimiter is not one of the copies the owner
+  lookup (`ownerDispatch`) returns, so the comparison never reads it, and
+  the pull request opens on the other copy's limits. Only a hand-damaged
+  archive reaches it (the engineer writes its archive whole), and the lookup
+  skips such a file for every caller, the critique cap's source included.
+- Outside this slice (refine-verify run 7ed13c): Phase 7's own section scan
+  in the engineer's commit body still takes an owner's finding-shaped line
+  after the refine cap's section as one of its lines; the landing helper's
+  matcher per source does not reach that earlier path.

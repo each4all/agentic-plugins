@@ -2376,3 +2376,17 @@ driver cannot tell it is not the workflow's.
 **What changed.** The list of `blocked` reasons in the `/engineer:commit`
 paragraph gained `ambiguous-trailer`: report it and stop, as for every
 other reason; the owner checks that commit and recovers or closes by hand.
+
+## Amendment 2026-12-14 — the refine cap's section in the landing pull request (ADR-0073)
+
+**Why.** ADR-0073 Decision 5, item 2 has the landing pull request helper read
+the engineer's code limits record as it reads the critique outcome's
+`deferred_at_cap`. Slice S7 of the implementing macro built it, and D3a said
+`land-prepare` reconciles "that one section".
+
+**What changed.** D3a names the second source: the limits a refine run left,
+read only through the engineer's `state.mjs code-limits`, under their own
+heading after the critique cap's section, each section reconciled once. A
+record either reader cannot read, an engineer too old to know the command
+included, refuses `--execute` before any write; a body that does not carry
+either recorded list gets no merge command.

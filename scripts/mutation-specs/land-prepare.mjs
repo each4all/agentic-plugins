@@ -10,7 +10,9 @@
 // recorded, an inherited GIT_DIR that leads the scratch rebase to the checkout,
 // a lineage that forgets its earlier pairs, a push to another repository than
 // the one read, a Release-As line in a pull request body, a pull request body
-// that loses or doubles the known limits deferred at the critique cap.
+// that loses or doubles the known limits deferred at the critique cap or the
+// refine cap, an older engineer's unreadable record read as none, a second
+// copy of the child left unread.
 
 const T_PLAN = 'tests/orchestrator/test-land-prepare-plan.mjs';
 const T_CLI = 'tests/orchestrator/test-land-prepare.mjs';
@@ -101,15 +103,15 @@ export const MUTATIONS = [
   },
   {
     id: 'L14', file: CLI, tests: [T_CLI],
-    from: "      if (execute) refuse('limits-unknown',",
-    to: "      if (false) refuse('limits-unknown',",
+    from: "      if (execute) refuse('limits-unknown', `the known limits engineer workflow ${child}'s critique deferred",
+    to: "      if (false) refuse('limits-unknown', `the known limits engineer workflow ${child}'s critique deferred",
     why: 'a critique outcome the helper cannot read lets the pull request open without the known limits deferred at the cap (ADR-0072 Decision 2, item 3)',
   },
   {
     id: 'L15', file: LIB, tests: [T_PLAN, T_CLI],
-    from: "    if (line !== DEFERRED_LIMITS_HEADING) {",
+    from: "    if (!headings.includes(line)) {",
     to: "    if (true) {",
-    why: 'a body that already holds the known limits section (the commit body, an earlier run, an owner edit) gets a second one (ADR-0072 Decision 2, item 3)',
+    why: 'a body that already holds a known limits section (the commit body, an earlier run, an owner edit) gets a second one (ADR-0072 Decision 2, item 3; ADR-0073 Decision 5, item 2)',
   },
   {
     id: 'L16', file: CLI, tests: [T_CLI],
@@ -131,8 +133,34 @@ export const MUTATIONS = [
   },
   {
     id: 'L19', file: CLI, tests: [T_CLI],
-    from: "  const limitsWithheld = limits.state === 'unknown' || report.deferred_limits.carried === false;",
+    from: "  const limitsWithheld = limitsUnknown.length > 0 || report.deferred_limits.carried === false || report.refine_limits.carried === false;",
     to: "  const limitsWithheld = false;",
     why: 'a ready pull request whose body does not carry the known limits as recorded, or whose limits cannot be read, still gets merge commands, so a merge publishes it without them (critique round 1, C1-F1; refine-verify)',
+  },
+  // ADR-0073 Decision 5, item 2 (S7) — the refine cap's limits, read from the
+  // engineer's code limits record.
+  {
+    id: 'L20', file: CLI, tests: [T_CLI],
+    from: "      if (execute) refuse('limits-unknown', `the known limits engineer workflow ${child}'s refine run",
+    to: "      if (false) refuse('limits-unknown', `the known limits engineer workflow ${child}'s refine run",
+    why: 'a code limits record the helper cannot read lets the pull request open without the limits the refine run left (ADR-0073 Decision 5, item 2)',
+  },
+  {
+    id: 'L21', file: CLI, tests: [T_CLI],
+    from: "  if (!r.ok) {\n    return { state: 'unknown', limits: [], reason: r.code === 2",
+    to: "  if (!r.ok) {\n    return { state: 'none', limits: [], reason: r.code === 2",
+    why: 'an installed engineer too old to read the code limits record reads as no limits, so the pull request lands without them (S7: unknown, never none)',
+  },
+  {
+    id: 'L22', file: CLI, tests: [T_CLI],
+    from: " || report.deferred_limits.carried === false || report.refine_limits.carried === false;",
+    to: " || report.deferred_limits.carried === false;",
+    why: "a ready pull request whose body lost only the refine cap's section still gets merge commands, so a merge publishes it without those limits (S7 plan v2, peer)",
+  },
+  {
+    id: 'L23', file: CLI, tests: [T_CLI],
+    from: "      if (reads.some((r) => !same(r, reads[0]))) {",
+    to: "      if (false) {",
+    why: 'a second archived copy of the child holding limits the first does not is never read, so the pull request lands without them (S7 owner decision O2)',
   },
 ];
