@@ -196,7 +196,8 @@
       { "id": "phase-3-verify", "verb": "critique", "next": ["phase-4-implement"], "gate": "plan-approval" },
       { "id": "phase-4-implement", "verb": "compose", "next": ["phase-5-review"], "gate": "none" },
       { "id": "phase-5-review", "verb": "critique", "next": ["phase-6-resolve", "end"], "gate": "none" },
-      { "id": "phase-6-resolve", "verb": "refine", "next": ["end"], "gate": "none" }
+      { "id": "phase-6-resolve", "verb": "refine", "next": ["end"], "gate": "none" },
+      { "id": "phase-8-refine-cap-hold", "verb": "refine", "next": [], "gate": "owner-approval" }
     ],
     "end": "commit"
   }
