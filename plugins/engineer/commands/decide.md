@@ -975,14 +975,17 @@ count with the owner's grants, `state.mjs critique-cap-check` prints it):
   with its one-line `limit` in `critique-findings.json`, and the same finding
   ids under `### Known limits (deferred)` in the note; for a document,
   `critique-close` at the cap has already deferred them in the review ledger
-  (carried, ambiguous and left-open ones included). The critique then ends as
+  (carried, ambiguous and left-open ones included, a reopened known limit
+  excepted). The critique then ends as
   a clean one does, with `commit` (through a verify request whose `on_pass`
   is `commit` when the repository declares the whole suite);
 - a CRITICAL, a recurring finding (one a refine already addressed: mark it
-  `recurring`), one a peer contested (`conflict`) and one a persona veto gate
-  raised (`veto`) are never deferred: with any of them open the critique ends
-  on the owner gate `critique-cap`, whose exits stay the owner's
-  (`--grant-critique-rounds`, or acceptance as known limits).
+  `recurring`), one a peer contested (`conflict`), one a persona veto gate
+  raised (`veto`) and, for a document, a refine-cap known limit this
+  critique reopened (`limits_reopened` of `critique-close`) are never
+  deferred: with any of them open the critique ends on the owner gate
+  `critique-cap`, whose exits stay the owner's (`--grant-critique-rounds`,
+  or acceptance as known limits).
 
 The check reads the same findings the last write does, and judges them on the
 outcome the last write will record for the attempt this block settles (a
@@ -1430,10 +1433,10 @@ if [ 'decide' = critique ] && [ -z "$OWNER_GATE" ] && [ "$VERDICT" != conflict ]
     set -- "$@" --settled-attempt-key "$TEXT_DIR" --settled-attempt-type "$ATTEMPT_TYPE" --no-run-reason "$NO_RUN_REASON"
   fi
   node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" critique-cap-check \
-    --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" "$@" \
+    --workflow-path "$ACTIVE" --repo-root "$REPO_ROOT" --host "${AGENTIC_HOST:-claude}" "$@" \
     --next-step-confidence "$CONFIDENCE" --findings-file "$CAP_FINDINGS" \
     --settled-run-id "$RUN_ID" > /dev/null \
-    || { echo "✗ The last write would refuse this critique's next step at the critique cap, for the reason above; nothing was written. Defer every open MAJOR as a known limit (state deferred with its limit in critique-findings.json, and under ### Known limits (deferred) in note.md) and end with commit, or, when a CRITICAL, recurring, peer-contested or veto finding is open, set OWNER_GATE to critique-cap with the open findings under ### Critique cap reached in note.md, and run this block again. A review that vouches for nothing (the reason says so) takes no deferral: set OWNER_GATE to critique-cap, or dispatch the review again (for a document, after the critique-scope block, and closed with critique-close) and finalize the new run from a fresh TEXT_DIR." >&2; exit 1; }
+    || { echo "✗ The last write would refuse this critique's next step at the critique cap, for the reason above; nothing was written. Defer every open MAJOR as a known limit (state deferred with its limit in critique-findings.json, and under ### Known limits (deferred) in note.md) and end with commit, or, when a CRITICAL, recurring, peer-contested or veto finding, or for a document a refine-cap known limit this critique reopened, is open, set OWNER_GATE to critique-cap with the open findings under ### Critique cap reached in note.md, and run this block again. A review that vouches for nothing (the reason says so) takes no deferral: set OWNER_GATE to critique-cap, or dispatch the review again (for a document, after the critique-scope block, and closed with critique-close) and finalize the new run from a fresh TEXT_DIR. A known-limits-outstanding refusal (a document's refine-cap limit still shown or lapsed): run known-limits-reconcile first; under the run it stops for the owner, who reconciles the section interactively." >&2; exit 1; }
 fi
 # ADR-0072 groundwork — both checks passed: the findings file, at the digest
 # read above (a file changed since is refused), is staged for finish-verb, and

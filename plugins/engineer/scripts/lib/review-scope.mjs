@@ -43,14 +43,23 @@
 // references disagree are never deferred, and the result names each refusal.
 //   refines      one attempt per closed generation (R<generation>): the
 //                findings it targeted and the tree it left
+//   limit_decisions
+//                ADR-0073 Decision 5 item 1 (amendment of 2026-12-13): each
+//                refine-cap resolution's decision, recorded before the
+//                document's Known limits section is written and applied only
+//                while the critique it was made on stands; a finding it
+//                deferred carries `deferred_by: 'refine-cap'` and
+//                `known_limit`, its entry, which is active only while the
+//                finding is deferred with the reason the decision wrote
 //
 // The pure functions take and return plain values; nothing here writes.
 
 import { execFileSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 
 import { analyzeDocument } from './known-limits.mjs';
+import { isAttemptId } from './refine-runs.mjs';
 import { scrubGitSelectors } from './peer-snapshot.mjs';
 
 export const REVIEW_LEDGER_SCHEMA = 'review-ledger-1';
@@ -84,7 +93,12 @@ const STATE_PATH_RE = /^(?:\.agentic-plugins\/state\/|\.claude\/agentic-[^/]*\/)
 export const CRITIQUE_RUN_MARKER = '<!-- agentic: critique run -->';
 const CRITIQUE_RESUME_RE = /^### Phase 0: Resume into critique[ \t]*$/;
 
-export class ReviewScopeError extends Error {}
+export class ReviewScopeError extends Error {
+  constructor(message, reason = undefined) {
+    super(message);
+    if (reason !== undefined) this.reason = reason;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // git, read-only
@@ -676,12 +690,520 @@ export function validateLedger(ledger, workflowId) {
       || (x.defer_reason !== undefined && typeof x.defer_reason !== 'string')
       || (x.veto !== undefined && typeof x.veto !== 'boolean') || (x.conflict !== undefined && typeof x.conflict !== 'boolean')
       || (x.deferred_at_cap !== undefined && x.deferred_at_cap !== true)
+      || (x.deferred_by !== undefined && x.deferred_by !== 'refine-cap')
+      || (x.known_limit !== undefined && !isKnownLimit(x.known_limit))
       || !x.history.every((h) => isObject(h) && Number.isInteger(h.generation) && typeof h.verdict === 'string')) throw bad(`findings[${i}] is malformed`);
   });
   ledger.refines.forEach((r, i) => {
     if (!isObject(r) || typeof r.attempt !== 'string' || !isList(r.targets) || typeof r.tree_after !== 'string') throw bad(`refines[${i}] is malformed`);
   });
+  if (ledger.limit_decisions !== undefined) {
+    if (!Array.isArray(ledger.limit_decisions) || ledger.limit_decisions.length > LIMIT_DECISIONS_MAX) throw bad('limit_decisions is not a list within its bound');
+    const seen = new Set();
+    ledger.limit_decisions.forEach((d, i) => {
+      if (!isLimitDecision(d) || seen.has(d.id)) throw bad(`limit_decisions[${i}] is malformed`);
+      seen.add(d.id);
+    });
+  }
   return ledger;
+}
+
+// ---------------------------------------------------------------------------
+// ADR-0073 Decision 5 item 1 (amendment of 2026-12-13) — the refine-cap
+// resolution, the ledger's third deferral writer, and its decisions.
+
+// The most decisions a ledger keeps: the oldest settled ones go first, a
+// pending one never.
+export const LIMIT_DECISIONS_MAX = 32;
+const LIMIT_DECISION_ID_RE = /^ld-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$/;
+const K_ID_RE = /^K-[1-9][0-9]{0,5}$/;
+const SHA256_RE = /^[0-9a-f]{64}$/;
+const RUN_ID_RE = /^rr-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$/;
+const KL_OP_ID_RE = /^kl-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$/;
+const EXIT_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const ISO_RE = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
+const LIMIT_STATEMENT_MAX = 1000;
+// A known limit holds one line of at most 2000 characters (the critique
+// outcome's rule, lib/critique-outcome.mjs).
+const LIMIT_REASON_MAX = 2000;
+
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const hasOnly = (v, keys) => Object.keys(v).every((k) => keys.includes(k));
+const sha256 = (text) => createHash('sha256').update(String(text), 'utf8').digest('hex');
+const ledgerKey = (ledgerId, finding) => `ledger:${ledgerId}:${finding}`;
+
+function isKnownLimit(k) {
+  return isPlainObject(k) && hasOnly(k, ['decision', 'generation', 'id', 'path', 'key', 'reason_sha256', 'statement_sha256'])
+    && LIMIT_DECISION_ID_RE.test(k.decision ?? '') && Number.isInteger(k.generation) && k.generation >= 1 && K_ID_RE.test(k.id ?? '')
+    && typeof k.path === 'string' && k.path !== '' && typeof k.key === 'string' && k.key.startsWith('ledger:')
+    && SHA256_RE.test(k.reason_sha256 ?? '') && SHA256_RE.test(k.statement_sha256 ?? '');
+}
+
+function isLimitDecision(d) {
+  if (!isPlainObject(d) || !hasOnly(d, ['id', 'kind', 'state', 'ledger_generation', 'run', 'exit', 'evidence_attempt', 'pass', 'path', 'items', 'kl_op', 'recorded_at', 'settled_at'])) return false;
+  if (!LIMIT_DECISION_ID_RE.test(d.id ?? '') || !['defer', 'remove'].includes(d.kind) || !['pending', 'applied', 'withdrawn'].includes(d.state)) return false;
+  if (!Number.isInteger(d.ledger_generation) || d.ledger_generation < 1 || typeof d.path !== 'string' || d.path === '') return false;
+  if (!(d.kl_op === null || KL_OP_ID_RE.test(d.kl_op ?? ''))) return false;
+  if (!ISO_RE.test(d.recorded_at ?? '') || (d.settled_at !== undefined && !ISO_RE.test(d.settled_at))) return false;
+  if (!Array.isArray(d.items) || d.items.length === 0) return false;
+  if (d.kind === 'defer') {
+    if (!RUN_ID_RE.test(d.run ?? '') || !EXIT_RE.test(d.exit ?? '') || !isAttemptId(d.evidence_attempt)) return false;
+    if (!(d.pass === null || (Number.isInteger(d.pass) && d.pass >= 1))) return false;
+    return d.items.every((it) => isPlainObject(it) && hasOnly(it, ['finding', 'key', 'severity', 'statement'])
+      && FINDING_ID_RE.test(it.finding ?? '') && typeof it.key === 'string' && it.key.startsWith('ledger:')
+      && it.severity === 'MAJOR' && typeof it.statement === 'string' && it.statement.length <= LIMIT_STATEMENT_MAX);
+  }
+  if (d.run !== undefined || d.exit !== undefined || d.evidence_attempt !== undefined || d.pass !== undefined) return false;
+  return d.items.every((it) => isPlainObject(it) && hasOnly(it, ['finding', 'key', 'k_id'])
+    && FINDING_ID_RE.test(it.finding ?? '') && typeof it.key === 'string' && it.key.startsWith('ledger:') && K_ID_RE.test(it.k_id ?? ''));
+}
+
+/**
+ * Whether a finding is an active refine-cap limit: deferred, by the refine
+ * cap, in the generation its decision was bound to (`known_limit.generation`,
+ * the deferral writer's identity) and with the reason its decision wrote. An
+ * older close deletes only `defer_reason`, `deferred_in` and
+ * `deferred_at_cap` when it reopens, resolves or defers a finding again, so
+ * the provenance it leaves behind is never read as active: the disposition,
+ * the generation or the reason's digest no longer agrees. A critique's own
+ * deferral names its own generation, so one that copies the limit's reason
+ * word for word is still the critique's.
+ */
+export function activeLimit(f) {
+  return f !== null && typeof f === 'object' && f.disposition === 'deferred' && f.deferred_by === 'refine-cap'
+    && isKnownLimit(f.known_limit) && f.deferred_in === f.known_limit.generation
+    && typeof f.defer_reason === 'string' && f.known_limit.reason_sha256 === sha256(f.defer_reason);
+}
+
+// The refine-cap exits that write known limits: (a) after the final pass and
+// (b) close with limits (ADR-0073 Decision 3); exit (c) writes none.
+export const LIMIT_EXITS = Object.freeze(['a', 'b']);
+
+/**
+ * Whether a decision's evidence holds against the workflow's refine-run
+ * record as it stands (`runs`, lib/refine-runs.mjs decodeRefineRuns's
+ * result): null when it does, else why not. The run is the record's last
+ * one, not ended `incomplete`; the exit writes limits; the pass is the run's
+ * latest settled pass and the evidence attempt that pass's (exit (a) only
+ * after a settled final pass). With no pass, the run has settled none, and
+ * the evidence is the critique that fed it: the last of `critiques` (the
+ * workflow's critique attempts that closed with a completed synthesis, `{ id,
+ * began, completed }` in their record's order, null when that record cannot
+ * be read) whose synthesis completed last by the time the run started,
+ * whether or not its record names when it began (verify #4). A pass
+ * still open, a batch's rollback in progress included, leaves the text
+ * between reviews (`pass-open`). A rollback since the latest settled pass
+ * that kept an edit no synthesis reviewed on one of `paths` (the decision's
+ * documents) leaves the evidence about another text (`unreviewed-edits`). An
+ * unreadable record holds nothing (`runs-unreadable`, `critiques-unreadable`).
+ * ADR-0073 Decision 5 item 1 (amendment of 2026-12-13).
+ */
+export function limitEvidenceProblem(runs, { run, exit, pass = null, evidenceAttempt, critiques, paths = [] }) {
+  if (runs === undefined || runs === null || (runs.state !== 'ok' && runs.state !== 'absent')) return 'runs-unreadable';
+  const list = runs.state === 'ok' ? runs.doc.runs : [];
+  const found = list.find((r) => r.id === run);
+  if (found === undefined) return 'no-such-run';
+  if (list.at(-1) !== found) return 'superseded-run';
+  if (found.state === 'incomplete') return 'run-incomplete';
+  if (!LIMIT_EXITS.includes(exit)) return 'bad-exit';
+  if (found.passes.some((p) => p.state === 'open')) return 'pass-open';
+  const latest = found.passes.filter((p) => p.state === 'settled').at(-1);
+  const since = latest === undefined ? found.passes : found.passes.slice(found.passes.indexOf(latest) + 1);
+  if (since.some((p) => p.state === 'rolled-back' && (p.batch?.rollback?.kept_unreviewed ?? []).some((x) => paths.includes(x)))) return 'unreviewed-edits';
+  if (pass === null) {
+    if (latest !== undefined) return 'superseded-pass';
+    if (exit === 'a') return 'bad-exit';
+    if (!Array.isArray(critiques)) return 'critiques-unreadable';
+    // The one completed last, whatever order the record lists them in (#4).
+    const fed = critiques.filter((c) => typeof c?.completed === 'string' && Date.parse(c.completed) <= Date.parse(found.started_at))
+      .reduce((best, c) => (best === undefined || Date.parse(c.completed) >= Date.parse(best.completed) ? c : best), undefined);
+    return fed !== undefined && fed.id === evidenceAttempt ? null : 'evidence-mismatch';
+  }
+  const named = found.passes.find((p) => p.state === 'settled' && p.number === pass);
+  if (named === undefined) return 'no-such-pass';
+  if (named !== latest) return 'superseded-pass';
+  if (named.attempt.id !== evidenceAttempt) return 'evidence-mismatch';
+  if (exit === 'a' && named.final !== true) return 'bad-exit';
+  return null;
+}
+
+const refusal = (message, reason) => new ReviewScopeError(message, reason);
+
+// Whether a finding of `findingIds` was raised by a critique that closed
+// after the run `run` started (M5): the run's evidence never judged it, so
+// it authorizes no deferral of it. Null when none was, else the reason.
+function findingAfterRunProblem(ledger, runs, run, findingIds) {
+  const found = runs?.state === 'ok' ? runs.doc.runs.find((r) => r.id === run) : undefined;
+  if (found === undefined) return null;
+  const started = Date.parse(found.started_at);
+  const byId = new Map(ledger.findings.map((f) => [f.id, f]));
+  const late = findingIds.some((fid) => {
+    const gen = ledger.generations.find((g) => g.id === byId.get(fid)?.generation);
+    return gen !== undefined && !(typeof gen.closed_at === 'string' && Date.parse(gen.closed_at) <= started);
+  });
+  return late ? 'finding-after-run' : null;
+}
+
+// The decision's binding to the review it was made on: the last closed
+// critique of this ledger, with none opened or run since. Null when it
+// stands, else the reason.
+function bindingProblem(ledger, generation, entries) {
+  const last = closedGenerations(ledger).at(-1);
+  if (last === undefined || last.id !== generation) return 'stale-generation';
+  if (unclosedCritique(ledger)) return 'unclosed-critique';
+  if (unrecordedCritique(ledger, entries, 0)) return 'unrecorded-critique';
+  return null;
+}
+
+function compactTime(nowIso) {
+  return nowIso.replace(/[-:]/g, '').replace(/\.\d+/, '');
+}
+
+// Keep the list within its bound: the oldest settled decisions go first.
+function pruneDecisions(list) {
+  while (list.length > LIMIT_DECISIONS_MAX) {
+    const i = list.findIndex((d) => d.state !== 'pending');
+    if (i < 0) throw new ReviewScopeError(`the review ledger holds ${LIMIT_DECISIONS_MAX} pending limit decisions`, 'decisions-full');
+    list.splice(i, 1);
+  }
+}
+
+/**
+ * Record a pending refine-cap decision before the document's Known limits
+ * section is written. `proposal`: `{ generation, run, exit, evidenceAttempt,
+ * pass, items: [{ finding, path, severity, accepted?, statement }], entries }`,
+ * `generation` the critique the resolution judged (the last closed one),
+ * `pass` the refine run's settled pass its evidence is (null with none, the
+ * evidence then the critique's attempt), `entries` the critique runs the
+ * workflow's notes count, `runs` the workflow's refine-run record
+ * (decodeRefineRuns's result), against which the evidence is checked
+ * (limitEvidenceProblem). Refused whole, the ledger unchanged, when the
+ * binding or the evidence does not hold or any item is refused; each item is classified in
+ * this order: an accepted entry is the gate's (`unchanged: accepted`), an
+ * entry below MAJOR (`minor`) or a finding below MAJOR (`not-major`) is no
+ * deferral, a finding already deferred stays as it is (`already-deferred`);
+ * then a CRITICAL, recurred, veto or conflict finding refuses (`protected`),
+ * a resolved or unknown one refuses, one named twice or for two paths
+ * refuses (`one-limit-per-finding`), and an open or left-open MAJOR is
+ * deferred. The same proposal again returns its pending decision; another
+ * withdraws the pending one it replaces.
+ */
+export function proposeLimitDecision(ledger, proposal, now, hex = randomBytes(3).toString('hex')) {
+  const { generation, run, exit, evidenceAttempt, pass = null, items, entries = 0, runs, critiques } = proposal ?? {};
+  const problem = bindingProblem(ledger, generation, entries);
+  if (problem !== null) throw refusal(`the decision is bound to critique generation ${generation}, which is not this ledger's last closed critique with nothing opened or run since (${problem})`, problem);
+  if (!RUN_ID_RE.test(run ?? '')) throw refusal(`run ${JSON.stringify(run)} is not a refine-run id`, 'bad-proposal');
+  if (!EXIT_RE.test(exit ?? '')) throw refusal(`exit ${JSON.stringify(exit)} is not an exit name`, 'bad-proposal');
+  if (!isAttemptId(evidenceAttempt)) throw refusal(`evidence attempt ${JSON.stringify(evidenceAttempt)} is not an attempt id`, 'bad-proposal');
+  if (!(pass === null || (Number.isInteger(pass) && pass >= 1))) throw refusal(`pass ${JSON.stringify(pass)} is neither null nor a pass number`, 'bad-proposal');
+  const evidence = limitEvidenceProblem(runs, {
+    run, exit, pass, evidenceAttempt, critiques, paths: Array.isArray(items) ? items.map((it) => it?.path).filter((x) => typeof x === 'string') : [],
+  });
+  if (evidence !== null) {
+    throw refusal(`the evidence (run ${run}, exit ${exit}, pass ${pass}, attempt ${evidenceAttempt}) does not hold against the workflow's refine-run record: ${evidence}`, evidence);
+  }
+  if (!Array.isArray(items) || items.length === 0) throw refusal('the proposal lists no items', 'bad-proposal');
+  const byId = new Map(ledger.findings.map((f) => [f.id, f]));
+  const recurred = new Set(recurredFindings(ledger));
+  const seen = new Map();
+  const classification = [];
+  const deferItems = [];
+  let path = null;
+  items.forEach((it, i) => {
+    if (!isPlainObject(it) || !FINDING_ID_RE.test(it.finding ?? '') || typeof it.path !== 'string' || it.path === ''
+      || !SEVERITIES.includes(it.severity) || (it.accepted !== undefined && typeof it.accepted !== 'boolean')
+      || typeof it.statement !== 'string' || it.statement.trim() === '' || it.statement.length > LIMIT_STATEMENT_MAX || /[\r\n]/.test(it.statement)) {
+      throw refusal(`items[${i}] is not {"finding", "path", "severity", "statement"} (one line, at most ${LIMIT_STATEMENT_MAX} characters)`, 'bad-proposal');
+    }
+    const prior = seen.get(it.finding);
+    if (prior !== undefined) throw refusal(`${it.finding} is named twice${prior !== it.path ? `, for ${prior} and ${it.path}` : ''}: one limit per finding`, 'one-limit-per-finding');
+    seen.set(it.finding, it.path);
+    const f = byId.get(it.finding);
+    const out = (outcome, reason) => classification.push({ finding: it.finding, path: it.path, outcome, reason });
+    if (it.accepted === true) return out('unchanged', 'accepted');
+    if (it.severity !== 'MAJOR' && it.severity !== 'CRITICAL') return out('unchanged', 'minor');
+    if (f !== undefined && f.severity !== 'MAJOR' && f.severity !== 'CRITICAL') return out('unchanged', 'not-major');
+    if (f !== undefined && f.disposition === 'deferred') return out('unchanged', 'already-deferred');
+    if (f === undefined) throw refusal(`${it.finding} is not in the review ledger`, 'unknown');
+    if (f.severity === 'CRITICAL' || recurred.has(f.id) || f.veto === true || f.conflict === true) {
+      throw refusal(`${it.finding} is protected (a CRITICAL, recurred, veto or conflict finding): only an owner gate's accepted entry makes it a limit`, 'protected');
+    }
+    if (f.disposition === 'resolved') throw refusal(`${it.finding} is resolved: there is no limit to defer`, 'resolved');
+    if (reopenedIn(f, generation)) {
+      throw refusal(`${it.finding} is a refine-cap limit the critique of generation ${generation} reopened: a later critique judges it before it is deferred again`, 'reopened');
+    }
+    if (it.severity !== 'MAJOR') throw refusal(`${it.finding} is MAJOR in the ledger, its entry ${it.severity}: a deferral keeps the finding's severity`, 'bad-proposal');
+    if (path !== null && path !== it.path) throw refusal(`a decision defers limits of one document: ${path} and ${it.path}`, 'one-path-per-decision');
+    path = it.path;
+    out('defer', null);
+    deferItems.push({ finding: it.finding, key: ledgerKey(ledger.ledger_id, it.finding), severity: 'MAJOR', statement: it.statement.trim() });
+  });
+  if (deferItems.length === 0) return { ledger: structuredClone(ledger), decision: null, classification };
+  const late = findingAfterRunProblem(ledger, runs, run, deferItems.map((it) => it.finding));
+  if (late !== null) throw refusal(`a finding to defer was raised by a critique that closed after run ${run} started: its evidence never judged it`, late);
+  const next = structuredClone(ledger);
+  const list = next.limit_decisions ?? [];
+  const binding = { kind: 'defer', ledger_generation: generation, run, exit, evidence_attempt: evidenceAttempt, pass, path, items: deferItems };
+  const same = list.find((d) => d.state === 'pending' && d.kind === 'defer'
+    && JSON.stringify({ kind: d.kind, ledger_generation: d.ledger_generation, run: d.run, exit: d.exit, evidence_attempt: d.evidence_attempt, pass: d.pass, path: d.path, items: d.items }) === JSON.stringify(binding));
+  if (same !== undefined) return { ledger: next, decision: structuredClone(same), classification, already: true };
+  for (const d of list) {
+    if (d.state === 'pending' && d.kind === 'defer') {
+      d.state = 'withdrawn';
+      d.settled_at = now;
+    }
+  }
+  const decision = { id: `ld-${compactTime(now)}-${hex}`, ...binding, state: 'pending', kl_op: null, recorded_at: now };
+  if (list.some((d) => d.id === decision.id)) throw refusal(`decision id ${decision.id} is taken`, 'bad-proposal');
+  list.push(decision);
+  pruneDecisions(list);
+  next.limit_decisions = list;
+  return { ledger: next, decision: structuredClone(decision), classification };
+}
+
+// Whether the critique of `generation` reopened `f`'s refine-cap limit
+// (C1-F10): protected from a deferral bound to that critique.
+function reopenedIn(f, generation) {
+  return f.history.some((h) => h.generation === generation && h.limit === 'reopened');
+}
+
+// One line of the reason, the ids first, cut at its tail.
+function limitReason(decision, item, kId) {
+  const line = `Known limit ${kId} (${decision.path}), refine-cap exit ${decision.exit}, decision ${decision.id}, run ${decision.run}: ${item.statement}`
+    .replace(/[\x00-\x1f\x7f]+/g, ' ');
+  return line.length <= LIMIT_REASON_MAX ? line : `${line.slice(0, LIMIT_REASON_MAX - 1)}…`;
+}
+
+/**
+ * Whether the pending defer decision `decision` still stands in `ledger`:
+ * null when it does, else why not. It stands while the review it was made on
+ * does (the same last closed critique, none opened or run since: `entries`,
+ * the critique runs the notes count), each item is still an open or
+ * left-open MAJOR no gate protects, and its evidence holds against the
+ * refine-run record (`runs`, limitEvidenceProblem).
+ */
+export function limitDecisionProblem(ledger, decision, { entries = 0, runs, critiques } = {}) {
+  const binding = bindingProblem(ledger, decision.ledger_generation, entries);
+  if (binding !== null) return binding;
+  const byId = new Map(ledger.findings.map((f) => [f.id, f]));
+  if (decision.items.some((it) => byId.get(it.finding) !== undefined && reopenedIn(byId.get(it.finding), decision.ledger_generation))) return 'reopened';
+  const recurred = new Set(recurredFindings(ledger));
+  const eligible = (f) => f !== undefined && (f.disposition === 'open' || f.disposition === 'left-open') && f.severity === 'MAJOR'
+    && !recurred.has(f.id) && f.veto !== true && f.conflict !== true;
+  if (!decision.items.every((it) => eligible(byId.get(it.finding)))) return 'finding-changed';
+  return limitEvidenceProblem(runs, { run: decision.run, exit: decision.exit, pass: decision.pass, evidenceAttempt: decision.evidence_attempt, critiques, paths: [decision.path] })
+    ?? findingAfterRunProblem(ledger, runs, decision.run, decision.items.map((it) => it.finding));
+}
+
+/**
+ * Apply the pending decision `decisionId` once its section is written:
+ * `assigned`, the `{ key, id }` pairs the applied Known limits write bound,
+ * `klOp` that write's operation id, `entries` the critique runs the notes
+ * count, `runs` the refine-run record (decodeRefineRuns's result). While the
+ * decision stands (limitDecisionProblem), each item is deferred with its
+ * severity kept, its reason naming the K-id, path, exit, decision and run,
+ * and its provenance (`known_limit`, with the generation its deferral is
+ * written in); otherwise the decision is withdrawn and nothing else changes.
+ * An applied decision is `already` only for its own write while every item
+ * is still the active limit it wrote; otherwise it is refused (`superseded`).
+ * A decision this ledger does not hold (it was replaced), a withdrawn one, a
+ * key the write did not assign, or a refine-run record that cannot be read
+ * is refused, the ledger unchanged.
+ */
+export function applyLimitDecision(ledger, decisionId, { assigned, klOp, entries = 0, runs, critiques }, now) {
+  const next = structuredClone(ledger);
+  const decision = (next.limit_decisions ?? []).find((d) => d.id === decisionId && d.kind === 'defer');
+  if (decision === undefined) throw refusal(`decision ${decisionId} is not in this review ledger (replaced since it was proposed?)`, 'unknown-decision');
+  const ids = new Map((Array.isArray(assigned) ? assigned : []).map((a) => [a?.key, a?.id]));
+  const byId = new Map(next.findings.map((f) => [f.id, f]));
+  if (decision.state === 'applied') {
+    const carries = decision.kl_op === klOp && decision.items.every((it) => {
+      const f = byId.get(it.finding);
+      return activeLimit(f) && f.known_limit.decision === decision.id && f.known_limit.id === ids.get(it.key) && f.known_limit.key === it.key;
+    });
+    if (!carries) {
+      throw refusal(`decision ${decisionId} was applied with the write ${decision.kl_op}, and ${klOp === decision.kl_op ? 'its limits were reopened or resolved since' : `${klOp} is not that write`}: it applies nothing more`, 'superseded');
+    }
+    return { ledger: structuredClone(ledger), outcome: 'already', decision: structuredClone(decision), deferred: [] };
+  }
+  if (decision.state === 'withdrawn') throw refusal(`decision ${decisionId} was withdrawn: the review it was made on no longer stands`, 'withdrawn');
+  if (!KL_OP_ID_RE.test(klOp ?? '')) throw refusal(`${JSON.stringify(klOp)} is not a Known limits operation id`, 'bad-op');
+  for (const it of decision.items) {
+    if (!K_ID_RE.test(ids.get(it.key) ?? '')) throw refusal(`the write ${klOp} assigned no id to ${it.key}`, 'unassigned');
+  }
+  const problem = limitDecisionProblem(next, decision, { entries, runs, critiques });
+  if (problem === 'runs-unreadable' || problem === 'critiques-unreadable') {
+    throw refusal(`the workflow's ${problem === 'runs-unreadable' ? 'refine-run' : 'review attempt'} record cannot be read: the decision's evidence cannot be checked`, problem);
+  }
+  if (problem !== null) {
+    decision.state = 'withdrawn';
+    decision.settled_at = now;
+    return { ledger: next, outcome: 'withdrawn', reason: problem, decision: structuredClone(decision), deferred: [] };
+  }
+  const deferred = [];
+  for (const it of decision.items) {
+    const f = byId.get(it.finding);
+    const kId = ids.get(it.key);
+    f.disposition = 'deferred';
+    f.defer_reason = limitReason(decision, it, kId);
+    f.deferred_in = decision.ledger_generation;
+    delete f.deferred_at_cap;
+    f.deferred_by = 'refine-cap';
+    f.known_limit = {
+      decision: decision.id, generation: decision.ledger_generation, id: kId, path: decision.path, key: it.key,
+      reason_sha256: sha256(f.defer_reason), statement_sha256: sha256(it.statement),
+    };
+    f.history.push({ generation: decision.ledger_generation, verdict: 'not-judged', limit: 'deferred', decision: decision.id });
+    deferred.push({ finding: f.id, k_id: kId });
+  }
+  decision.state = 'applied';
+  decision.kl_op = klOp;
+  decision.settled_at = now;
+  return { ledger: next, outcome: 'applied', decision: structuredClone(decision), deferred };
+}
+
+// Whether the entry `kId` of document `path`, written under this ledger's
+// key `key` for finding `fid`, has nothing in the ledger that holds it: no
+// active limit carries it, and no pending defer decision may still write it.
+function limitEntryUnheld(ledger, path, key, kId, fid) {
+  const f = ledger.findings.find((x) => x.id === fid);
+  if (activeLimit(f) && f.known_limit.id === kId && f.known_limit.path === path && f.known_limit.key === key) return false;
+  return !(ledger.limit_decisions ?? []).some((d) => d.kind === 'defer' && d.state === 'pending' && d.path === path
+    && d.items.some((it) => it.key === key));
+}
+
+/**
+ * The entries of document `path` the ledger no longer holds, of those a
+ * refine-cap decision wrote (ADR-0073 Decision 5 item 1, amendment of
+ * 2026-12-13). `candidates`, `[{ key, k_id, decision }]`: each entry the
+ * section holds whose last Known limits write carried a refine-cap decision
+ * (its operation's `limit_decision`). One is removed when its key is this
+ * ledger's for a finding the ledger holds, the decision wrote that key (an
+ * item of it, or the deferral its finding's history records), and nothing
+ * holds it now: no active limit carries it (its finding reopened or
+ * resolved, by any reader version; its decision withdrawn) and no pending
+ * defer decision may still write it. `accepted` lists the section's
+ * accepted ids, never removed: an owner gate's entry is the owner's. Any
+ * other entry (a MINOR or already-deferred one the write listed beside the
+ * decided ones, a plain write's, another ledger's) is kept.
+ */
+export function limitRemovals(ledger, path, candidates, accepted = []) {
+  const prefix = `ledger:${ledger.ledger_id}:`;
+  const decisions = new Map((ledger.limit_decisions ?? []).map((d) => [d.id, d]));
+  const out = [];
+  for (const c of Array.isArray(candidates) ? candidates : []) {
+    const { key, k_id: kId, decision } = c ?? {};
+    if (typeof key !== 'string' || !key.startsWith(prefix) || !K_ID_RE.test(kId ?? '') || accepted.includes(kId)) continue;
+    const fid = key.slice(prefix.length);
+    if (!FINDING_ID_RE.test(fid)) continue;
+    const f = ledger.findings.find((x) => x.id === fid);
+    if (f === undefined) continue;
+    const d = decisions.get(decision);
+    const wrote = d !== undefined
+      ? d.kind === 'defer' && d.path === path && d.items.some((it) => it.key === key)
+      : f.history.some((h) => h.limit === 'deferred' && h.decision === decision);
+    if (!wrote || !limitEntryUnheld(ledger, path, key, kId, fid)) continue;
+    out.push({ finding: fid, key, k_id: kId });
+  }
+  return out;
+}
+
+/**
+ * Record a pending removal decision for `items` (limitRemovals) of `path`,
+ * bound to the last closed critique, for the Known limits write `klOp` about
+ * to be made: a replay of that write completes it only while the decision
+ * stands (limitRemovalStands). Refused, the ledger unchanged, while a
+ * critique is open or one ran that the ledger never closed (`entries`, the
+ * critique runs the notes count): that critique judges first.
+ */
+export function recordRemovalDecision(ledger, { path, items, klOp, entries = 0 }, now, hex = randomBytes(3).toString('hex')) {
+  // Each item names a finding this ledger holds, under its own key: one the
+  // ledger's validator would refuse is never written (C1-F5).
+  const ids = new Set(ledger.findings.map((f) => f.id));
+  if (!Array.isArray(items) || items.length === 0 || !items.every((it) => isPlainObject(it) && FINDING_ID_RE.test(it.finding ?? '')
+    && ids.has(it.finding) && it.key === ledgerKey(ledger.ledger_id, it.finding) && K_ID_RE.test(it.k_id ?? ''))) {
+    throw refusal('a removal names a finding of this ledger, under its key, and the K-<n> it removes', 'bad-removal');
+  }
+  const next = structuredClone(ledger);
+  const last = closedGenerations(next).at(-1);
+  if (last === undefined) throw refusal('no critique has closed in this ledger', 'stale-generation');
+  const problem = bindingProblem(next, last.id, entries);
+  if (problem !== null) throw refusal(`no removal is decided while ${problem === 'unclosed-critique' ? 'a critique is open' : 'a critique ran that the ledger never closed'} (${problem})`, problem);
+  const list = next.limit_decisions ?? [];
+  const decision = { id: `ld-${compactTime(now)}-${hex}`, kind: 'remove', state: 'pending', ledger_generation: last.id, path, items: items.map(({ finding, key, k_id }) => ({ finding, key, k_id })), kl_op: klOp, recorded_at: now };
+  list.push(decision);
+  pruneDecisions(list);
+  next.limit_decisions = list;
+  try {
+    validateLedger(structuredClone(next), next.workflow_id);
+  } catch (err) {
+    throw refusal(`the removal would leave the ledger unreadable (${err.message})`, 'bad-removal');
+  }
+  return { ledger: next, decision: structuredClone(decision) };
+}
+
+/**
+ * Lapse each active refine-cap limit `items` names (`[{ finding, reason }]`):
+ * its entry is gone from the document's section or no longer holds what was
+ * decided (ADR-0073 Decision 5 item 1, amendment of 2026-12-13). Fail
+ * closed, the finding opens, refine's work again, its history recording the
+ * lapse in the last generation. A finding that is no active limit is left
+ * as it is. Returns the ledger and the limits lapsed.
+ */
+export function lapseLimits(ledger, items) {
+  const next = structuredClone(ledger);
+  const generation = next.generations.at(-1)?.id ?? 0;
+  const lapsed = [];
+  for (const { finding, reason } of items) {
+    const f = next.findings.find((x) => x.id === finding);
+    if (!activeLimit(f)) continue;
+    f.disposition = 'open';
+    delete f.defer_reason;
+    delete f.deferred_in;
+    delete f.deferred_at_cap;
+    f.history.push({ generation, verdict: 'not-judged', limit: 'lapsed', reason });
+    lapsed.push({ finding, k_id: f.known_limit.id, path: f.known_limit.path, reason });
+  }
+  return { ledger: next, lapsed };
+}
+
+/**
+ * Whether the removal decision recorded for Known limits write `klOp` still
+ * holds in `ledger`: pending, made on the last closed critique with none
+ * opened or run since (`entries`, the critique runs the notes count), and
+ * each entry it removes still held by nothing in the ledger. A ledger that
+ * does not hold it (replaced since) holds nothing.
+ */
+export function limitRemovalStands(ledger, klOp, entries = 0) {
+  if (ledger === null) return false;
+  const decision = (ledger.limit_decisions ?? []).find((d) => d.kind === 'remove' && d.kl_op === klOp);
+  if (decision === undefined || decision.state !== 'pending') return false;
+  if (bindingProblem(ledger, decision.ledger_generation, entries) !== null) return false;
+  return decision.items.every((it) => limitEntryUnheld(ledger, decision.path, it.key, it.k_id, it.finding));
+}
+
+/** Withdraw the pending decision `id` (a no-op for one not pending). */
+export function withdrawLimitDecision(ledger, id, now) {
+  const next = structuredClone(ledger);
+  const d = (next.limit_decisions ?? []).find((x) => x.id === id);
+  if (d === undefined || d.state !== 'pending') return { ledger: next, changed: false };
+  d.state = 'withdrawn';
+  d.settled_at = now;
+  return { ledger: next, changed: true };
+}
+
+/** Settle each pending decision of Known limits write `klOp` as `state`. */
+export function settleLimitDecisions(ledger, klOp, state, now) {
+  const next = structuredClone(ledger);
+  let changed = false;
+  for (const d of next.limit_decisions ?? []) {
+    if (d.kl_op === klOp && d.state === 'pending') {
+      d.state = state;
+      d.settled_at = now;
+      changed = true;
+    }
+  }
+  return { ledger: next, changed };
 }
 
 function sameSet(a, b) {
@@ -778,7 +1300,7 @@ export function outstandingTargets(ledger) {
     if (ledger.generations.some((g) => g.state === 'closed' && g.mode === 'full' && g.id > after)) continue;
     for (const t of r.targets) {
       const f = byId.get(t);
-      if (f === undefined || out.includes(t)) continue;
+      if (f === undefined || out.includes(t) || activeLimit(f)) continue;
       if (!(f.history ?? []).some((h) => h.generation > after && TARGET_JUDGMENTS.has(h.verdict))) out.push(t);
     }
   }
@@ -818,7 +1340,10 @@ export function decideScope(ledger, current) {
   const ids = new Set(ledger.findings.map((f) => f.id));
   const unknown = attempt.targets.find((t) => !ids.has(t));
   if (unknown) return full(`unknown-target:${unknown}`);
-  return { mode: 'scoped', reason: 'scoped', from: last.tree, targets: [...attempt.targets] };
+  // An active refine-cap limit is no target: the critique judges it only
+  // when it reports it (K-4).
+  const byId = new Map(ledger.findings.map((f) => [f.id, f]));
+  return { mode: 'scoped', reason: 'scoped', from: last.tree, targets: attempt.targets.filter((t) => !activeLimit(byId.get(t))) };
 }
 
 /**
@@ -879,6 +1404,18 @@ function checkFindingsInput(input, ledger) {
     }
     if (f.veto !== undefined && typeof f.veto !== 'boolean') throw new ReviewScopeError(`${where}.veto must be true or false`);
     if (f.conflict !== undefined && typeof f.conflict !== 'boolean') throw new ReviewScopeError(`${where}.conflict must be true or false`);
+    // K-4 — a reopen names the active refine-cap limit it shows wrong, by its
+    // K-id, with why in one line.
+    if (f.reopen !== undefined) {
+      const finding = f.id === 'NEW' ? undefined : ledger.findings.find((x) => x.id === f.id);
+      if (!isPlainObject(f.reopen) || !hasOnly(f.reopen, ['limit', 'why']) || typeof f.reopen.why !== 'string'
+        || f.reopen.why.trim() === '' || /[\r\n]/.test(f.reopen.why.trim())) {
+        throw new ReviewScopeError(`${where}.reopen must be {"limit": "K-<n>", "why": "<one line>"}`);
+      }
+      if (finding === undefined || !activeLimit(finding) || finding.known_limit.id !== f.reopen.limit) {
+        throw new ReviewScopeError(`${where}.reopen names ${JSON.stringify(f.reopen.limit)}, which is not the active known limit of ${f.id}`);
+      }
+    }
     const loc = parseLocation(f.location);
     if (loc !== null && loc.start !== null && (loc.start < 1 || loc.end < loc.start)) {
       throw new ReviewScopeError(`${where}.location ${JSON.stringify(f.location)} names no line range (start 1 or more, end not before start)`);
@@ -912,7 +1449,8 @@ function checkFindingsInput(input, ledger) {
  * with no `resolved` verdict and one severity. A deferred finding keeps its
  * severity; a later critique that does not report it (a full one included)
  * leaves it deferred, one that reports it with no `defer` opens it again, and
- * a `resolved` verdict resolves it.
+ * a `resolved` verdict resolves it; a refine-cap limit (activeLimit) is the
+ * exception, judged by K-4 below.
  *
  * A scoped critique resolves a target only on one `resolved` verdict for it;
  * a missing, duplicated or contradictory one leaves it open, and a prior open
@@ -1005,6 +1543,19 @@ export function closeGeneration(ledger, id, input, now, { atCap = false } = {}) 
   };
 
   const targets = new Set(gen.targets);
+  // K-4 (ADR-0073 Decision 5 item 1, amendment of 2026-12-13) — the active
+  // refine-cap limits, judged before this close changes anything. Reported
+  // with a `reopen` naming its id, as a CRITICAL, or flagged veto or
+  // conflict, a limit opens (MAJOR at least, and no deferral of this close
+  // takes it again; a reference that also says resolved does not resolve
+  // it); a resolution the critique accepts resolves it; reported otherwise
+  // (restated, at any severity or with a `defer`, or resolved outside a
+  // scoped critique's passages) or not at all, it stays deferred at the
+  // severity it was deferred with.
+  const limits = new Map(next.findings.filter(activeLimit).map((f) => [f.id, structuredClone(f)]));
+  const limitsReopened = [];
+  const limitsResolved = [];
+  const reopenedNow = new Set();
   // C4-F1 — at the cap a full critique resolves nothing the gate protects by
   // leaving it out: a CRITICAL, a finding flagged veto or conflict, or one
   // that recurred stays as it was (open, or left open) until a critique judges
@@ -1017,6 +1568,45 @@ export function closeGeneration(ledger, id, input, now, { atCap = false } = {}) 
   // critique reads it whatever its place.
   for (const finding of next.findings) {
     const references = refs.get(finding.id);
+    const limit = limits.get(finding.id);
+    if (limit !== undefined) {
+      const ref = { finding: finding.id, k_id: limit.known_limit.id, path: limit.known_limit.path, decision: limit.known_limit.decision };
+      if (references === undefined) {
+        finding.history.push({ generation: id, verdict: 'not-judged', limit: 'kept' });
+        continue;
+      }
+      flag(finding, references);
+      judge(finding, references, { mustBeSingle: false });
+      const shown = references.some((r) => r.reopen !== undefined || r.severity === 'CRITICAL' || r.veto === true || r.conflict === true);
+      const entry = finding.history.at(-1);
+      if (shown) {
+        // A resolution in the same close is not taken: the limit is open,
+        // one disposition.
+        if (resolved.includes(finding.id)) resolved.splice(resolved.indexOf(finding.id), 1);
+        finding.disposition = 'open';
+        if (SEVERITY_RANK[finding.severity] < SEVERITY_RANK.MAJOR) finding.severity = 'MAJOR';
+        finding.history[finding.history.length - 1] = { generation: id, verdict: 'unresolved', limit: 'reopened' };
+        // Open, it shows no deferral reason (#10).
+        delete finding.defer_reason;
+        delete finding.deferred_in;
+        reopenedNow.add(finding.id);
+        limitsReopened.push(ref);
+      } else if (finding.disposition === 'resolved') {
+        entry.limit = 'resolved';
+        delete finding.defer_reason;
+        delete finding.deferred_in;
+        limitsResolved.push(ref);
+      } else {
+        // Restated, or a resolution not taken: the limit stands as written,
+        // its severity the one the document's entry holds.
+        finding.disposition = 'deferred';
+        finding.severity = limit.severity;
+        finding.defer_reason = limit.defer_reason;
+        finding.deferred_in = limit.deferred_in;
+        entry.limit = entry.verdict === 'resolved-outside-passages' ? 'kept' : 'restated';
+      }
+      continue;
+    }
     if (references) {
       flag(finding, references);
       judge(finding, references, { mustBeSingle: targets.has(finding.id) });
@@ -1078,7 +1668,7 @@ export function closeGeneration(ledger, id, input, now, { atCap = false } = {}) 
   // until the pass below defers it again, which only an eligible report does.
   for (const [fid] of refs) {
     const finding = byId.get(fid);
-    if (finding !== undefined && finding.disposition === 'deferred') finding.disposition = 'open';
+    if (finding !== undefined && finding.disposition === 'deferred' && !limits.has(fid)) finding.disposition = 'open';
   }
   const recurringBefore = new Set(recurringFindings(next));
   // At the cap a recurred finding is never swept, left open or reported at a
@@ -1089,6 +1679,13 @@ export function closeGeneration(ledger, id, input, now, { atCap = false } = {}) 
   for (const [fid, references] of refs) {
     const asked = references.filter((r) => r.defer !== undefined);
     const finding = byId.get(fid);
+    // A limit this close kept is the refine cap's, not this close's to defer;
+    // one it reopened is not deferred again by it.
+    if (limits.has(fid) && !reopenedNow.has(fid)) continue;
+    if (reopenedNow.has(fid)) {
+      if (asked.length > 0) refused.push({ id: fid, reason: 'reopened' });
+      continue;
+    }
     if (asked.length === 0) {
       if (finding !== undefined && finding.disposition !== 'deferred') {
         delete finding.defer_reason;
@@ -1135,7 +1732,7 @@ export function closeGeneration(ledger, id, input, now, { atCap = false } = {}) 
   if (atCap) {
     for (const finding of next.findings) {
       if (finding.disposition !== 'open' && finding.disposition !== 'left-open') continue;
-      if (finding.severity !== 'MAJOR' || recurredBefore.has(finding.id) || finding.veto === true || finding.conflict === true) continue;
+      if (finding.severity !== 'MAJOR' || recurredBefore.has(finding.id) || finding.veto === true || finding.conflict === true || reopenedNow.has(finding.id)) continue;
       const asked = (refs.get(finding.id) ?? []).filter((r) => r.defer !== undefined).at(-1);
       finding.disposition = 'deferred';
       finding.defer_reason = asked !== undefined ? asked.defer.trim() : capLimit(finding);
@@ -1173,6 +1770,8 @@ export function closeGeneration(ledger, id, input, now, { atCap = false } = {}) 
       deferral_refused: refusedNow,
       at_cap: atCap,
       deferred_at_cap: deferredAtCap,
+      limits_reopened: limitsReopened,
+      limits_resolved: limitsResolved,
     },
   };
 }
@@ -1262,6 +1861,7 @@ export function reviewStatus(ledger) {
   const last = ledger.generations.at(-1) ?? null;
   const open = ledger.findings.filter(isBlocking);
   return {
+    ledger_id: ledger.ledger_id,
     generations: ledger.generations.length,
     last: last === null ? null : { id: last.id, mode: last.mode, reason: last.reason, state: last.state, document: last.document },
     carry: open.map((f) => f.id),
@@ -1269,11 +1869,14 @@ export function reviewStatus(ledger) {
     left_open: ledger.findings.filter((f) => f.disposition === 'left-open').map((f) => f.id),
     deferred: ledger.findings.filter((f) => f.disposition === 'deferred').map((f) => f.id),
     round: nextRound(ledger),
-    findings: ledger.findings.map(({ id, severity, location, text, disposition, targeted_by, defer_reason, veto, conflict }) => ({
-      id, severity, location, text, disposition, targeted_by,
-      ...(defer_reason === undefined ? {} : { defer_reason }),
-      ...(veto === true ? { veto: true } : {}),
-      ...(conflict === true ? { conflict: true } : {}),
+    // An active refine-cap limit names its id, the one a `reopen` names
+    // (C1-F11): never a former limit's, whose reason a critique copied.
+    findings: ledger.findings.map((f) => ({
+      id: f.id, severity: f.severity, location: f.location, text: f.text, disposition: f.disposition, targeted_by: f.targeted_by,
+      ...(f.defer_reason === undefined ? {} : { defer_reason: f.defer_reason }),
+      ...(activeLimit(f) ? { limit: f.known_limit.id } : {}),
+      ...(f.veto === true ? { veto: true } : {}),
+      ...(f.conflict === true ? { conflict: true } : {}),
     })),
   };
 }
