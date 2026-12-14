@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.26.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.25.0...plugin-designer-v0.26.0) (2026-12-14)
+
+
+### Features
+
+* **designer:** record refine-cap known limits in a ledger and reconcile them when their findings resolve ([db661e3](https://github.com/each4all/agentic-plugins/commit/db661e39c10fbf4b3426b490400964c5fc646c57))
+* **designer:** undo rejected refine rows from a recorded batch with a git rollback that proves each write ([8db95a4](https://github.com/each4all/agentic-plugins/commit/8db95a4350f0b3b8f1a3a079983d82aa609ffe75))
+* **designer:** write a document's Known limits section by stable id without breaking its review binding ([e836966](https://github.com/each4all/agentic-plugins/commit/e836966403e5ac42d780efebcfac1bc953fdb489))
+* **designer:** write and read a code change's Known limits in its commit body, refusing a landed subject that hides a package ([3d229f2](https://github.com/each4all/agentic-plugins/commit/3d229f2bfb461ebc4aa4b6d5183f561ccabfbb6f))
+
+
+### Bug Fixes
+
+* **designer:** keep the review ledger when a critique follows a Known limits write ([8ec8ab9](https://github.com/each4all/agentic-plugins/commit/8ec8ab91ee1d5a6ddb245a058360810b5d677a4d))
+
 ## [0.25.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.24.0...plugin-designer-v0.25.0) (2026-12-10)
 
 
