@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.27.0](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.26.0...plugin-founder-v0.27.0) (2026-12-14)
+
+
+### Features
+
+* **founder:** record refine-cap known limits in a ledger and reconcile them when their findings resolve ([5edc1ce](https://github.com/each4all/agentic-plugins/commit/5edc1cea230e17a26678436a018277adc14ab46e))
+* **founder:** undo rejected refine rows from a recorded batch with a git rollback that proves each write ([154716d](https://github.com/each4all/agentic-plugins/commit/154716d61b5b3a7584166a0da3e19deda9086459))
+* **founder:** write a document's Known limits section by stable id without breaking its review binding ([be2372e](https://github.com/each4all/agentic-plugins/commit/be2372e4e6f83b2ab3c5dbfa387c028cc15ded53))
+* **founder:** write and read a code change's Known limits in its commit body, refusing a landed subject that hides a package ([a38f812](https://github.com/each4all/agentic-plugins/commit/a38f812e7a8f7fed2c0767b0f5e88e476df8f8ef))
+
+
+### Bug Fixes
+
+* **founder:** keep the review ledger when a critique follows a Known limits write ([5d7c22d](https://github.com/each4all/agentic-plugins/commit/5d7c22d9986b228b3c9ef0abe48837608b9716e0))
+
 ## [0.26.0](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.25.0...plugin-founder-v0.26.0) (2026-12-10)
 
 

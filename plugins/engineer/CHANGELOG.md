@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.47.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.46.0...plugin-engineer-v0.47.0) (2026-12-14)
+
+
+### Features
+
+* **engineer:** record refine-cap known limits in a ledger and reconcile them when their findings resolve ([6e5f82b](https://github.com/each4all/agentic-plugins/commit/6e5f82bef2c580e5ed754c6f67cf3b79412e40fe))
+* **engineer:** undo rejected refine rows from a recorded batch with a git rollback that proves each write ([aecaba7](https://github.com/each4all/agentic-plugins/commit/aecaba7a6dce50472a1805ca7fee5c16579a06a8))
+* **engineer:** write a document's Known limits section by stable id without breaking its review binding ([4b355d4](https://github.com/each4all/agentic-plugins/commit/4b355d40a47ce6bf36be2fa45355c926c5d85135))
+* **engineer:** write and read a code change's Known limits in its commit body, refusing a landed subject that hides a package ([5d46221](https://github.com/each4all/agentic-plugins/commit/5d462213260477bfc8d488a698ce89e3410ef06e))
+
+
+### Bug Fixes
+
+* **engineer:** keep the review ledger when a critique follows a Known limits write ([d7dad89](https://github.com/each4all/agentic-plugins/commit/d7dad893ea94db1530c4b0e66ec87f096e7f5ce9))
+
 ## [0.46.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.45.0...plugin-engineer-v0.46.0) (2026-12-10)
 
 

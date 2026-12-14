@@ -18,6 +18,19 @@
 - `VALID_HOOK_EVENTS` extended with `archived` for the macro auto-archive host_history event and `checkpointed` for macro checkpoints.
 - `tests/orchestrator/test-stop-archive.mjs`, `test-finalize.mjs`, `test-abort.mjs` new test files; `test-state.mjs`, `test-discover-engineer.mjs`, `test-hooks.mjs`, `tests/plugin-shape/test-orchestrator-plugin.mjs` extended.
 
+## [0.51.0](https://github.com/each4all/agentic-plugins/compare/plugin-orchestrator-v0.50.0...plugin-orchestrator-v0.51.0) (2026-12-14)
+
+
+### Features
+
+* **orchestrator:** carry the refine cap's known limits in the landing pull request ([#1150](https://github.com/each4all/agentic-plugins/issues/1150)) ([3da55c7](https://github.com/each4all/agentic-plugins/commit/3da55c72df7f208981cfcb74ad02807a1a18572c))
+* **orchestrator:** name each macro boundary's next command and session from one continue-check read ([#1143](https://github.com/each4all/agentic-plugins/issues/1143)) ([44af2ba](https://github.com/each4all/agentic-plugins/commit/44af2ba85b0f95c746b4372f2d0c29e14fc0a4d5))
+
+
+### Bug Fixes
+
+* **orchestrator:** carry the shared snapshot library's stat-free working-tree rehash ([28345be](https://github.com/each4all/agentic-plugins/commit/28345be6f36a3fd50e8eee73bf3a7df65cbeb86b))
+
 ## [0.50.0](https://github.com/each4all/agentic-plugins/compare/plugin-orchestrator-v0.49.0...plugin-orchestrator-v0.50.0) (2026-12-10)
 
 
