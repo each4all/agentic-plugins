@@ -279,6 +279,8 @@ export const isRefinePassId = (v) => typeof v === 'string' && PASS_ID_RE.test(v)
 // The shape and a time the calendar holds: month 99 has the shape, parses to
 // NaN, and NaN orders nothing, so a pass opened then would take any evidence.
 const isIso = (v) => typeof v === 'string' && ISO_RE.test(v) && Number.isFinite(Date.parse(v)) && new Date(v).toISOString().slice(0, 19) === v.slice(0, 19);
+/** An ISO UTC time that is a calendar time (no 2026-02-30); the code limits record's check too. */
+export const isIsoUtc = isIso;
 const ms = (iso) => Date.parse(iso);
 
 // Why `doc` is not a valid document of this version, or null.
@@ -388,6 +390,20 @@ export function decodeRefineRuns(raw) {
   return { state: 'ok', doc, diagnostic: null };
 }
 
+/**
+ * Decode the scalar as a writer or a judgment reads it: only the encoder's
+ * own text is `ok`; a duplicate member (which JSON.parse reads as its last
+ * value) or a hand edit is unreadable, so no run another member held is ever
+ * hidden or rewritten away (ADR-0073, implementation note of 2026-12-13).
+ */
+export function decodeRefineRunsStrict(raw) {
+  const d = decodeRefineRuns(raw);
+  if (d.state === 'ok' && JSON.stringify(d.doc) !== raw) {
+    return { state: 'unreadable', doc: null, diagnostic: `${REFINE_RUNS_KEY} is not the encoder's canonical text (a duplicate member, or edited by hand)` };
+  }
+  return d;
+}
+
 /** Encode a document, refusing one this version cannot read back. */
 export function encodeRefineRuns(doc) {
   const problem = refineRunsProblem(doc);
@@ -397,8 +413,12 @@ export function encodeRefineRuns(doc) {
 
 // The document to edit: a copy of the decoded one, or a new one. A record
 // this version cannot read is never overwritten: its runs would be lost.
+// Only the encoder's own text is edited (ADR-0073, implementation note of
+// 2026-12-13): a duplicate member, which JSON.parse reads as its last value,
+// would otherwise be rewritten as that value, and a run the other one held
+// would be lost for good.
 function editable(raw) {
-  const d = decodeRefineRuns(raw);
+  const d = decodeRefineRunsStrict(raw);
   if (d.state === 'unreadable') throw new RefineRunError(`the refine-run record cannot be read (${d.diagnostic}); nothing was written`, 'unreadable');
   return d.doc === null ? { v: REFINE_RUNS_VERSION, runs: [] } : structuredClone(d.doc);
 }
@@ -487,10 +507,11 @@ function summary(run) {
 /**
  * What a reader sees: the record's state, the run open now (or null), and the
  * last run that ended (or null). An unreadable record reads `unreadable`,
- * never as no run.
+ * never as no run; read as admission reads it (decodeRefineRunsStrict), so a
+ * status or a continuation never shows a run list another member hides.
  */
 export function projectRefineRuns(raw) {
-  const d = decodeRefineRuns(raw);
+  const d = decodeRefineRunsStrict(raw);
   if (d.state !== 'ok') return { state: d.state, diagnostic: d.diagnostic, open_run: null, last_ended: null, runs: 0 };
   const ended = [...d.doc.runs].reverse().find((r) => r.state !== 'open') ?? null;
   return {
@@ -927,4 +948,117 @@ export function recordRollbackPlan(raw, { passId, now, fromTree, toTree }) {
   }
   batch.planned = { at: now, from_tree: fromTree, to_tree: toTree };
   return { raw: encodeRefineRuns(doc), changed: true, resumed: false, batch: batchView(batch), run: summary(run) };
+}
+
+// ---------------------------------------------------------------------------
+// ADR-0073 Decision 3, exit (c) (implementation note of 2026-12-13) — the
+// commit hold. A workflow whose last ended refine run ended `incomplete` is
+// not committed until a later refine run completes, or the owner decides
+// otherwise in a decision recorded on the workflow and bound to that run:
+// `refine_commit_override`, the JSON text of one document `{v, run,
+// run_ended_at, decided_at, note_sha256}` in a double-quoted scalar, beside
+// this record and never inside it (a field here would make every release
+// that reads this record at its version read it unreadable). The override
+// counts only while it names the last ended run and the time that run ended;
+// a later run that ends replaces the judgment. While a later run is open, the
+// judgment stays on the last ended run, and a commit is refused too while that
+// open run has a pass open (its edits, a pending batch among them, not yet
+// settled): the owner's decision covered the run it names, not edits since.
+// A record either reader cannot use is unknown, and unknown holds the commit.
+
+export const REFINE_COMMIT_OVERRIDE_KEY = 'refine_commit_override';
+export const REFINE_COMMIT_OVERRIDE_VERSION = 1;
+const OVERRIDE_KEYS = ['v', 'run', 'run_ended_at', 'decided_at', 'note_sha256'];
+const SHA256_RE = /^[0-9a-f]{64}$/;
+
+/** Why `doc` is not an override of this version, or null. */
+export function refineCommitOverrideProblem(doc) {
+  if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) return 'not an object';
+  for (const k of Object.keys(doc)) if (!OVERRIDE_KEYS.includes(k)) return `unknown field ${JSON.stringify(k)}`;
+  if (doc.v !== REFINE_COMMIT_OVERRIDE_VERSION) return `v is not ${REFINE_COMMIT_OVERRIDE_VERSION}`;
+  if (!isRefineRunId(doc.run)) return 'run is not a refine-run id';
+  if (!isIso(doc.run_ended_at)) return 'run_ended_at is not an ISO UTC time';
+  if (!isIso(doc.decided_at)) return 'decided_at is not an ISO UTC time';
+  if (typeof doc.note_sha256 !== 'string' || !SHA256_RE.test(doc.note_sha256)) return 'note_sha256 is not a sha256 digest';
+  return null;
+}
+
+/** Decode the override scalar. Never throws: absent, ok, later-version or unreadable. */
+export function decodeRefineCommitOverride(raw) {
+  if (raw === undefined || raw === null) return { state: 'absent', doc: null, diagnostic: null };
+  if (typeof raw !== 'string') return { state: 'unreadable', doc: null, diagnostic: `${REFINE_COMMIT_OVERRIDE_KEY} is not a JSON document in a string scalar` };
+  let doc;
+  try {
+    doc = JSON.parse(raw);
+  } catch (err) {
+    return { state: 'unreadable', doc: null, diagnostic: `${REFINE_COMMIT_OVERRIDE_KEY} is not JSON (${err.message})` };
+  }
+  if (doc !== null && typeof doc === 'object' && Number.isInteger(doc.v) && doc.v > REFINE_COMMIT_OVERRIDE_VERSION) {
+    return { state: 'later-version', doc: null, diagnostic: `${REFINE_COMMIT_OVERRIDE_KEY} is a later version (v ${doc.v}) than this reader's (v ${REFINE_COMMIT_OVERRIDE_VERSION})` };
+  }
+  const problem = refineCommitOverrideProblem(doc);
+  if (problem !== null) return { state: 'unreadable', doc: null, diagnostic: `${REFINE_COMMIT_OVERRIDE_KEY}: ${problem}` };
+  if (JSON.stringify(doc) !== raw) return { state: 'unreadable', doc: null, diagnostic: `${REFINE_COMMIT_OVERRIDE_KEY} is not the encoder's canonical text (a duplicate member, or edited by hand)` };
+  return { state: 'ok', doc, diagnostic: null };
+}
+
+const lastEndedOf = (doc) => [...doc.runs].reverse().find((r) => r.state !== 'open') ?? null;
+
+/**
+ * Whether a commit is held by the refine runs `runsRaw` and the override
+ * `overrideRaw` record: null when it is not; otherwise `{state, reason, run,
+ * ended_at, diagnostic}`, `state` `held` (the last ended run ended
+ * incomplete, with no override for it, or with one while a later run has a
+ * pass open) or `unknown` (a record that cannot be read, which holds too).
+ * The refine-run record is read only in its encoder's canonical text here: a
+ * hand edit or a duplicate member reads unknown, so it never hides a run.
+ */
+export function refineCommitHold(runsRaw, overrideRaw) {
+  const unknown = (diagnostic) => ({ state: 'unknown', reason: 'unreadable', run: null, ended_at: null, diagnostic });
+  const runs = decodeRefineRunsStrict(runsRaw);
+  if (runs.state === 'unreadable') return unknown(runs.diagnostic);
+  const override = decodeRefineCommitOverride(overrideRaw);
+  if (override.state === 'unreadable' || override.state === 'later-version') return unknown(override.diagnostic);
+  if (runs.state === 'absent') return null;
+  // A pass open in the open run (its pending batch included) holds whatever
+  // run ended before it: its edits are neither reviewed nor rolled back.
+  const open = openRunOf(runs.doc);
+  const openPass = open ? openPassOf(open) : null;
+  const last = lastEndedOf(runs.doc);
+  const doc = override.doc;
+  const incomplete = last !== null && last.state === 'incomplete' && (doc === null || doc.run !== last.id || doc.run_ended_at !== last.ended_at)
+    ? { run: last.id, ended_at: last.ended_at }
+    : null;
+  // The open pass is named first; an incomplete run before it, which still
+  // holds once the pass is settled, is named with it (`incomplete`).
+  if (openPass) return { state: 'held', reason: 'pass-open', run: open.id, ended_at: null, open_pass: openPass.id, incomplete, diagnostic: null };
+  if (incomplete !== null) return { state: 'held', reason: 'incomplete', run: incomplete.run, ended_at: incomplete.ended_at, diagnostic: null };
+  return null;
+}
+
+/**
+ * Record the owner's decision to commit after the incomplete run `runId`:
+ * it must be the last ended run, and have ended incomplete. The same decision
+ * again changes nothing. `noteSha256` is the digest of the owner's note,
+ * which the caller records in the workflow's body in the same write.
+ */
+export function applyRefineCommitOverride(runsRaw, overrideRaw, { runId, now, noteSha256 }) {
+  if (!isRefineRunId(runId)) throw new RefineRunError(`${JSON.stringify(runId)} is not a refine-run id`, 'bad-run-id');
+  if (!isIso(now)) throw new RefineRunError('now is not an ISO UTC time', 'bad-time');
+  const runs = decodeRefineRunsStrict(runsRaw);
+  if (runs.state === 'absent') throw new RefineRunError('the refine-run record is absent: there is no incomplete run to decide on; nothing was written', 'no-record');
+  if (runs.state !== 'ok') throw new RefineRunError(`the refine-run record cannot be read (${runs.diagnostic}); nothing was written`, 'unreadable');
+  const override = decodeRefineCommitOverride(overrideRaw);
+  if (override.state === 'unreadable' || override.state === 'later-version') {
+    throw new RefineRunError(`the commit override cannot be read (${override.diagnostic}), and is never overwritten; nothing was written`, 'unreadable');
+  }
+  const last = lastEndedOf(runs.doc);
+  if (last === null || last.id !== runId) throw new RefineRunError(`refine run ${runId} is not the last ended run${last ? ` (${last.id} is)` : ''}; nothing was written`, 'not-last');
+  if (last.state !== 'incomplete') throw new RefineRunError(`refine run ${runId} ended ${last.state}: only an incomplete run holds a commit; nothing was written`, 'not-incomplete');
+  const doc = override.doc;
+  if (doc !== null && doc.run === last.id && doc.run_ended_at === last.ended_at) return { raw: overrideRaw, changed: false, override: doc };
+  const next = { v: REFINE_COMMIT_OVERRIDE_VERSION, run: last.id, run_ended_at: last.ended_at, decided_at: now, note_sha256: noteSha256 };
+  const problem = refineCommitOverrideProblem(next);
+  if (problem !== null) throw new RefineRunError(`refusing to write an invalid override (${problem})`, 'invalid');
+  return { raw: JSON.stringify(next), changed: true, override: next };
 }
