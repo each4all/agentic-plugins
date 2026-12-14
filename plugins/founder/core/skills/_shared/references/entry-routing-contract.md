@@ -348,9 +348,8 @@ pending, and for a lifecycle pause `awaiting-owner-set` records.
 
 One more gate is read like these but set by no verb's finish: `refine-cap`
 (heading `### Refine cap reached`, anchor `refine-cap`, the next step
-`owner-decision`). From the release that adds refine's own writer for it
-(a later slice of ADR-0073; this one only reads it), `/founder:refine`
-records it interactively when a refine run's two-pass budget is spent with its completion predicate unmet,
+`owner-decision`). Refine's own writer, `state.mjs refine-cap --action
+judge`, records it interactively when a refine run's two-pass budget is spent with its completion predicate unmet,
 after any settled pass when every open blocker is one no pass can fix (then
 with the route as its only exit), or when a second batch was rejected
 entirely. It is never recorded under an autopilot run.
@@ -359,10 +358,16 @@ in `/founder:refine`'s Owner decision step, of those it offers for the run:
 a final pass, close with the open MAJOR findings as known limits, or a route,
 the one always open (ADR-0073 Decision 3 says when each applies). Only
 refine's own refine-cap writer, which records the gate with the refine run it
-caps, sets and clears it; every generic writer refuses it
+caps, sets and clears it (`state.mjs refine-cap --action clear --gate-id
+<the gate's id> --exit a|b|c`); every generic writer refuses it
 (`awaiting-owner-set`, `finish-verb --owner-gate`, `awaiting-owner-clear`,
 so the recipe below is never its clear), inside a
-`/founder:start` lifecycle too. A
+`/founder:start` lifecycle too. While a refine run is open,
+`recurring-finding` is set by the same judgment and answered through
+`state.mjs refine-cap --action recurring --answer fix-now|defer`, which maps
+the answer onto the run's budget; the generic writers refuse it there. A
+route to a follow-up leaves a hold the owner leaves once, with `state.mjs
+refine-hold --to critique|commit|close`. A
 release that reads the gate but lacks that writer cannot clear it: clear a
 pending `refine-cap` with the release that set it, before any downgrade
 (ADR-0073 Decision 7, item 4).

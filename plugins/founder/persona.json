@@ -196,7 +196,8 @@
   },
   "lifecycle": {
     "phases": [
-      { "id": "phase-1-discover", "verb": "investigate", "next": [], "gate": "direction-approval" }
+      { "id": "phase-1-discover", "verb": "investigate", "next": [], "gate": "direction-approval" },
+      { "id": "phase-8-refine-cap-hold", "verb": "refine", "next": [], "gate": "owner-approval" }
     ],
     "end": "owner-publish"
   }
