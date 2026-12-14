@@ -2667,7 +2667,7 @@ export const MUTATIONS = [
     id: 'N6', tests: ['tests/persona-pipeline/test-footer-activation.mjs'],
     prepare: (copy, tools) => canonicalDefect(copy, tools, {
       dest: 'scripts/state.mjs',
-      from: "          origin: 'primary',\n",
+      from: "        origin: 'primary',\n",
       to: '',
     }),
     killed_by: /^engineer: completion-footer activation \(ADR-0043 S3\/S4\) > CLI: re-running set-terminal with the same phase and next action renders the footer again$/,

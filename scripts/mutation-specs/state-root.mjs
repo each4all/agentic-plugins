@@ -523,7 +523,7 @@ export const MUTATIONS = [
   // ---- U: a record under another root (U3) ----------------------------------
   {
     id: 'U6', file: STATE, tests: [T_WRITERS],
-    from: '        const repoRoot = checkout ?? commandCheckout(stateRoot);',
+    from: '      const repoRoot = checkout ?? commandCheckout(stateRoot);',
     to: '        const repoRoot = stateRoot;',
     why: "the sidecar writes the slot beside the record and probes the storage root's HEAD",
     killed_by: /the terminal sidecar probes the lane's HEAD, writes the slot in the lane/,
