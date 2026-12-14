@@ -172,6 +172,17 @@
       "requires": []
     },
     {
+      "id": "lib-refine-cap",
+      "source": "files/scripts/lib/refine-cap.mjs",
+      "dest": "scripts/lib/refine-cap.mjs",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "requires": []
+    },
+    {
       "id": "lib-code-limits",
       "source": "files/scripts/lib/code-limits.mjs",
       "dest": "scripts/lib/code-limits.mjs",

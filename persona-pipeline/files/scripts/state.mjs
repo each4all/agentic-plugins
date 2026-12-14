@@ -143,6 +143,8 @@ import {
   rollbackSteps,
   settlePass as settleRefinePass,
   startRun as startRefineRun,
+  grantFinalPass,
+  REFINE_PASS_BUDGET,
   REFINE_COMMIT_OVERRIDE_KEY,
   applyRefineCommitOverride,
   isRefineRunId,
@@ -158,8 +160,33 @@ import {
   codeLimitLines,
   decodeCodeLimits,
   REFINE_LIMITS_HEADING,
+  NOTE_HEADING,
   renderCodeLimitsNote,
 } from './lib/code-limits.mjs';
+import {
+  CAP_EXITS as REFINE_CAP_EXITS,
+  CAP_ROUTES,
+  HOLD_DESTINATIONS,
+  RECURRING_ANSWERS,
+  REFINE_CAP_KEY,
+  RefineCapError,
+  HOLD_PHASE as REFINE_CAP_HOLD_PHASE,
+  checkClassification,
+  checkStates,
+  decodeRefineCap,
+  editableRefineCap,
+  encodeRefineCap,
+  genericCompleteProblem,
+  isRefineCapGateId,
+  judge as judgeRefineCap,
+  newRefineCapGateId,
+  outstandingHold,
+  recordCheck,
+  recurringAnswers,
+  resolveGate as resolveRefineCapGate,
+  routePosition,
+  setGate as setRefineCapGate,
+} from './lib/refine-cap.mjs';
 import {
   KNOWN_LIMITS_KEY,
   KnownLimitsError,
@@ -447,6 +474,9 @@ export function lifecycleEnded(frontmatter) {
   if (frontmatter?.terminal_marker !== true) return false;
   const phase = frontmatter.current_phase;
   if (phase === 'commit-complete' || phase === 'close-complete') return true;
+  // ADR-0073, K-1 — the designer's manual handoff after an incomplete refine
+  // run (writeRefineHold --to close) ends the lifecycle.
+  if (phase === HANDOFF_COMPLETE_PHASE && !capabilityOn('commit_surface')) return true;
   if (capabilityOn('commit_surface')) return false;
   return phase === 'summary-complete' && ['commit', 'done'].includes(frontmatter.next_step_kind);
 }
@@ -458,8 +488,14 @@ export function lifecycleEnded(frontmatter) {
 // not. TERMINAL_PHASES is the set every persona shares; terminalPhases() is
 // the persona's, read when it runs.
 export function terminalPhases() {
-  return capabilityOn('commit_surface') ? new Set([...TERMINAL_PHASES, 'close-complete']) : TERMINAL_PHASES;
+  return capabilityOn('commit_surface') ? new Set([...TERMINAL_PHASES, 'close-complete']) : new Set([...TERMINAL_PHASES, HANDOFF_COMPLETE_PHASE]);
 }
+
+// ADR-0073, K-1 (implementation note of 2026-12-15) — where a persona with no
+// commit surface ends when the owner closes the follow-up hold of an
+// incomplete refine run: a manual handoff, never the convergence-gated
+// publish (session-handoff.mjs reads it apart from publish-needed).
+export const HANDOFF_COMPLETE_PHASE = 'handoff-complete';
 
 // A capability's programmatic entry points refuse when it is off, as its CLI
 // subcommands do (ADR-0066 Decision 3).
@@ -3445,6 +3481,11 @@ function frontmatterKeyOrder() {
   // reason (lib/known-limits.mjs). Text here, decoded on demand: one this
   // reader cannot use is never overwritten, and the workflow stays readable.
   order.push(KNOWN_LIMITS_KEY);
+  // ADR-0073 Decision 3 (implementation note of 2026-12-15) — the refine-cap
+  // gate's record (lib/refine-cap.mjs): the JSON text of one document in a
+  // double-quoted scalar, last of all, for the same carrier reason. Every
+  // persona reads it.
+  order.push(REFINE_CAP_KEY);
   // ADR-0073 Decision 5, item 2 and Decision 3, exit (c) (implementation note
   // of 2026-12-13) — the engineer's code limits record and the owner's
   // decision to commit after an incomplete refine run: JSON documents in
@@ -4167,7 +4208,7 @@ function validateSchema14Fields(fm) {
 // still read. A document is text here; a malformed or newer one projects
 // unreadable (lib/continuation-records.mjs) and the workflow still reads.
 const CONTINUATION_KEY_SET = new Set(PERSONA_CONTINUATION_KEYS);
-const HOLD_RECORD_KEYS = new Set([REFINE_RUNS_KEY, CODE_LIMITS_KEY, REFINE_COMMIT_OVERRIDE_KEY]);
+const HOLD_RECORD_KEYS = new Set([REFINE_RUNS_KEY, CODE_LIMITS_KEY, REFINE_COMMIT_OVERRIDE_KEY, REFINE_CAP_KEY]);
 function validateContinuationFields(fm) {
   if (NEXT_STEP_SESSION_KEY in fm) validateNextStepSession(fm[NEXT_STEP_SESSION_KEY]);
   if (REVISION_KEY in fm) validateRevision(fm[REVISION_KEY]);
@@ -4608,6 +4649,7 @@ export async function createWorkflowUnderLock({
 }, ownership = null) {
   validateVerb(verb);
   validateHost(host);
+  if (currentPhase !== undefined && String(currentPhase) === HANDOFF_COMPLETE_PHASE) throw new Error('create: handoff-complete is written only by refine-hold --to close, after an incomplete refine run (ADR-0073, K-1)');
   // ADR-0020 PR 2 — eager workflow_type enum check so CLI callers get a
   // clear error before the file lands. validateSchema11Fields re-checks
   // on the parse round-trip; this is the create-time guard.
@@ -5087,6 +5129,8 @@ export async function appendPhase({
   validateHost(host);
   validateHookEvent(event);
   if (verb !== undefined) validateVerb(verb);
+  // ADR-0073, K-1 — the manual handoff's phase is refine-hold's alone.
+  if (currentPhase !== undefined && String(currentPhase) === HANDOFF_COMPLETE_PHASE) throw new Error('append: handoff-complete is written only by refine-hold --to close, after an incomplete refine run (ADR-0073, K-1)');
   if (nextStepDetail !== undefined && !recordDetail) throw new Error('append takes a next step detail only where it records one');
   if (openOperation !== undefined && closeOperation) {
     throw new Error('a write opens its operation or closes it, not both');
@@ -5143,6 +5187,7 @@ export async function appendPhase({
     if (currentPhase !== undefined) frontmatter.current_phase = currentPhase;
     if (nextAction !== undefined) frontmatter.next_action = nextAction;
     applyNextStepWrite(frontmatter, nextStepWrite, { dropVerify: dropVerifyRequest });
+    if (gateFields?.awaiting_owner_gate === 'recurring-finding') refuseInsideRefineRun(frontmatter, 'set', 'refine-cap --action judge, which sets it');
     const replacedRunId = gateFields ? applyOwnerGate(frontmatter, gateFields) : null;
     // C109 — a requireOpen write that got here found the lifecycle open: a
     // marker a verb left mid-lifecycle is turned off with it.
@@ -6868,6 +6913,11 @@ export async function setTerminal({
       `setTerminal: terminalPhase ${JSON.stringify(terminalPhase)} not in whitelist (${allowed})`,
     );
   }
+  // ADR-0073, K-1 — the manual handoff after an incomplete refine run is
+  // written only where the owner leaves its hold, which proves the run.
+  if (terminalPhase === HANDOFF_COMPLETE_PHASE) {
+    throw new Error('setTerminal: handoff-complete is written only by refine-hold --to close, after an incomplete refine run (ADR-0073, K-1)');
+  }
   // Boolean-strict at the JS API boundary too — Codex review M5 flagged
   // that `Boolean("false")` silently flipped the auto-archive gate.
   if (typeof terminalMarker !== 'boolean') {
@@ -6892,6 +6942,19 @@ export async function setTerminal({
     const closeReasonRead = readCloseReason ? freshCloseReason(frontmatter, body) : undefined;
     const nowIso = isoUtc(now);
     operation.inLock(frontmatter);
+    // ADR-0073 Decision 3, exit (c) — a follow-up hold not yet taken is the
+    // owner's to leave (refine-hold); no other terminal write ends the
+    // workflow past it.
+    const capRead = decodeRefineCap(frontmatter[REFINE_CAP_KEY]);
+    if (terminalMarker && capRead.state === 'unreadable') {
+      throw new Error(`setTerminal: the refine-cap record cannot be read (${capRead.diagnostic}), so no hold or gate of it can be ruled out; nothing was written`);
+    }
+    if (terminalMarker && capRead.state === 'ok' && outstandingHold(capRead.doc) !== null) {
+      throw new Error(`setTerminal: refine run ${capRead.doc.run} left a follow-up hold not yet taken (refine-hold --to critique|commit|close); nothing was written`);
+    }
+    if (terminalMarker && capRead.state === 'ok' && capRead.doc.gate !== null) {
+      throw new Error(`setTerminal: the ${capRead.doc.gate.kind} gate ${capRead.doc.gate.id} of refine run ${capRead.doc.run} is pending (refine-cap --action ${capRead.doc.gate.kind === 'refine-cap' ? 'clear' : 'recurring'}); nothing was written`);
+    }
     const limitsHeld = limitsAware ? limitsKeepOpenOf(frontmatter, nextStep) : null;
     const held = holdAware ? holdKeepsOpenOf(workflowPath, frontmatter) : null;
     const keptOpen = held ?? limitsHeld;
@@ -6929,61 +6992,66 @@ export async function setTerminal({
   // (orchestrator parity, Codex Plan-verify): un-marking a workflow
   // (`--terminal-marker false`) is not a terminal transition and must not
   // emit a terminal handoff.
-  if (emitHandoff && terminalMarker === true && result.held === null) {
-    try {
-      // Resolve a relative --workflow-path before home inference — the
-      // canonical-needle match requires an absolute spelling, and a relative
-      // path would otherwise mutate successfully but silently skip the
-      // sidecar (Codex Plan-verify edge case).
-      const absWorkflowPath = isAbsolute(workflowPath) ? workflowPath : resolvePath(workflowPath);
-      const inferred = inferStorageFromWorkflowPath(absWorkflowPath);
-      if (inferred) {
-        // ADR-0067 Decision 1(a), 4 item 2 — the slot belongs to the checkout
-        // the command runs in, not to the root that holds the record: two
-        // lanes sharing one state root would overwrite each other's. Git
-        // facts come from that checkout too (Decision 1(b)).
-        const { stateRoot, home } = inferred;
-        const repoRoot = checkout ?? commandCheckout(stateRoot);
-        // A checkout that cannot be told writes no slot: the storage root's
-        // would be another checkout's (ADR-0067 Decision 1(a)).
-        if (repoRoot === null) {
-          process.stderr.write(
-            `${personaName()}: handoff slot not written: the checkout this command runs in cannot be told ` +
-              '(git failed); the terminal write has landed (ADR-0067 Decision 1(a)).\n',
-          );
-          return result;
-        }
-        const projectionFile = join(statePaths(repoRoot, home).root, 'last-session-handoff.json');
-        // Lazy dynamic import inside this async fn — a static
-        // `state.mjs -> session-handoff.mjs` import would cycle
-        // (session-handoff -> state + stop-archive -> state). Top-level await
-        // of a back-importing module can deadlock settlement, so the import
-        // stays here, never at module top level (mirrors the stop-archive
-        // dynamic-import precedent).
-        const { emitTerminalHandoffSidecar } = await import('./session-handoff.mjs');
-        // Project the EXACT workflow just terminalized (by path), not whatever
-        // is active on the current checkout branch — set-terminal can be
-        // invoked cross-branch on an explicit workflowPath (ADR-0043 §2
-        // path-targeted baseline).
-        await emitTerminalHandoffSidecar({
-          repoRoot,
-          workflowPath: absWorkflowPath,
-          projectionFile,
-          // ADR-0039 — thread host so the code-synthesized footer localizes its
-          // commands (claude|codex); this call site already carries it.
-          host,
-          // This is the must-run completion mutation — a NEW terminal
-          // transition. `primary` lets a re-terminalized workflow re-render
-          // over its own prior 'rendered' tombstone (see claimFooterRender).
-          origin: 'primary',
-        });
-      }
-    } catch {
-      // non-fatal: the terminal write already landed; the sidecar must never
-      // break a completion (ADR-0031 amendment decision 6).
-    }
-  }
+  if (emitHandoff && terminalMarker === true && result.held === null) await emitPrimaryHandoff({ workflowPath, host, checkout });
   return result;
+}
+
+// ADR-0031 amendment (decisions 1, 2, 3, 6) / ADR-0043 §2 — the primary
+// terminal handoff, fired once a terminal write landed and its lock was
+// released (set-terminal's, and refine-hold's manual handoff). Non-fatal.
+async function emitPrimaryHandoff({ workflowPath, host, checkout = undefined }) {
+  try {
+    // Resolve a relative --workflow-path before home inference — the
+    // canonical-needle match requires an absolute spelling, and a relative
+    // path would otherwise mutate successfully but silently skip the
+    // sidecar (Codex Plan-verify edge case).
+    const absWorkflowPath = isAbsolute(workflowPath) ? workflowPath : resolvePath(workflowPath);
+    const inferred = inferStorageFromWorkflowPath(absWorkflowPath);
+    if (inferred) {
+      // ADR-0067 Decision 1(a), 4 item 2 — the slot belongs to the checkout
+      // the command runs in, not to the root that holds the record: two
+      // lanes sharing one state root would overwrite each other's. Git
+      // facts come from that checkout too (Decision 1(b)).
+      const { stateRoot, home } = inferred;
+      const repoRoot = checkout ?? commandCheckout(stateRoot);
+      // A checkout that cannot be told writes no slot: the storage root's
+      // would be another checkout's (ADR-0067 Decision 1(a)).
+      if (repoRoot === null) {
+        process.stderr.write(
+          `${personaName()}: handoff slot not written: the checkout this command runs in cannot be told ` +
+            '(git failed); the terminal write has landed (ADR-0067 Decision 1(a)).\n',
+        );
+        return;
+      }
+      const projectionFile = join(statePaths(repoRoot, home).root, 'last-session-handoff.json');
+      // Lazy dynamic import inside this async fn — a static
+      // `state.mjs -> session-handoff.mjs` import would cycle
+      // (session-handoff -> state + stop-archive -> state). Top-level await
+      // of a back-importing module can deadlock settlement, so the import
+      // stays here, never at module top level (mirrors the stop-archive
+      // dynamic-import precedent).
+      const { emitTerminalHandoffSidecar } = await import('./session-handoff.mjs');
+      // Project the EXACT workflow just terminalized (by path), not whatever
+      // is active on the current checkout branch — set-terminal can be
+      // invoked cross-branch on an explicit workflowPath (ADR-0043 §2
+      // path-targeted baseline).
+      await emitTerminalHandoffSidecar({
+        repoRoot,
+        workflowPath: absWorkflowPath,
+        projectionFile,
+        // ADR-0039 — thread host so the code-synthesized footer localizes its
+        // commands (claude|codex); this call site already carries it.
+        host,
+        // This is the must-run completion mutation — a NEW terminal
+        // transition. `primary` lets a re-terminalized workflow re-render
+        // over its own prior 'rendered' tombstone (see claimFooterRender).
+        origin: 'primary',
+      });
+    }
+  } catch {
+    // non-fatal: the terminal write already landed; the sidecar must never
+    // break a completion (ADR-0031 amendment decision 6).
+  }
 }
 
 // The keys a gate's clear removes: the three ADR-0063 D6 keys and the run id
@@ -7552,6 +7620,21 @@ export async function writeRefineRun({
     let out;
     try {
       if (action === 'start') {
+        // ADR-0073 Decision 3, exit (c) (implementation note of 2026-12-15) —
+        // a follow-up hold not yet left keeps a new run from starting: the
+        // owner leaves it first (refine-hold --to critique|commit|close).
+        const capDoc = decodeRefineCap(frontmatter[REFINE_CAP_KEY]);
+        if (capDoc.state === 'unreadable') throw new RefineRunError(`the refine-cap record cannot be read (${capDoc.diagnostic}); nothing was written`, 'cap-unreadable');
+        const hold = outstandingHold(capDoc.doc);
+        if (hold !== null) throw new RefineRunError(`refine run ${capDoc.doc.run} left a follow-up hold (gate ${hold.gate}) not yet taken: leave it first (refine-hold --to critique${capabilityOn('commit_surface') ? '|commit' : ''}|close); nothing was written`, 'hold-outstanding');
+        // A recurring-finding gate set outside a run is answered before one
+        // starts: inside the run only refine's own writer answers it.
+        if (ownerGate === 'recurring-finding') {
+          const inRun = capDoc.doc?.gate?.kind === 'recurring-finding' ? capDoc.doc : null;
+          throw new RefineRunError(inRun !== null
+            ? `the recurring-finding gate ${inRun.gate.id} of refine run ${inRun.run} is pending: answer it in that run (refine-cap --action recurring --gate-id ${inRun.gate.id}); nothing was written`
+            : 'the owner gate recurring-finding is pending: answer it before a refine run starts (awaiting-owner-clear); nothing was written', 'gate-pending');
+        }
         // A critique since `iso`: an attempt of the critique phase that began
         // after it (in a later second: a tie orders nothing) and closed with
         // a completed synthesis. One begun before the end, or whose run
@@ -7565,6 +7648,12 @@ export async function writeRefineRun({
         out = startRefineRun(raw, { now: nowIso, ownerGate, critiqueSince });
       } else if (action === 'pass-open') {
         if (reviewUnusable) throw unusable('no pass opens, since no attempt could be recorded to settle it');
+        // A gate of the run pending in the refine-cap record, whatever the
+        // generic gate key says (an older release's clear may have removed
+        // it): no pass opens before refine's own writer resolves it.
+        const capDoc = decodeRefineCap(frontmatter[REFINE_CAP_KEY]);
+        if (capDoc.state === 'unreadable') throw new RefineRunError(`the refine-cap record cannot be read (${capDoc.diagnostic}); nothing was written`, 'cap-unreadable');
+        if (capDoc.doc?.run === runId && capDoc.doc.gate !== null) throw new RefineRunError(`the ${capDoc.doc.gate.kind} gate ${capDoc.doc.gate.id} of refine run ${runId} is pending: resolve it with refine-cap --action ${capDoc.doc.gate.kind === 'refine-cap' ? 'clear' : 'recurring'} before a pass opens; nothing was written`, 'gate-pending');
         const afterAttempt = typeof listed.at(-1)?.id === 'string' ? listed.at(-1).id : null;
         out = openRefinePass(raw, { runId, now: nowIso, recritiqueOnly, ownerGate, afterAttempt });
       } else if (action === 'pass-settle') {
@@ -7580,6 +7669,17 @@ export async function writeRefineRun({
       } else {
         if (ownerGate === 'refine-cap') {
           throw new RefineRunError('the owner gate refine-cap is pending: only its dedicated clear ends this run (ADR-0073 Decision 3)', 'gate-pending');
+        }
+        // ADR-0073 Decision 3 (implementation note of 2026-12-15) — past the
+        // budget, after two batches rejected entirely, or with a refine-cap
+        // gate of the run recorded, the judgment completes the run.
+        const capDoc = decodeRefineCap(frontmatter[REFINE_CAP_KEY]);
+        const runsNow = decodeRefineRunsStrict(raw);
+        const named = runsNow.state === 'ok' ? runsNow.doc.runs.find((r) => r.id === runId) : undefined;
+        if (named !== undefined && named.state === 'open') {
+          if (capDoc.state === 'unreadable') throw new RefineRunError(`the refine-cap record cannot be read (${capDoc.diagnostic}); nothing was written`, 'cap-unreadable');
+          const problem = genericCompleteProblem(named, capDoc.doc);
+          if (problem !== null) throw new RefineRunError(`${problem}; nothing was written`, 'judged');
         }
         out = endRefineRun(raw, { runId, state, now: nowIso, ownerGate });
       }
@@ -9341,8 +9441,14 @@ export function refineCommitAdmission(frontmatter, { workflowPath = '<workflow>'
         `\`state.mjs refine-commit-allow --workflow-path ${word} --run-id ${hold.incomplete.run} --note-file <the owner's reason>\``;
     }
   } else if (hold?.state === 'held') {
+    // A follow-up hold the run's exit (c) left is left by its own writer,
+    // which takes the owner's decision to commit in the same write.
+    const capDoc = decodeRefineCap(frontmatter[REFINE_CAP_KEY]);
+    const followUp = capDoc.state === 'ok' && capDoc.doc.run === hold.run ? outstandingHold(capDoc.doc) : null;
     message = `refine run ${hold.run} ended incomplete at ${hold.ended_at}: the commit is held until a later refine run completes (${commandPrefix()}critique, then ${commandPrefix()}refine), or the owner decides to commit anyway: ` +
-      `\`state.mjs refine-commit-allow --workflow-path ${word} --run-id ${hold.run} --note-file <the owner's reason>\` (ADR-0073 Decision 3, exit (c))`;
+      (followUp !== null
+        ? `\`state.mjs refine-hold --workflow-path ${word} --run-id ${hold.run} --gate-id ${followUp.gate} --to commit --note-file <the owner's reason>\` (ADR-0073 Decision 3, exit (c))`
+        : `\`state.mjs refine-commit-allow --workflow-path ${word} --run-id ${hold.run} --note-file <the owner's reason>\` (ADR-0073 Decision 3, exit (c))`);
   } else if (hold?.state === 'unknown') {
     message = `a record the hold reads cannot be read (${hold.diagnostic}), so whether a refine run holds the commit is unknown, and it is held (ADR-0073 Decision 3); repair the record or upgrade the engineer plugin to the release that wrote it; no decision of the owner's lifts this hold`;
   } else {
@@ -9388,6 +9494,13 @@ export async function allowRefineCommit({ workflowPath, runId, note, host = 'cla
     const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
     const nowIso = isoUtc(now);
     const text = note.trim();
+    // ADR-0073 Decision 3, exit (c) (implementation note of 2026-12-15) — a
+    // follow-up hold is left through refine-hold, which takes this decision in
+    // the same write.
+    const capDoc = decodeRefineCap(frontmatter[REFINE_CAP_KEY]);
+    if (capDoc.state === 'unreadable') throw new Error(`refine-commit-allow: the refine-cap record cannot be read (${capDoc.diagnostic}); nothing was written`);
+    const hold = outstandingHold(capDoc.doc);
+    if (hold !== null) throw new Error(`refine-commit-allow: refine run ${capDoc.doc.run} left a follow-up hold (gate ${hold.gate}): leave it with refine-hold --to commit; nothing was written`);
     let out;
     try {
       out = applyRefineCommitOverride(frontmatter[REFINE_RUNS_KEY], frontmatter[REFINE_COMMIT_OVERRIDE_KEY], { runId, now: nowIso, noteSha256: createHash('sha256').update(text).digest('hex') });
@@ -9403,6 +9516,660 @@ export async function allowRefineCommit({ workflowPath, runId, note, host = 'cla
     await writeWorkflow(workflowPath, frontmatter, appendToBody(body, noteText), ownership);
     return { changed: true, override: out.override };
   }, { env, host, writer: LANE_WRITERS.plain });
+}
+
+// -----------------------------------------------------------------------------
+// ADR-0073 Decision 3 (implementation note of 2026-12-15) — the refine-cap
+// gate's dedicated writes. The judgment after a pass, the gate it sets, its clear
+// with the exit the owner picks, the recurring-finding answer inside a refine
+// run, the required checks, and the follow-up hold exit (c) leaves
+// (lib/refine-cap.mjs). Interactive only: under an autopilot run
+// (autopilotMode), every action is inert or refused, as the refine budget is.
+
+export const REFINE_CAP_ACTIONS = Object.freeze(['check', 'judge', 'clear', 'recurring']);
+
+// The refine run `runId` names, the workflow's latest, with its record.
+function refineCapRun(frontmatter, runId, what) {
+  if (!isRefineRunId(runId)) throw new Error(`${what}: ${JSON.stringify(runId)} is not a refine-run id (--run-id); nothing was written`);
+  const runs = decodeRefineRunsStrict(frontmatter[REFINE_RUNS_KEY]);
+  if (runs.state !== 'ok') throw new Error(`${what}: the refine-run record ${runs.state === 'absent' ? 'is absent: start a refine run first' : `cannot be read (${runs.diagnostic})`}; nothing was written`);
+  const run = runs.doc.runs.at(-1);
+  if (run?.id !== runId) throw new Error(`${what}: refine run ${runId} is not the workflow's latest refine run${run ? ` (${run.id} is)` : ''}; nothing was written`);
+  return run;
+}
+
+// The working tree of the workflow's own checkout as a tree object, every
+// file hashed again (rehashWorkingTree): the tree a required check is
+// recorded on, and compared with at the close.
+async function refineCapTree(repoRoot, workflowPath, frontmatter) {
+  const root = knownLimitsRoot(repoRoot, workflowPath, frontmatter);
+  if (!root.git) throw new Error('the checkout is not a git checkout: a check cannot be bound to its working tree');
+  const checkout = await workflowCheckout(root.top, frontmatter);
+  if (!checkout.ok) throw new Error(`the checkout cannot be read (${checkout.message})`);
+  return rehashWorkingTree({ top: checkout.top, tree: checkout.tree });
+}
+
+function readClassification(classification, what) {
+  try {
+    return checkClassification(classification, { persona: personaName(), commitSurface: capabilityOn('commit_surface') });
+  } catch (err) {
+    if (err instanceof RefineCapError) throw new Error(`${what}: ${err.message}; nothing was written`);
+    throw err;
+  }
+}
+
+// The classification a gate stored, with its derived fields.
+const storedClassification = (gate) => checkClassification(gate.classification);
+
+// A finding key named as a word of `text`, not inside another key (F1 is not
+// named by F10).
+// A key named as a word: a trailing `.` or `:` before a space or the end is
+// punctuation ("- F1: ..."), not part of a longer key.
+const namesKey = (text, key) => new RegExp(`(?<![A-Za-z0-9_.:-])${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:(?![A-Za-z0-9_.:-])|(?=[.:](?:\\s|$)))`).test(text);
+
+// Why the limits of `limits` are not all written for run `run`, by the
+// deliverable's form (Decision 5), as a list of problems (empty when they
+// are). Code: an entry of the run per key, deferred with the classification's
+// severity, or accepted at the owner's deferral. A document: the applied
+// refine-cap ledger decision of the run carrying the finding, its entry in the
+// document's section holding the severity and statement the decision wrote;
+// an accepted entry at the owner's deferral for a deferred recurring finding;
+// then one evidence reading over every document, which shows that only this
+// run's Known limits writes changed them since the evidence reviewed them.
+async function refineCapCoverage({ workflowPath, repoRoot, frontmatter, run, classification, limits, deferred }) {
+  const problems = [];
+  if (limits.length === 0) return problems;
+  const byKey = new Map(classification.rows.map((r) => [r.key, r]));
+  const pathOf = (key) => deferred.get(key)?.row.path ?? byKey.get(key)?.path ?? null;
+  if (classification.deliverable === 'code') {
+    const entries = activeCodeLimits(decodeCodeLimits(frontmatter[CODE_LIMITS_KEY]));
+    if (entries === null) return ['the code limits record cannot be read'];
+    for (const key of limits) {
+      const d = deferred.get(key);
+      const e = entries.find((x) => x.key === `finding:${key}` && x.origin.kind === 'refine-run' && x.origin.run === run.id);
+      if (e === undefined) problems.push(`${key}: no code limits entry of refine run ${run.id} (code-limits-write)`);
+      else if (d !== undefined && !(e.state === 'accepted' && e.accepted_by?.gate === 'recurring-finding' && e.accepted_by?.decided_at === d.at && e.severity === d.row.severity)) problems.push(`${key}: its entry is not the ${d.row.severity} one the owner accepted at recurring-finding (${d.at})`);
+      else if (d === undefined && !(e.state === 'deferred' && e.severity === byKey.get(key)?.severity)) problems.push(`${key}: its entry is not a deferred ${byKey.get(key)?.severity} entry`);
+    }
+    return problems;
+  }
+  if (classification.deliverable === 'designer-post-code') return problems;
+  const ledger = await reviewLedgerOrNull(workflowPath, frontmatter);
+  const paths = new Map();
+  for (const key of limits) {
+    const path = pathOf(key);
+    if (path === null) {
+      problems.push(`${key}: no document path is known for it`);
+      continue;
+    }
+    if (!paths.has(path)) paths.set(path, []);
+    const d = deferred.get(key);
+    if (d !== undefined) {
+      paths.get(path).push({ key, accepted: d.at, severity: d.row.severity });
+      continue;
+    }
+    const f = ledger?.findings.find((x) => x.id === key);
+    const decision = f && activeLimit(f) ? (ledger.limit_decisions ?? []).find((x) => x.id === f.known_limit.decision) : undefined;
+    if (decision === undefined || decision.state !== 'applied' || decision.run !== run.id || f.known_limit.path !== path) {
+      problems.push(`${key}: no applied refine-cap decision of refine run ${run.id} defers it in ${path} (review-limits-propose, then known-limits-write)`);
+      continue;
+    }
+    paths.get(path).push({ key, finding: f });
+  }
+  const expected = {};
+  for (const [path, wanted] of paths) {
+    if (wanted.length === 0) continue;
+    let entries;
+    try {
+      const root = knownLimitsRoot(repoRoot, workflowPath, frontmatter);
+      entries = documentKnownLimitEntries(await readFile(join(root.top, path), 'utf8'));
+    } catch (err) {
+      problems.push(`${path}: its Known limits section cannot be read (${err.code ?? err.message})`);
+      continue;
+    }
+    // A ledger deferral holds its own entry; the owner's accepted entries are
+    // matched to the recurring deferrals one to one (an augmenting matching,
+    // so an entry naming two findings never blocks the one only it fits).
+    const taken = new Map();
+    const accepted = [];
+    for (const w of wanted) {
+      if (w.finding !== undefined) {
+        for (const u of unheldLimits(ledger, path, entries, [w.key])) problems.push(`${w.key}: ${u.reason}`);
+        taken.set(w.finding.known_limit.id, w.key);
+        continue;
+      }
+      accepted.push(w);
+    }
+    const ledgerIds = new Set(taken.keys());
+    const fits = (x, w) => !ledgerIds.has(x.id) && x.accepted === true && x.gate === 'recurring-finding' && x.decision === w.accepted && x.severity === w.severity && namesKey(x.statement ?? '', w.key);
+    const assign = (w, seen) => entries.some((x) => {
+      if (!fits(x, w) || seen.has(x.id)) return false;
+      seen.add(x.id);
+      const holder = taken.get(x.id);
+      if (holder === undefined || assign(accepted.find((a) => a.key === holder), seen)) { taken.set(x.id, w.key); return true; }
+      return false;
+    });
+    for (const w of accepted) {
+      if (!assign(w, new Set())) problems.push(`${w.key}: no entry in ${path}'s Known limits section is the one the owner accepted at recurring-finding (${w.accepted}) (known-limits-write)`);
+    }
+    expected[path] = entries.map((e) => e.id);
+  }
+  if (Object.keys(expected).length > 0) {
+    const evidence = await knownLimitsEvidence({ workflowPath, repoRoot, runId: run.id, expected: { limits: expected } });
+    if (evidence.outcome !== 'carried') problems.push(`the evidence reads ${evidence.outcome} (${[...evidence.reasons, ...evidence.paths.map((p) => `${p.path}:${p.reason}`)].join(', ') || 'no reason'})`);
+  }
+  return problems;
+}
+
+// The required checks of `classification` on the tree as it stands: those
+// recorded failed (blockers) and those not proved passed there.
+async function refineCapCheckStates({ workflowPath, repoRoot, frontmatter, doc, classification }) {
+  if (classification.required_checks.length === 0) return { failed: [], missing: [], error: null };
+  let tree;
+  try {
+    tree = await refineCapTree(repoRoot, workflowPath, frontmatter);
+  } catch (err) {
+    return { failed: [], missing: [], error: `the required checks cannot be compared: ${err.message}` };
+  }
+  return { ...checkStates(doc, classification.required_checks, tree), error: null };
+}
+
+// Every problem with closing the run complete: the limits of `limits`, the
+// required checks on the tree as it stands, and the handoff's note when the
+// designer's post-code deliverable defers a finding.
+async function refineCapCloseProblems({ workflowPath, repoRoot, frontmatter, run, doc, classification, limits, handoff }) {
+  const deferred = new Map([...recurringAnswers(doc)].filter(([, a]) => a.exit === 'defer'));
+  const problems = await refineCapCoverage({ workflowPath, repoRoot, frontmatter, run, classification, limits, deferred });
+  const checks = await refineCapCheckStates({ workflowPath, repoRoot, frontmatter, doc, classification });
+  if (checks.error !== null) problems.push(checks.error);
+  for (const m of [...checks.missing, ...checks.failed]) problems.push(`check ${m.name}: ${m.why} (refine-cap --action check)`);
+  if (classification.deliverable === 'designer-post-code' && limits.length > 0) {
+    // The section under the heading, to the next heading: each deferred
+    // finding is named on a line of its own there.
+    const text = typeof handoff === 'string' ? handoff.replace(/\r\n/g, '\n') : '';
+    const at = text.split('\n').findIndex((l) => l.trim() === NOTE_HEADING.trim());
+    const after = at < 0 ? [] : text.split('\n').slice(at + 1);
+    const end = after.findIndex((l) => /^#{1,6}\s/.test(l));
+    const lines = (end < 0 ? after : after.slice(0, end)).filter((l) => /^\s*[-*]\s+\S/.test(l));
+    // Each deferred finding on a list item of its own, naming no other.
+    // The item describes the limit: words beyond its key and a severity.
+    const describes = (l, k) => (l.replace(/^\s*[-*]\s+/, '').replace(new RegExp(`(?<![A-Za-z0-9_.:-])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_-])`, 'g'), ' ').replace(/\b(?:CRITICAL|MAJOR|MINOR|SUGGESTION)\b/gi, ' ').match(/[\p{L}\p{N}]/gu) ?? []).length >= 3;
+    if (at < 0 || limits.some((k) => { const own = lines.filter((l) => namesKey(l, k)); return own.length !== 1 || !describes(own[0], k); }) || lines.some((l) => limits.filter((k) => namesKey(l, k)).length > 1)) {
+      problems.push(`the owner's handoff text (--handoff-file) carries a ${NOTE_HEADING} note naming each deferred finding (${limits.join(', ')}) (ADR-0073 Decision 5, item 3)`);
+    }
+  }
+  return problems;
+}
+
+// The judgment of `run` on `classification`, as the gate and the clears read
+// it: the recurring answers of the run, the projection's unreviewed paths,
+// the designer's predicates, the required checks recorded failed.
+function refineCapJudgment({ frontmatter, run, doc, classification, failedChecks }) {
+  const projected = projectRefineRuns(frontmatter[REFINE_RUNS_KEY]).open_run;
+  const keptUnreviewed = (projected?.kept_unreviewed ?? []).flatMap((k) => k.paths);
+  return judgeRefineCap({ run, classification, answers: recurringAnswers(doc), keptUnreviewed, designer: personaName() === 'designer', failedChecks });
+}
+
+// The owner gate's keys, set by this dedicated writer (assertSettableOwnerGate
+// refuses refine-cap to every other). The refine-cap gate is anchored
+// `refine-cap` under the heading `### Refine cap reached` (Decision 3).
+function refineCapGateFields(workflowPath, gate, nowIso) {
+  const fields = {
+    awaiting_owner_gate: gate,
+    awaiting_owner_since: nowIso,
+    awaiting_owner_pointer: resolveAwaitingOwnerPointer({ workflowPath, anchor: gate }),
+  };
+  validateSchema14Fields(fields);
+  return fields;
+}
+
+const NEXT_AFTER_COMPLETE = () => (capabilityOn('commit_surface') ? { kind: 'commit', confidence: 'HIGH' } : { kind: 'done', confidence: 'HIGH' });
+
+// An owner's resolution is refused under any autopilot run, on either host
+// (ADR-0073, S6 owner-override rule; ADR-0063 Q2): only the owner resolves it.
+function refuseAutopilotResolution(env, what) {
+  if (isAutopilotRun(env)) throw new Error(`${what}: refused under an autopilot run (AGENTIC_AUTOPILOT=${env.AGENTIC_AUTOPILOT}): only the owner resolves an owner gate (ADR-0063 Q2); nothing was written`);
+}
+
+const isText = (v) => typeof v === 'string' && v.trim() !== '';
+
+/**
+ * One refine-cap action under the workflow's lock:
+ * - `check` records a required check's result (`check: {name, result}`) on
+ *   the working tree as it stands;
+ * - `judge` takes the classification of the latest settled pass
+ *   (`evidencePass`, its id, null before any pass settled): completes the run
+ *   (the limits and checks proved), says continue, or sets the gate,
+ *   recurring-finding first;
+ * - `clear` resolves the pending refine-cap gate `gateId` with `exit`;
+ * - `recurring` answers the pending recurring-finding gate `gateId` inside
+ *   the run (`answer` fix-now or defer; `codeLimits`, the accepted entries a
+ *   code deferral writes in the same write, required for it).
+ * The clears read the classification the gate stored; a judgment that no
+ * longer gives the gate it set (the record edited, the run moved on) is
+ * refused.
+ */
+export async function writeRefineCap({
+  workflowPath, repoRoot = undefined, action, runId, gateId = undefined, exit = undefined, answer = undefined,
+  classification = undefined, evidencePass = undefined, check = undefined, route = undefined, followUp = undefined, handoff = undefined,
+  resolution = undefined, codeLimits = undefined, host = undefined, env = process.env, now = new Date(), random = randomBytes,
+}) {
+  const what = `refine-cap ${action}`;
+  if (!REFINE_CAP_ACTIONS.includes(action)) throw new Error(`refine-cap: --action must be one of ${REFINE_CAP_ACTIONS.join(', ')} (got ${JSON.stringify(action)})`);
+  const writerHost = validHost(host === undefined ? (env.AGENTIC_HOST || 'claude') : host);
+  if (action === 'check' || action === 'judge') {
+    if (autopilotMode({ env, host: writerHost }).active) return { inert: true, action, reason: `an autopilot run (AGENTIC_AUTOPILOT=${env.AGENTIC_AUTOPILOT}): the refine budget and its gate are interactive only (ADR-0073 Decision 1, item 6); nothing was written` };
+  } else {
+    refuseAutopilotResolution(env, what);
+  }
+  if (action !== 'judge' && (classification !== undefined || evidencePass !== undefined)) throw new Error(`${what}: only judge takes a classification and its pass (a clear reads the one its gate stored); nothing was written`);
+  const cls = action === 'judge' ? readClassification(classification, what) : null;
+  if (action === 'judge' && !(evidencePass === null || (typeof evidencePass === 'string' && /^rr-\d{8}T\d{6}Z-[0-9a-f]{6}\.p[1-9][0-9]?$/.test(evidencePass)))) {
+    throw new Error(`${what}: --evidence-pass is the id of the settled pass the classification reads (none before any pass settled); nothing was written`);
+  }
+  if (action === 'clear') {
+    if (!isRefineCapGateId(gateId)) throw new Error(`${what}: --gate-id is the id of the pending gate, as judge printed it; nothing was written`);
+    if (!REFINE_CAP_EXITS.includes(exit)) throw new Error(`${what}: --exit must be one of ${REFINE_CAP_EXITS.join(', ')}; nothing was written`);
+    if (exit === 'c' && !CAP_ROUTES.includes(route)) throw new Error(`${what}: exit (c) names its route, --route ${CAP_ROUTES.join('|')}; nothing was written`);
+    if (exit !== 'c' && route !== undefined) throw new Error(`${what}: only exit (c) names a route; nothing was written`);
+    if (exit === 'c' && route === 'follow-up' && !isText(followUp)) throw new Error(`${what}: a follow-up route takes the follow-up the owner names (--follow-up-file); nothing was written`);
+    if (!(exit === 'c' && route === 'follow-up') && followUp !== undefined) throw new Error(`${what}: only a follow-up route takes a follow-up; nothing was written`);
+  }
+  if (action === 'recurring') {
+    if (!isRefineCapGateId(gateId)) throw new Error(`${what}: --gate-id is the id of the pending recurring-finding gate, as judge printed it; nothing was written`);
+    if (!RECURRING_ANSWERS.includes(answer)) throw new Error(`${what}: --answer must be one of ${RECURRING_ANSWERS.join(', ')}; nothing was written`);
+    if (answer === 'fix-now' && codeLimits !== undefined) throw new Error(`${what}: a fix-now answer writes no limit; nothing was written`);
+  }
+  if (resolution !== undefined && !isText(resolution)) throw new Error(`${what}: the resolution is non-empty text when given; nothing was written`);
+  if (handoff !== undefined && !isText(handoff)) throw new Error(`${what}: the handoff is non-empty text when given; nothing was written`);
+  return withFileLock(workflowPath, async (ownership) => {
+    const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+    if (frontmatter.persona !== undefined && frontmatter.persona !== personaName()) throw new Error(`${what}: the workflow is ${frontmatter.persona}'s, not ${personaName()}'s; nothing was written`);
+    if (frontmatter.current_phase === 'phase-7-commit') throw new Error(`${what}: a commit of this workflow is in progress (current_phase phase-7-commit); nothing was written`);
+    const nowIso = isoUtc(now);
+    const run = refineCapRun(frontmatter, runId, what);
+    let doc;
+    try {
+      doc = editableRefineCap(frontmatter[REFINE_CAP_KEY], run.id);
+    } catch (err) {
+      if (err instanceof RefineCapError) throw new Error(`${what}: ${err.message}`);
+      throw err;
+    }
+    const write = async (next, { runsRaw, note, nextStep, nextAction, extra = {} } = {}) => {
+      frontmatter[REFINE_CAP_KEY] = encodeRefineCap(next);
+      if (runsRaw !== undefined) frontmatter[REFINE_RUNS_KEY] = runsRaw;
+      Object.assign(frontmatter, extra);
+      if (nextStep !== undefined) applyNextStepWrite(frontmatter, resolveNextStepWrite(nextStep, false));
+      if (nextAction !== undefined) frontmatter.next_action = nextAction;
+      frontmatter.updated_at = nowIso;
+      frontmatter.host_history = [...(frontmatter.host_history ?? []), { host: writerHost, at: nowIso, event: 'updated' }];
+      // The record stays within what a reader reads (withCodeLimits' bound).
+      try {
+        assertKnownLimitsBound(frontmatter, KNOWN_LIMITS_PREFLIGHT_ROOM);
+      } catch (err) {
+        if (err instanceof KnownLimitsBoundError) throw new Error(`${what}: ${err.message.replace('the known-limits record', 'the write')}; nothing was written`);
+        throw err;
+      }
+      await writeWorkflow(workflowPath, frontmatter, note === undefined ? body : appendToBody(body, note), ownership);
+    };
+    const runOpen = () => {
+      if (run.state !== 'open') throw new Error(`${what}: refine run ${run.id} ended ${run.state}; nothing was written`);
+    };
+    const lastSettled = () => run.passes.filter((p) => p.state === 'settled').at(-1)?.id ?? null;
+
+    if (action === 'check') {
+      runOpen();
+      let tree;
+      try {
+        tree = await refineCapTree(repoRoot, workflowPath, frontmatter);
+      } catch (err) {
+        throw new Error(`${what}: ${err.message}; nothing was written`);
+      }
+      let next;
+      try {
+        next = recordCheck(doc, { name: check?.name, result: check?.result, tree, now: nowIso });
+      } catch (err) {
+        if (err instanceof RefineCapError) throw new Error(`${what}: ${err.message}; nothing was written`);
+        throw err;
+      }
+      await write(next);
+      return { action, run: run.id, check: next.checks.find((c) => c.name === check.name) };
+    }
+
+    if (action === 'judge') {
+      runOpen();
+      if (doc.gate !== null) throw new Error(`${what}: the gate ${doc.gate.id} (${doc.gate.kind}) is pending: clear it first; nothing was written`);
+      const pending = frontmatter.awaiting_owner_gate;
+      if (pending !== undefined) throw new Error(`${what}: the owner gate ${pending} is pending: it is resolved before the refine run is judged (ADR-0073 Decision 3, One gate at a time); nothing was written`);
+      if (evidencePass !== lastSettled()) throw new Error(`${what}: the classification reads pass ${evidencePass ?? 'none'}, but the latest settled pass of refine run ${run.id} is ${lastSettled() ?? 'none'}: classify the latest synthesis; nothing was written`);
+      const checks = await refineCapCheckStates({ workflowPath, repoRoot, frontmatter, doc, classification: cls });
+      if (checks.error !== null) throw new Error(`${what}: ${checks.error}; nothing was written`);
+      let judgment;
+      try {
+        judgment = refineCapJudgment({ frontmatter, run, doc, classification: cls, failedChecks: checks.failed.map((c) => c.name) });
+      } catch (err) {
+        if (err instanceof RefineCapError) throw new Error(`${what}: ${err.message}; nothing was written`);
+        throw err;
+      }
+      if (judgment.outcome === 'continue') return { action, run: run.id, ...judgment };
+      if (judgment.outcome === 'complete') {
+        const problems = await refineCapCloseProblems({ workflowPath, repoRoot, frontmatter, run, doc, classification: cls, limits: judgment.limits, handoff });
+        if (problems.length > 0 && judgment.passes_left !== false) return { action, run: run.id, outcome: 'complete-blocked', problems, limits: judgment.limits };
+        if (problems.length > 0) {
+          // No pass is left to make the limits provable: the run stops at the
+          // gate, exit (c), rather than with no way on.
+          const { outcome: _o, passes_left: _p, ...rest } = judgment;
+          judgment = { ...rest, outcome: 'gate', reason: 'budget', exits: ['c'] };
+        }
+      }
+      if (judgment.outcome === 'complete') {
+        let ended;
+        try {
+          ended = endRefineRun(frontmatter[REFINE_RUNS_KEY], { runId: run.id, state: 'complete', now: nowIso });
+        } catch (err) {
+          if (err instanceof RefineRunError) throw new Error(`${what}: ${err.message}`);
+          throw err;
+        }
+        const note = `### Refine run ${run.id} complete at ${nowIso}\n\n` +
+          (judgment.limits.length > 0 ? `Known limits written for: ${judgment.limits.join(', ')}.\n\n` : 'No blocker or MAJOR finding is left open.\n\n') +
+          (cls.deliverable === 'designer-post-code' && judgment.limits.length > 0 ? `${handoff.trim()}\n\n` : '');
+        await write(doc, { runsRaw: ended.raw, note, nextStep: NEXT_AFTER_COMPLETE(), nextAction: capabilityOn('commit_surface') ? `Commit the change (${commandPrefix()}commit): refine run ${run.id} completed` : `Publish the ${loadPersona({ require: ['deliverable_noun'] }).deliverable_noun}: refine run ${run.id} completed` });
+        return { action, run: run.id, outcome: 'complete', limits: judgment.limits };
+      }
+      const id = newRefineCapGateId(nowIso, random);
+      const gate = judgment.outcome === 'recurring' ? 'recurring-finding' : 'refine-cap';
+      const next = setRefineCapGate(doc, { judgment: { ...judgment, evidence_pass: evidencePass }, classification: cls, now: nowIso, gateId: id });
+      applyOwnerGate(frontmatter, refineCapGateFields(workflowPath, gate, nowIso));
+      const note = gate === 'recurring-finding'
+        ? `### Owner gate: recurring-finding (${id}) at ${nowIso}\n\nRefine run ${run.id}: ${judgment.keys.join(', ')} recur. Fix now, or defer as a known limit the owner accepts (refine-cap --action recurring --gate-id ${id}).\n\n<a id="recurring-finding"></a>\n\n`
+        : `### Refine cap reached\n\n<a id="refine-cap"></a>\n\nGate ${id} at ${nowIso}: refine run ${run.id} stops (${judgment.reason}). Exits offered: ${next.gate.exits.map((e) => `(${e})`).join(', ')}. Open blockers: ${judgment.blockers.join(', ') || 'none'}; deferrable: ${judgment.limits.join(', ') || 'none'}.\n\n`;
+      await write(next, { note, nextStep: { kind: 'owner-decision', confidence: 'HIGH' }, nextAction: `Owner: resolve ${gate} ${id} in ${commandPrefix()}refine's Owner decision step` });
+      return { action, run: run.id, outcome: 'gate', gate, gate_id: id, ...(gate === 'refine-cap' ? { reason: judgment.reason, exits: next.gate.exits } : { keys: judgment.keys }), limits: judgment.limits, blockers: judgment.blockers };
+    }
+
+    // clear and recurring: the pending gate, by its id; a replay of the same
+    // resolution (every input carrying the owner's decision) answers already.
+    const kind = action === 'clear' ? 'refine-cap' : 'recurring-finding';
+    const pick = action === 'clear' ? exit : answer;
+    const digestOf = (v) => (v === undefined ? null : sha256Cap(typeof v === 'string' ? v.trim() : JSON.stringify(v)));
+    const resolutionDoc = action === 'clear'
+      ? { exit, route: route ?? null, follow_up: digestOf(followUp), handoff: digestOf(handoff), resolution: digestOf(resolution) }
+      : { answer, code_limits: digestOf(codeLimits), resolution: digestOf(resolution) };
+    let resolved;
+    try {
+      resolved = resolveRefineCapGate(doc, { gateId, kind, exit: pick, resolution: resolutionDoc, now: nowIso });
+    } catch (err) {
+      if (err instanceof RefineCapError) throw new Error(`${what}: ${err.message}`);
+      throw err;
+    }
+    if (resolved.already) return { action, run: run.id, gate_id: gateId, already: true };
+    // The generic gate key is this gate's, or absent when an older release's
+    // generic clear removed it (a mixed-release recovery); any other gate set
+    // is resolved first.
+    if (frontmatter.awaiting_owner_gate !== undefined && frontmatter.awaiting_owner_gate !== kind) throw new Error(`${what}: the owner gate set on this workflow is ${frontmatter.awaiting_owner_gate}, not ${kind}; nothing was written`);
+    runOpen();
+    const gateRec = doc.gate;
+    const stored = storedClassification(gateRec);
+    if (gateRec.evidence_pass !== lastSettled()) throw new Error(`${what}: the gate ${gateId} was set on pass ${gateRec.evidence_pass ?? 'none'}, but the latest settled pass is ${lastSettled() ?? 'none'}; nothing was written`);
+    // The gate as the judgment gives it again on its own classification and
+    // the failed checks it stored (a check recorded, or the tree edited,
+    // since moves no exit: exit (b) proves the checks on the tree itself): a
+    // record edited by hand, or a run that moved on, is refused.
+    let again = refineCapJudgment({ frontmatter, run, doc: { ...doc, gate: null }, classification: stored, failedChecks: gateRec.kind === 'refine-cap' ? gateRec.failed_checks : [] });
+    // A completion with no pass left is set as the budget gate when its limits
+    // could not be proved (the judge above): judged again, it is that gate.
+    if (again.outcome === 'complete' && again.passes_left === false) {
+      const { outcome: _o, passes_left: _p, ...rest } = again;
+      again = { ...rest, outcome: 'gate', reason: 'budget', exits: ['c'] };
+    }
+    const same = kind === 'recurring-finding'
+      ? again.outcome === 'recurring' && again.keys.join() === gateRec.keys.join()
+      : again.outcome === 'gate' && again.reason === gateRec.reason && again.exits.join() === gateRec.exits.join() && again.limits.join() === gateRec.limits.join();
+    if (!same) throw new Error(`${what}: the gate ${gateId} is not the one its classification gives now (${again.outcome}${again.reason ? `, ${again.reason}` : ''}); nothing was written`);
+    const clearGate = () => { for (const k of AWAITING_OWNER_KEYS) delete frontmatter[k]; };
+    const heading = `### Owner gate resolved: ${kind} at ${nowIso}\n\n`;
+    const said = resolution === undefined ? '' : `${resolution.trim()}\n\n`;
+
+    if (action === 'recurring') {
+      const keys = gateRec.keys;
+      const rows = keys.map((k) => stored.rows.find((r) => r.key === k));
+      let extra = {};
+      // A fix no pass can make is no fix-now (Decision 3): the owner defers
+      // it, and the judgment routes the run while it still blocks (exit (c)).
+      if (answer === 'fix-now' && rows.some((r) => r.fixable_by_pass === false)) {
+        throw new Error(`${what}: no refine pass can fix ${rows.filter((r) => r.fixable_by_pass === false).map((r) => r.key).join(', ')} (fixable_by_pass false): answer defer, and the next judgment routes the run while it blocks (exit (c)); nothing was written`);
+      }
+      if (answer === 'defer' && stored.deliverable === 'code') {
+        if (codeLimits === undefined) throw new Error(`${what}: a deferral of a code change writes the accepted entries in the same write (--code-limits-file, an accepted entry per finding: ${keys.join(', ')}); nothing was written`);
+        const upserts = Array.isArray(codeLimits?.upsert) ? codeLimits.upsert : [];
+        const named = upserts.map((e) => (typeof e?.key === 'string' && e.key.startsWith('finding:') ? e.key.slice('finding:'.length) : null));
+        const outside = named.filter((k) => k === null || !keys.includes(k));
+        if (outside.length > 0 || upserts.some((e) => e?.accepted !== true) || (codeLimits.remove ?? []).length > 0) throw new Error(`${what}: the deferral writes only accepted entries of the gate's findings (${keys.join(', ')}); nothing was written`);
+        const severityOf = (k) => rows.find((r) => r.key === k)?.severity;
+        if (upserts.some((e, i) => e?.severity !== severityOf(named[i]))) throw new Error(`${what}: each accepted entry keeps its finding's severity (${keys.map((k) => `${k} ${severityOf(k)}`).join(', ')}); nothing was written`);
+        const missing = keys.filter((k) => !named.includes(k));
+        if (missing.length > 0) throw new Error(`${what}: the accepted entries do not name ${missing.join(', ')}; nothing was written`);
+        try {
+          const acceptedBy = { gate: 'recurring-finding', exit: 'defer', decided_at: nowIso };
+          const out = applyCodeLimitsWrite(frontmatter[CODE_LIMITS_KEY], codeLimits, { origin: { kind: 'refine-run', run: run.id }, acceptedBy, now: nowIso });
+          extra = { [CODE_LIMITS_KEY]: out.raw };
+        } catch (err) {
+          throw new Error(`${what}: ${err.message.replace(/; nothing was written$/, '')}; nothing was written`);
+        }
+      } else if (codeLimits !== undefined) {
+        throw new Error(`${what}: only a deferral of a code change writes code limits entries; nothing was written`);
+      }
+      clearGate();
+      // Fix now (Decision 3, Recurring findings): with a pass of the budget
+      // left, it spends that pass; after the budget with the grant unused, it
+      // is exit (a), the final pass, granted here; with no pass left, or a fix
+      // no pass can make, it is exit (c), which the refine-cap gate the next
+      // judgment sets offers alone.
+      const settled = run.passes.filter((p) => p.state === 'settled').length;
+      const unfixable = rows.some((r) => r.fixable_by_pass === false);
+      let runsRaw;
+      let nextStep = { kind: 'verb', verb: 'refine', confidence: 'HIGH' };
+      let nextAction = `Run the next refine pass (refine run ${run.id})`;
+      if (answer === 'fix-now' && !unfixable && settled >= REFINE_PASS_BUDGET && run.final_grant === 'none' && run.rejected_batches < 2) {
+        try {
+          runsRaw = grantFinalPass(frontmatter[REFINE_RUNS_KEY], { runId: run.id }).raw;
+        } catch (err) {
+          if (err instanceof RefineRunError) throw new Error(`${what}: ${err.message}`);
+          throw err;
+        }
+        nextAction = `Run the final refine pass (refine run ${run.id}, exit (a) granted with the fix)`;
+      } else if (answer === 'fix-now' && (unfixable || settled >= REFINE_PASS_BUDGET || run.rejected_batches >= 2)) {
+        nextAction = `Judge refine run ${run.id} again (refine-cap --action judge): ${unfixable ? 'no pass can make this fix' : 'no pass is left for the fix'}, so the refine-cap gate routes it (exit (c))`;
+      } else if (answer === 'defer') {
+        nextAction = `Judge refine run ${run.id} again (refine-cap --action judge)${stored.deliverable === 'document' ? ', once the accepted entry is written in the document\'s Known limits section (known-limits-write)' : ''}`;
+      }
+      const note = `${heading}${said}${answer === 'fix-now' ? 'Fix now' : 'Defer as a known limit the owner accepts'}: ${keys.join(', ')} (gate ${gateId}, refine run ${run.id}).\n\n`;
+      await write(resolved.doc, { runsRaw, note, nextStep, nextAction, extra });
+      return { action, run: run.id, gate_id: gateId, answer, keys, final_grant: runsRaw !== undefined, decided_at: nowIso };
+    }
+
+    // refine-cap clear.
+    if (exit === 'a') {
+      let runsRaw;
+      try {
+        runsRaw = grantFinalPass(frontmatter[REFINE_RUNS_KEY], { runId: run.id }).raw;
+      } catch (err) {
+        if (err instanceof RefineRunError) throw new Error(`${what}: ${err.message}`);
+        throw err;
+      }
+      clearGate();
+      await write(resolved.doc, { runsRaw, note: `${heading}${said}Exit (a): one final refine pass (gate ${gateId}, refine run ${run.id}).\n\n`, nextStep: { kind: 'verb', verb: 'refine', confidence: 'HIGH' }, nextAction: `Run the final refine pass (refine run ${run.id})` });
+      return { action, run: run.id, gate_id: gateId, exit };
+    }
+    if (exit === 'b') {
+      const problems = await refineCapCloseProblems({ workflowPath, repoRoot, frontmatter, run, doc, classification: stored, limits: gateRec.limits, handoff });
+      // Not yet provable: the structured outcome, nothing written, the gate
+      // still pending (as judge's complete-blocked).
+      if (problems.length > 0) return { action, run: run.id, gate_id: gateId, exit, outcome: 'blocked', problems, limits: gateRec.limits };
+      let ended;
+      try {
+        ended = endRefineRun(frontmatter[REFINE_RUNS_KEY], { runId: run.id, state: 'complete', now: nowIso, ownerGate: 'refine-cap' });
+      } catch (err) {
+        if (err instanceof RefineRunError) throw new Error(`${what}: ${err.message}`);
+        throw err;
+      }
+      clearGate();
+      const note = `${heading}${said}Exit (b): closed with known limits for ${gateRec.limits.join(', ') || 'no finding'} (gate ${gateId}, refine run ${run.id}).\n\n` +
+        (stored.deliverable === 'designer-post-code' && gateRec.limits.length > 0 ? `${handoff.trim()}\n\n` : '');
+      await write(resolved.doc, { runsRaw: ended.raw, note, nextStep: NEXT_AFTER_COMPLETE(), nextAction: capabilityOn('commit_surface') ? `Commit the change with its known limits (${commandPrefix()}commit)` : `Publish the ${loadPersona({ require: ['deliverable_noun'] }).deliverable_noun} with its known limits` });
+      return { action, run: run.id, gate_id: gateId, exit, outcome: 'closed', limits: gateRec.limits };
+    }
+    // Exit (c): the run ends incomplete and the workflow moves, in one write.
+    let ended;
+    try {
+      ended = endRefineRun(frontmatter[REFINE_RUNS_KEY], { runId: run.id, state: 'incomplete', now: nowIso, ownerGate: 'refine-cap' });
+    } catch (err) {
+      if (err instanceof RefineRunError) throw new Error(`${what}: ${err.message}`);
+      throw err;
+    }
+    clearGate();
+    const start = frontmatter.workflow_type === 'start';
+    const position = routePosition({ route, persona: personaName(), start });
+    const next = resolved.doc;
+    const extra = {};
+    if (start) {
+      extra.verb = position.verb;
+      extra.current_phase = position.phase;
+    }
+    let nextStep;
+    let nextAction;
+    // Every route leaves the workflow open: a hold until the owner leaves it,
+    // a decide or investigate until that verb ends.
+    frontmatter.terminal_marker = false;
+    if (route === 'follow-up') {
+      next.hold = { gate: gateId, run_ended_at: nowIso, follow_up_sha256: sha256Cap(followUp.trim()), set_at: nowIso, consumed: null };
+      nextStep = { kind: 'owner-decision', confidence: 'HIGH' };
+      nextAction = `Owner: take up the follow-up of refine run ${run.id}, then leave the hold (refine-hold --to critique${capabilityOn('commit_surface') ? '|commit' : ''}|close)`;
+    } else {
+      nextStep = { kind: 'verb', verb: route, confidence: 'HIGH' };
+      nextAction = `Run ${commandPrefix()}${route}: refine run ${run.id} was routed there at the refine cap`;
+    }
+    const note = `${heading}${said}Exit (c): refine run ${run.id} ended incomplete, routed to ${route === 'follow-up' ? 'a follow-up' : `${commandPrefix()}${route}`} (gate ${gateId}).\n\n` +
+      (route === 'follow-up' ? `${followUp.trim()}\n\n` : '');
+    await write(next, { runsRaw: ended.raw, note, nextStep, nextAction, extra });
+    return { action, run: run.id, gate_id: gateId, exit, route, ...(start ? { current_phase: position.phase, verb: position.verb } : {}) };
+  }, { env, host: writerHost, writer: LANE_WRITERS.plain });
+}
+
+const sha256Cap = (text) => createHash('sha256').update(text).digest('hex');
+
+// The phase a start workflow continues at once it leaves the hold: the last
+// declared phase of `verb` (the engineer's implementation review for
+// critique, its resolve phase before a commit), else the persona's first
+// phase, where its start drives the verbs.
+function holdLeavePhase(verb) {
+  const phases = (loadPersona().lifecycle?.phases ?? []).filter((p) => p.id !== REFINE_CAP_HOLD_PHASE);
+  return phases.filter((p) => p.verb === verb).at(-1)?.id ?? phases[0]?.id ?? null;
+}
+
+/**
+ * ADR-0073 Decision 3, exit (c) (implementation note of 2026-12-15) — leave
+ * the follow-up hold exit (c) left: `to` critique (the next step), commit
+ * (the engineer's: the owner's commit after an incomplete run, in the same
+ * write) or close (the deliverable closes as it stands; a persona with no
+ * commit surface ends at handoff-complete, its manual handoff, with no
+ * convergence-gated publish, K-1). The hold named by its gate and run is
+ * taken once; a replay with the same destination and note answers already.
+ */
+export async function writeRefineHold({ workflowPath, runId, gateId, to, note = undefined, host = undefined, env = process.env, now = new Date() }) {
+  const what = `refine-hold --to ${to}`;
+  if (!HOLD_DESTINATIONS.includes(to)) throw new Error(`refine-hold: --to must be one of ${HOLD_DESTINATIONS.join(', ')}; nothing was written`);
+  if (to === 'commit' && !capabilityOn('commit_surface')) throw new Error(`${what}: ${personaName()} has no commit surface; leave the hold with critique or close (ADR-0073, K-1); nothing was written`);
+  if ((to === 'commit' || to === 'close') && !isText(note)) throw new Error(`${what}: the owner's reason is required (--note-file); nothing was written`);
+  if (note !== undefined && !isText(note)) throw new Error(`${what}: the note is non-empty text when given; nothing was written`);
+  if (!isRefineCapGateId(gateId)) throw new Error(`${what}: --gate-id is the gate whose exit (c) left the hold; nothing was written`);
+  const writerHost = validHost(host === undefined ? (env.AGENTIC_HOST || 'claude') : host);
+  refuseAutopilotResolution(env, what);
+  const decision = sha256Cap(JSON.stringify({ to, note: note === undefined ? null : note.trim() }));
+  const handoffClose = to === 'close' && !capabilityOn('commit_surface');
+  const result = await withFileLock(workflowPath, async (ownership) => {
+    const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+    if (frontmatter.persona !== undefined && frontmatter.persona !== personaName()) throw new Error(`${what}: the workflow is ${frontmatter.persona}'s, not ${personaName()}'s; nothing was written`);
+    const nowIso = isoUtc(now);
+    const d = decodeRefineCap(frontmatter[REFINE_CAP_KEY]);
+    if (d.state !== 'ok') throw new Error(`${what}: the refine-cap record ${d.state === 'absent' ? 'is absent: no hold was left' : `cannot be read (${d.diagnostic})`}; nothing was written`);
+    const doc = d.doc;
+    if (doc.run !== runId || doc.hold === null || doc.hold.gate !== gateId) throw new Error(`${what}: no follow-up hold of gate ${gateId} and refine run ${runId} is recorded; nothing was written`);
+    if (doc.hold.consumed !== null) {
+      if (doc.hold.consumed.to === to && doc.hold.consumed.decision_sha256 === decision) return { to, run: runId, gate_id: gateId, already: true };
+      throw new Error(`${what}: the hold was left already, to ${doc.hold.consumed.to}${doc.hold.consumed.to === to ? ', with another note' : ''}; nothing was written`);
+    }
+    if (frontmatter.awaiting_owner_gate !== undefined) throw new Error(`${what}: the owner gate ${frontmatter.awaiting_owner_gate} is pending: it is resolved first; nothing was written`);
+    const runs = decodeRefineRunsStrict(frontmatter[REFINE_RUNS_KEY]);
+    const last = runs.state === 'ok' ? runs.doc.runs.at(-1) : null;
+    if (last?.id !== runId || last.state !== 'incomplete' || last.ended_at !== doc.hold.run_ended_at) throw new Error(`${what}: refine run ${runId} is no longer the latest run, ended incomplete when the hold was left; nothing was written`);
+    const next = structuredClone(doc);
+    next.hold.consumed = { to, at: nowIso, decision_sha256: decision };
+    frontmatter[REFINE_CAP_KEY] = encodeRefineCap(next);
+    const start = frontmatter.workflow_type === 'start';
+    const said = note === undefined ? '' : `${note.trim()}\n\n`;
+    let text = `### Owner decision: leave the refine-cap hold (${gateId}) to ${to} at ${nowIso}\n\n${said}`;
+    // Every destination but the manual handoff leaves the workflow open.
+    if (!handoffClose) frontmatter.terminal_marker = false;
+    if (to === 'critique') {
+      applyNextStepWrite(frontmatter, resolveNextStepWrite({ kind: 'verb', verb: 'critique', confidence: 'HIGH' }, false));
+      frontmatter.next_action = `Run ${commandPrefix()}critique on the deliverable as it stands after the follow-up`;
+      if (start) {
+        frontmatter.verb = 'critique';
+        frontmatter.current_phase = holdLeavePhase('critique') ?? frontmatter.current_phase;
+      }
+    } else if (to === 'commit') {
+      let out;
+      try {
+        out = applyRefineCommitOverride(frontmatter[REFINE_RUNS_KEY], frontmatter[REFINE_COMMIT_OVERRIDE_KEY], { runId, now: nowIso, noteSha256: sha256Cap(note.trim()) });
+      } catch (err) {
+        if (err instanceof RefineRunError) throw new Error(`${what}: ${err.message}`);
+        throw err;
+      }
+      if (out.changed) frontmatter[REFINE_COMMIT_OVERRIDE_KEY] = out.raw;
+      applyNextStepWrite(frontmatter, resolveNextStepWrite({ kind: 'commit', confidence: 'HIGH' }, false));
+      frontmatter.next_action = `Commit the change as it stands (${commandPrefix()}commit): the owner decided to commit after incomplete refine run ${runId}`;
+      if (start) {
+        frontmatter.verb = 'refine';
+        frontmatter.current_phase = holdLeavePhase('refine') ?? frontmatter.current_phase;
+      }
+      text = `### Owner decision: commit after incomplete refine run ${runId} at ${nowIso}\n\n${said}`;
+    } else if (!handoffClose) {
+      // The engineer's close: the workflow closes as it stands through its
+      // commit surface's close, from the phase before the commit.
+      applyNextStepWrite(frontmatter, resolveNextStepWrite({ kind: 'done', confidence: 'HIGH' }, false));
+      frontmatter.next_action = `Close the workflow as it stands (${commandPrefix()}commit closes it without a commit when there is no change): the owner closed it after incomplete refine run ${runId}`;
+      if (start) {
+        frontmatter.verb = 'refine';
+        frontmatter.current_phase = holdLeavePhase('refine') ?? frontmatter.current_phase;
+      }
+    } else {
+      // K-1: with no commit surface, the close is the owner's manual handoff.
+      // The run is incomplete, so no convergence-gated publish follows: the
+      // lifecycle ends at handoff-complete, never at publish-needed.
+      applyNextStepWrite(frontmatter, resolveNextStepWrite({ kind: 'done', confidence: 'HIGH' }, false));
+      frontmatter.current_phase = HANDOFF_COMPLETE_PHASE;
+      frontmatter.terminal_marker = true;
+      frontmatter.next_action = `Hand the ${loadPersona({ require: ['deliverable_noun'] }).deliverable_noun} over as it stands: no publish follows incomplete refine run ${runId}`;
+      text += `Manual handoff: refine run ${runId} ended incomplete, so no convergence-gated publish follows (ADR-0073, K-1). The deliverable is handed over as it stands, with the open findings the owner's handoff names.\n\n`;
+    }
+    frontmatter.updated_at = nowIso;
+    frontmatter.host_history = [...(frontmatter.host_history ?? []), { host: writerHost, at: nowIso, event: 'updated' }];
+    await writeWorkflow(workflowPath, frontmatter, appendToBody(body, text), ownership);
+    return { to, run: runId, gate_id: gateId, already: false };
+  }, { env, host: writerHost, writer: LANE_WRITERS.plain });
+  // The manual handoff is a terminal transition: its handoff is emitted as
+  // set-terminal's is, once the write landed and the lock was released.
+  if (handoffClose && result.already === false) await emitPrimaryHandoff({ workflowPath, host: writerHost });
+  return result;
+}
+
+/** Read-only: the refine-cap record as a reader sees it. */
+export async function readRefineCap({ workflowPath }) {
+  const { frontmatter } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+  const d = decodeRefineCap(frontmatter[REFINE_CAP_KEY]);
+  if (d.state !== 'ok') return { state: d.state, diagnostic: d.diagnostic, run: null, gate: null, hold: null, resolved: [], checks: [] };
+  return { state: 'ok', diagnostic: null, run: d.doc.run, gate: d.doc.gate, hold: outstandingHold(d.doc), resolved: d.doc.resolved, checks: d.doc.checks };
 }
 
 // git's object id for `bytes` as the blob `path` would hold (its clean
@@ -9582,9 +10349,19 @@ export async function knownLimitsEvidence({ workflowPath, repoRoot, runId, expec
   if (run?.id !== runId) return end('unavailable', runs.doc.runs.some((r) => r.id === runId) ? 'run-not-latest' : 'no-such-run');
   const settled = run.passes.filter((p) => p.state === 'settled').sort((a, b) => a.number - b.number);
   const pass = settled.at(-1);
-  if (pass === undefined) return end('unavailable', 'no-settled-pass');
-  out.pass = pass.id;
-  out.attempt = pass.attempt?.id ?? null;
+  if (pass !== undefined) {
+    out.pass = pass.id;
+    out.attempt = pass.attempt?.id ?? null;
+  } else {
+    // ADR-0073 Decision 3, exit (b) (implementation note of 2026-12-15) — a
+    // run that stopped before any pass settled (two batches rejected
+    // entirely) is judged on the critique that fed it: the one completed
+    // last before the run started, as limitEvidenceProblem selects it.
+    const fed = (critiqueEvidence(frontmatter) ?? []).filter((c) => Date.parse(c.completed) <= Date.parse(run.started_at))
+      .reduce((best, c) => (best === undefined || Date.parse(c.completed) >= Date.parse(best.completed) ? c : best), undefined);
+    if (fed === undefined) return end('unavailable', 'no-settled-pass');
+    out.attempt = fed.id;
+  }
   const attempts = decodeReviewAttempts(frontmatter[REVIEW_ATTEMPTS_KEY]);
   if (attempts.state === 'later-version' || attempts.state === 'unreadable') return end('not-comparable', `review-attempts-unreadable:${attempts.diagnostic}`);
   const attempt = (attempts.doc?.attempts ?? []).find((a) => a?.id === out.attempt);
@@ -9921,6 +10698,19 @@ function applyOwnerGate(frontmatter, fields) {
   return replaced !== undefined && replaced !== fields.awaiting_owner_run_id ? replaced : null;
 }
 
+// ADR-0073 Decision 3 (implementation note of 2026-12-15) — recurring-finding
+// met inside an open refine run is set by the run's judgment and answered by
+// refine's own writer, which map the answer onto the budget: the generic
+// writers refuse it there (an unreadable record reads as a run open).
+function refuseInsideRefineRun(frontmatter, verb, instead) {
+  const runs = projectRefineRuns(frontmatter[REFINE_RUNS_KEY]);
+  if (runs.state === 'absent' || (runs.state === 'ok' && runs.open_run === null)) return;
+  throw new Error(
+    `recurring-finding is not ${verb} here while ${runs.state === 'ok' ? `refine run ${runs.open_run.id} is open` : `the refine-run record cannot be read (${runs.diagnostic})`}: ` +
+      `use ${instead} (ADR-0073 Decision 3)`,
+  );
+}
+
 /**
  * ADR-0063 D6 — record that this workflow waits on an owner judgment. The
  * surface that pauses sets the gate. Only one gate is modelled at a time:
@@ -9953,6 +10743,7 @@ export async function setAwaitingOwner({
     const text = await readFile(workflowPath, 'utf8');
     const { frontmatter, body } = parseWorkflowFile(text);
     const nowIso = isoUtc(now);
+    if (gate === 'recurring-finding') refuseInsideRefineRun(frontmatter, 'set', 'refine-cap --action judge, which sets it');
     const replacedRunId = applyOwnerGate(frontmatter, fields);
     frontmatter.updated_at = nowIso;
     frontmatter.host_history = [
@@ -10082,6 +10873,10 @@ export async function clearAwaitingOwner({
     if (current !== gate) {
       throw new Error(`the owner gate set on this workflow is ${current}, not ${gate}`);
     }
+    // ADR-0073 Decision 3 (implementation note of 2026-12-15) — inside an
+    // open refine run, recurring-finding is answered on the run's budget, by
+    // refine's own writer.
+    if (gate === 'recurring-finding') refuseInsideRefineRun(frontmatter, 'cleared', 'refine-cap --action recurring --answer fix-now|defer');
     operation.inLock(frontmatter);
     const nowIso = isoUtc(now);
     // C176 — another round at or over the critique cap takes the owner's
@@ -10161,7 +10956,7 @@ const OWNER_GATE_RESOLUTION = Object.freeze({
   'decide-conflict': (p) => `the owner selects a direction in ${p}decide, whose Owner selection step clears the gate`,
   // ADR-0067 Decision 8: critique and investigate stop on it in either mode.
   'peer-conflict': () => 'the owner rules on the contested items in the phase note (after the bounded consensus round proposed there, when it is run), then clears the gate with the ruling and the next step',
-  'recurring-finding': (p) => `the owner decides to fix the finding now or defer it in ${p}refine, whose Owner decision step clears the gate`,
+  'recurring-finding': (p) => `the owner decides to fix the finding now or defer it in ${p}refine, whose Owner decision step clears the gate (inside an open refine run, through state.mjs refine-cap --action recurring --answer fix-now|defer only)`,
   // commit_surface and dispatch_target gates, settable only with those on.
   'staging-set': (p) => `the owner confirms the staging set in ${p}commit, which clears the gate and then commits`,
   'pr-handling': () => 'the owner takes or declines the outward action (push, pull request), then clears the gate',
@@ -10169,7 +10964,7 @@ const OWNER_GATE_RESOLUTION = Object.freeze({
   'critique-cap': () => 'the owner grants further critique rounds (--grant-critique-rounds with the next step refine), or accepts the open findings as known limits (--resolution naming them, the next step commit), then clears the gate',
   // ADR-0073 Decision 3 — any persona's, set and cleared by refine's own
   // writer only (DEDICATED_WRITER_OWNER_GATES).
-  'refine-cap': (p) => `this release reads refine-cap but ships no writer for it, so it cannot resolve the gate: resolve it with the release that set it, where the owner picks one exit in ${p}refine's Owner decision step, of those it offers for the run (ADR-0073 Decision 3 says which apply): a final pass (at most one per refine run), close with the open MAJOR findings as known limits (only when no blocker is open and the run's evidence allows it), or route the workflow (${p}decide, ${p}investigate or a follow-up the owner names), the one exit always open. Only refine's own refine-cap writer clears it, with the exit, and awaiting-owner-clear refuses it; clear it so before any downgrade (ADR-0073 Decisions 3 and 7)`,
+  'refine-cap': (p) => `the owner picks one exit in ${p}refine's Owner decision step, of those it offers for the run (ADR-0073 Decision 3 says which apply): a final pass (at most one per refine run), close with the open MAJOR findings as known limits (only when no blocker is open and the run's evidence allows it), or route the workflow (${p}decide, ${p}investigate or a follow-up the owner names), the one exit always open. Refine's own writer clears the gate with it (state.mjs refine-cap --action clear --gate-id <the gate's id> --exit a|b|c); only that writer clears it, and awaiting-owner-clear refuses it; clear it so before any downgrade, since an older release cannot (ADR-0073 Decisions 3 and 7)`,
   'scope-routing': () => 'the owner chooses the route the phase note recommends, then clears the gate',
 });
 
@@ -10290,7 +11085,10 @@ export async function autopilotPreflight({
   // A gate with a dedicated writer is resolved through it, inside a lifecycle
   // too (ADR-0073 Decision 3: its route moves the lifecycle's position), and
   // never by the hand clear below, which refuses it.
-  const dedicated = DEDICATED_WRITER_OWNER_GATES.has(gate.gate);
+  // recurring-finding met inside a refine run is answered by refine's own
+  // writer too (ADR-0073 Decision 3): the refine-cap record holds its gate.
+  const capGate = gate.gate === 'recurring-finding' ? (await readRefineCap({ workflowPath }).catch(() => null))?.gate : null;
+  const dedicated = DEDICATED_WRITER_OWNER_GATES.has(gate.gate) || capGate?.kind === 'recurring-finding';
   const how = gate.lifecycle && !dedicated
     ? `the owner resolves it, then ${prefix}start resumes the lifecycle, clearing the gate with the phase it continues at`
     : OWNER_GATE_RESOLUTION[gate.gate]?.(prefix) ?? 'the owner resolves it, then clears the gate';
@@ -14873,6 +15671,24 @@ function cliPrintHelp() {
       '  refine-run-status --workflow-path <path>',
       '    Read-only (ADR-0073 Decision 1). The refine-run record as JSON {state,',
       '    open_run, last_ended, runs}.',
+      '  refine-cap --workflow-path <path> --run-id <refine run id> --action check|judge|clear|recurring',
+      '      [--repo-root <checkout>] [--classification-file <json> --evidence-pass <pass id|none>] [--gate-id <rc-…>]',
+      '      [--exit a|b|c] [--route decide|investigate|follow-up] [--follow-up-file <file>]',
+      '      [--answer fix-now|defer] [--code-limits-file <json>] [--check-name <name>',
+      '      --check-result passed|failed] [--handoff-file <file>] [--resolution-file <file>]',
+      '    ADR-0073 Decision 3 — the refine-cap gate\'s own writer. check records a',
+      '    required check on the working tree as it stands; judge, after a settled',
+      '    pass (the classification of that pass\'s synthesis), completes the run,',
+      '    says continue, or sets the gate (recurring-finding first); clear resolves',
+      '    the pending refine-cap gate with the exit the owner picked, and recurring',
+      '    answers recurring-finding inside the run, each on the classification the',
+      '    gate stored. Inert (check, judge) under an autopilot run on Claude;',
+      '    clear and recurring are refused under any autopilot run.',
+      '  refine-hold --workflow-path <path> --run-id <id> --gate-id <rc-…> --to critique|commit|close [--note-file <file>]',
+      '    ADR-0073 Decision 3, exit (c) — leave the follow-up hold once; commit is the',
+      '    commit surface\'s; with no commit surface, close is a manual handoff (K-1).',
+      '  refine-cap-status --workflow-path <path>',
+      '    Read-only: the refine-cap record {state, run, gate, hold, resolved, checks}.',
       '',
       '  review-status --workflow-path <path>',
       '    Read-only (C120). The review ledger as JSON {ledger, carry, recurring,',
@@ -15880,6 +16696,67 @@ async function cliRun(subcommand, flags) {
           host: flags.host ?? (process.env.AGENTIC_HOST || 'claude'),
         });
         process.stdout.write(`${JSON.stringify(out)}\n`);
+        return 0;
+      }
+
+      // ADR-0073 Decision 3 (implementation note of 2026-12-15) — the
+      // refine-cap gate's own writer, the follow-up hold, and their read.
+      case 'refine-cap': {
+        cliTmpdirOnly(flags, ['workflow-path', 'repo-root', 'action', 'run-id', 'gate-id', 'exit', 'answer', 'route', 'classification-file', 'evidence-pass', 'check-name', 'check-result', 'follow-up-file', 'handoff-file', 'resolution-file', 'code-limits-file', 'host']);
+        cliRequire(flags, ['workflow-path', 'action', 'run-id']);
+        if (flags.host !== undefined) validateHost(flags.host);
+        let classification;
+        if (flags['classification-file'] !== undefined) {
+          try {
+            classification = JSON.parse(readTextArgumentFile(flags['classification-file'], '--classification-file'));
+          } catch (err) {
+            throw new Error(`--classification-file: ${err.message}; nothing was written`);
+          }
+        }
+        const text = (name) => (flags[name] === undefined ? undefined : readTextArgumentFile(flags[name], `--${name}`));
+        const out = await writeRefineCap({
+          workflowPath: flags['workflow-path'],
+          repoRoot: flags['repo-root'],
+          action: flags.action,
+          runId: flags['run-id'],
+          gateId: flags['gate-id'],
+          exit: flags.exit,
+          answer: flags.answer,
+          route: flags.route,
+          classification,
+          // `none` before any pass settled.
+          evidencePass: flags['evidence-pass'] === undefined ? undefined : (flags['evidence-pass'] === 'none' ? null : flags['evidence-pass']),
+          check: flags['check-name'] === undefined ? undefined : { name: flags['check-name'], result: flags['check-result'] },
+          followUp: text('follow-up-file'),
+          handoff: text('handoff-file'),
+          resolution: text('resolution-file'),
+          codeLimits: flags['code-limits-file'] === undefined ? undefined : parseCodeLimitsRequest(readTextArgumentFile(flags['code-limits-file'], '--code-limits-file')),
+          host: flags.host,
+        });
+        process.stdout.write(`${JSON.stringify(out)}\n`);
+        return 0;
+      }
+
+      case 'refine-hold': {
+        cliTmpdirOnly(flags, ['workflow-path', 'run-id', 'gate-id', 'to', 'note-file', 'host']);
+        cliRequire(flags, ['workflow-path', 'run-id', 'gate-id', 'to']);
+        if (flags.host !== undefined) validateHost(flags.host);
+        const out = await writeRefineHold({
+          workflowPath: flags['workflow-path'],
+          runId: flags['run-id'],
+          gateId: flags['gate-id'],
+          to: flags.to,
+          note: flags['note-file'] === undefined ? undefined : readTextArgumentFile(flags['note-file'], '--note-file'),
+          host: flags.host,
+        });
+        process.stdout.write(`${JSON.stringify(out)}\n`);
+        return 0;
+      }
+
+      case 'refine-cap-status': {
+        cliTmpdirOnly(flags, ['workflow-path']);
+        cliRequire(flags, ['workflow-path']);
+        process.stdout.write(`${JSON.stringify(await readRefineCap({ workflowPath: flags['workflow-path'] }))}\n`);
         return 0;
       }
 

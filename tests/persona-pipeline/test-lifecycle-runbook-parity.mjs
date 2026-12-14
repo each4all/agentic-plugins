@@ -46,7 +46,9 @@ for (const persona of personasFor('scripts/state.mjs')) {
         deepStrictEqual([c.phase, declared.get(c.phase)], [c.phase, c.verb], `${c.call} records ${c.phase} with ${c.verb}`);
       }
       const seen = new Set(calls.map((c) => c.phase));
-      for (const p of lifecycle.phases) ok(seen.has(p.id), `${p.id} is declared but the runbook never records it`);
+      // The follow-up hold is recorded by refine's own writer at exit (c)
+      // (state.mjs refine-cap, ADR-0073 Decision 3), not by a runbook call.
+      for (const p of lifecycle.phases) if (p.id !== 'phase-8-refine-cap-hold') ok(seen.has(p.id), `${p.id} is declared but the runbook never records it`);
     });
 
     it('ends at the commit with the commit surface, at the owner\'s publish without it', () => {
