@@ -34,6 +34,9 @@ partial`), and the point type's own template applies.
   Other open findings (id, severity, location, text):
   {open findings from critique-scope}
   </scope>
+
+  {the <known_limits> block of § Known limits in review prompts; left out
+  when the list is empty and complete}
   </task>
 
   <structured_output_contract>
@@ -41,6 +44,8 @@ partial`), and the point type's own template applies.
   - <id or NEW> | <resolved|unresolved, for an id> | <CRITICAL|MAJOR|MINOR|SUGGESTION> | <path:start-end> | <in|outside> | <evidence and description>
   Give every targeted id exactly one verdict, with the evidence for it. A
   problem you notice outside the passages is still reported, marked outside.
+  Then a REOPEN line for each listed known limit shown wrong, as the
+  <known_limits> block says.
   </structured_output_contract>
 
   <grounding_rules>
@@ -75,12 +80,17 @@ partial`), and the point type's own template applies.
   Patch (working-tree diff of the refine):
   {orchestrator-collected patch}
   </scope>
+
+  {the <known_limits> block of § Known limits in review prompts; left out
+  when the list is empty and complete}
   </task>
 
   <structured_output_contract>
   The same line format as the Scoped review: every targeted id with one
   verdict and its evidence; a new problem as NEW, in or outside the patched
   passages.
+  Then a REOPEN line for each listed known limit shown wrong, as the
+  <known_limits> block says.
   </structured_output_contract>
   ```
 

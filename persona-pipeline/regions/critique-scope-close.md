@@ -44,6 +44,11 @@ refine-cap known limit (its entry in `critique-scope`'s `findings` carries
 when you restate it; to show the limit wrong, judge it with
 `"reopen": {"limit": "<its limit>", "why": "<one line>"}`, naming that id (a
 CRITICAL report, or `veto` or `conflict`, reopens it too).
+A reviewer names a limit by its qualified id (`<path>#K-<n>`, from
+`known-limits-list`, the ensemble protocol's § Known limits in review
+prompts): the finding is that entry's `ledger_finding`, and `limit` its K-id
+without the path. Never match a reopening by the K-id alone: two documents
+may each hold one.
 Once the close has recorded them,
 the block releases the directory (ADR-0059 Decision 10); a refusal keeps it,
 so the fixed file can be run again.

@@ -194,6 +194,17 @@
       "requires": []
     },
     {
+      "id": "lib-review-limits",
+      "source": "files/scripts/lib/review-limits.mjs",
+      "dest": "scripts/lib/review-limits.mjs",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "requires": []
+    },
+    {
       "id": "lib-refine-rollback",
       "source": "files/scripts/lib/refine-rollback.mjs",
       "dest": "scripts/lib/refine-rollback.mjs",
@@ -4402,6 +4413,31 @@
       "personas": [
         "designer",
         "engineer",
+        "founder"
+      ],
+      "substitutions": {
+        "persona": {
+          "field": "name",
+          "context": "markdown"
+        }
+      }
+    },
+    {
+      "id": "ensemble-known-limits",
+      "template": "regions/ensemble-known-limits.md",
+      "dest": "core/skills/_shared/references/ensemble-protocol.md",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ]
+    },
+    {
+      "id": "ensemble-known-limits-privacy",
+      "template": "regions/ensemble-known-limits-privacy.md",
+      "dest": "core/skills/_shared/references/ensemble-protocol.md",
+      "personas": [
+        "designer",
         "founder"
       ],
       "substitutions": {

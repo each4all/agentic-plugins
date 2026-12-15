@@ -518,6 +518,9 @@ const READER_SUBCOMMANDS = [
   'known-limits-read', 'known-limits-evidence',
   // ADR-0073 Decision 5, item 2 — the code limits record (commit_surface).
   'code-limits',
+  // ADR-0073 Decision 5, item 6 — the Known limits list a review prompt
+  // carries, built from the section, the ledger and the code record.
+  'known-limits-list',
   // ADR-0059 Decisions 9 and 10 — the runbook directories: each makes,
   // releases or lists a directory under TMPDIR and writes no workflow.
   'tmpdir-make', 'tmpdir-release', 'tmpdir-list',

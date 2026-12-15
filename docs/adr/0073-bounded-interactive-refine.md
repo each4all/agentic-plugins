@@ -723,12 +723,31 @@ the verdict: it is fixed, not deferred.
    2026-12-11 (K-3): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-11--the-known-limits-section-and-its-evidence-s4-k-3).*
    *Amended 2026-12-12 (the manifest, the second, the captured limit set,
    masking settings, the latest run, the tree hashed again): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-12--the-critique-of-the-known-limits-write-and-its-evidence-s4).*
-6. **Later reviews.** Critique and refine-verify receive the list. A finding
-   that restates an entry is not new. One that shows the entry's verdict
-   judgment was wrong is reported as reopening that entry, the review records
-   the reopening against the id, and a reopened limit is judged again as a
-   blocker or deferrable. A limit sent to a peer passes the same privacy gate
-   as the artifact it belongs to (the founder's genericization included).
+6. **Later reviews.** Critique and refine-verify receive the list, their
+   local reviewers as their peer; plan-verify does not. A finding that
+   restates an entry is not new. One that shows the entry's verdict judgment
+   was wrong is reported as reopening that entry, the review records the
+   reopening against the id, and a reopened limit is judged again as a
+   blocker or deferrable. An entry is named by a qualified id, its document's
+   path with its `K-<n>` (a code limit, its `K-<n>`), since a `K-<n>` is
+   unique within one document only, and a document's entry is never matched
+   by its K-id alone (a code limit, the one record's, is named by it). The list is read from the deliverable's own records (each
+   document's section, the review ledger's refine-cap limits, the code
+   limits record; a limit kept only in a note, as the note states it), and
+   one a source of it cannot be read for, or with a limit the reconcile has
+   yet to settle, is sent as incomplete, never as empty. A limit a review
+   note reopened is listed as reopened, not as a limit, until a refine
+   removes it or a critique judges it again. A critique records a reopening of a limit the review ledger holds
+   as that finding's reopening (K-4); every other reopening, and every one a
+   refine-verify reports, is recorded in the review's note, the finding open
+   again, and a refine-verify's goes to the next critique to judge. A code
+   limit so reopened stays in its record, and in the commit and pull request
+   bodies, until the refine run that wrote it removes it (an accepted one is
+   not removed). A limit sent to a
+   peer passes the same privacy gate as the artifact it belongs to (the
+   founder's genericization included). *Amended 2026-12-15 (the list, the
+   qualified id, where a reopening is recorded):
+   [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-15--the-known-limits-in-review-prompts-s9).*
 7. A known limit opens no gate of its own, as in ADR-0072 Decision 2 item 3.
 
 ### 6. One confirmation per pass inside a lifecycle
@@ -923,13 +942,13 @@ implements this decision:
 These are mechanics; the invariants above bind them. *Amended 2026-12-15
 (the gate's clear flags and the position exit (c) moves to, decided in
 Decision 3): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-15--the-refine-cap-gates-writer-s8).*
+*Amended 2026-12-15 (the reviewer prompt text, decided in Decision 5 item
+6): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-15--the-known-limits-in-review-prompts-s9).*
 
 - How the refine phase of `/<persona>:start` reaches the ledger carry and the
   batch confirmation, since `refine-scope-record` reaches `commands/refine.md`
   only.
 - The baseline helper for documents without git (C195).
-- The reviewer prompt text that passes Known limits to critique and
-  refine-verify.
 
 ## Consequences
 
@@ -1017,3 +1036,4 @@ The records behind this decision, in [the history file](history/0073-bounded-int
 - 2026-12-13, amendment: [the refine-cap limit in the review ledger (S5)](history/0073-bounded-interactive-refine.md#amendment-2026-12-13--the-refine-cap-limit-in-the-review-ledger-s5)
 - 2026-12-13, amendment: [the code limits record and the commit hold (S6)](history/0073-bounded-interactive-refine.md#amendment-2026-12-13--the-code-limits-record-and-the-commit-hold-s6)
 - 2026-12-15, amendment: [the refine-cap gate's writer (S8)](history/0073-bounded-interactive-refine.md#amendment-2026-12-15--the-refine-cap-gates-writer-s8)
+- 2026-12-15, amendment: [the Known limits in review prompts (S9)](history/0073-bounded-interactive-refine.md#amendment-2026-12-15--the-known-limits-in-review-prompts-s9)
