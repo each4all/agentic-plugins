@@ -13,8 +13,8 @@
 //   otherwise the newest orchestrator in Claude Code's plugin cache whose
 //   manifest names it and that ships the autopilot entry.
 //
-// A terminal is where a run longer than a Claude session's background-task
-// limit (two hours) belongs.
+// A terminal is where a run that must outlive the Claude session belongs: a
+// run started in a session is a background task of it, and ends with it.
 
 import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';

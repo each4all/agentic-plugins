@@ -155,21 +155,27 @@ it.
    the keys with `/runtime:settings`. When the arguments already name a model
    flag, leave `MODELS` empty. A setting that cannot be used (unreadable, or
    an invalid value) refuses the start, naming the key.
-2. **The two-hour limit.** A host background task is stopped after two hours.
-   The run has no clock of its own: its steps, its cost, each step's timeout,
-   a halt or `stop` end it (ADR-0063 D1, amendment of 2026-10-13). Do not
-   count on a host stop to end it cleanly: it may leave no halt record and no
-   exit 2, and the workers, which run detached, may still be at work. After a
-   host stop, run `/orchestrator:autopilot status`; when it shows the run or
-   its worker groups still there, run `/orchestrator:autopilot stop`, which
-   ends them and cleans up after the run; then relaunch, which continues where
-   the state says. A run that may take longer than two hours belongs in a
+2. **Where the run lives.** The run has no clock of its own: its steps, its
+   cost, each step's timeout, a halt or `stop` end it (ADR-0063 D1, amendment
+   of 2026-10-13). Started here, it belongs to this session: leaving the
+   session with its tasks stopped, or closing its terminal, sends the run
+   SIGTERM. Claude Code's exit prompt also offers to move the session to the
+   background, which keeps its tasks running. A session can have a time limit
+   on background tasks; where it has one, the Bash tool's description says so,
+   and the run is stopped at its `timeout`.
+   Do not count on a host stop to end the run cleanly: it may leave no halt
+   record and no exit 2, and the workers, which run detached, may still be at
+   work. After a host stop, run `/orchestrator:autopilot status`; when it
+   shows the run or its worker groups still there, run
+   `/orchestrator:autopilot stop`, which ends them and cleans up after the
+   run; then relaunch, which continues where the state says. A run that must
+   outlive this session, or the limit its background tasks have, belongs in a
    terminal: `preview` prints the command that installs the
    `agentic-autopilot` launcher, and then
    `~/.agentic-plugins/bin/agentic-autopilot start --execute --repo <repo>` (with `--models <plan>` unless the settings set one).
 3. Run the block **as a host background task** — on Claude, the Bash tool's
-   `run_in_background`, with its longest timeout (7200000 ms) — never with a
-   trailing `&`, so the session is told when the run ends:
+   `run_in_background`, with the longest `timeout` the tool allows — never
+   with a trailing `&`, so the session is told when the run ends:
 
 ```bash
 ARGS_DIR='<directory from step 1>'
