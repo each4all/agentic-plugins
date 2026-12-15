@@ -14,9 +14,11 @@ this reference from, cut before its `/core/skills/` directory:
 ```bash
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || REPO_ROOT="$PWD"
 ACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")"
-[ -n "$ACTIVE" ] && node "<plugin-root>/scripts/state.mjs" known-limits-list \
-  --workflow-path "$ACTIVE" --repo-root "$REPO_ROOT" \
-  || echo '{"complete": false, "entries": [], "problems": [{"source": "known-limits-list", "reason": "no workflow, or the read failed"}]}'
+LIST=''
+[ -n "$ACTIVE" ] && LIST="$(node "<plugin-root>/scripts/state.mjs" known-limits-list \
+  --workflow-path "$ACTIVE" --repo-root "$REPO_ROOT")"
+[ -n "$LIST" ] || LIST='{"complete": false, "entries": [], "problems": [{"source": "known-limits-list", "reason": "no workflow, or the read failed"}]}'
+printf '%s\n' "$LIST"
 ```
 
 - `entries`: each limit, named by its qualified id (`qid`): `<path>#K-<n>` for
