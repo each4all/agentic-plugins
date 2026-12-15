@@ -223,6 +223,15 @@ and any web reference lookup).
 
 ### Step 4: Peer ensemble parallel analysis (Review point type)
 
+The prompt, and each local reviewer's, carries the deliverable's Known
+limits list, read with `known-limits-list` after the review scope and before
+any reviewer, local or peer, is launched: §
+Known limits in review prompts of `../_shared/references/ensemble-protocol.md`
+says how to build it, the `REOPEN` line a reviewer returns, and how the
+synthesis records a reopening (ADR-0073 Decision 5, item 6). Invoked
+without its command, the skill closes no ledger and writes no note: present
+each upheld reopening in the result instead.
+
 Launch the peer ensemble (always-max policy; never ask the user, never direct
 them to run companion CLIs manually). The peer receives the **genericized**
 artifact — spec text and/or frontend code, or a verified-local screenshot path,
