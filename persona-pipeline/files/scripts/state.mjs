@@ -76,6 +76,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { assertSafePath } from './validate-commit.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
 import { capabilityOn, commandPrefix, loadPersona, personaName, personaOrRefuse, stateDirRel } from './lib/persona.mjs';
+import { reviewLimitsList } from './lib/review-limits.mjs';
 import { captureWorkingTree, rehashWorkingTree } from './lib/peer-snapshot.mjs';
 import {
   CRITIQUE_OUTCOME_KEY,
@@ -9315,6 +9316,176 @@ export async function readKnownLimits({ workflowPath, repoRoot = undefined, path
   }
 }
 
+/**
+ * ADR-0073 Decision 5, item 6 (implementation note of 2026-12-15) — read-only:
+ * the Known limits list a critique or refine-verify prompt carries
+ * (lib/review-limits.mjs): each document's section entries under a qualified
+ * id (`<path>#K-<n>`), the ledger finding that holds each active refine-cap
+ * limit (the only ones a critique close reopens, K-4), and, for the persona
+ * with a commit surface, the code limits record (`K-<n>`). The documents read
+ * are those the known-limits record wrote, those a ledger limit names and the
+ * Markdown documents the deliverable changed. It
+ * reads the ledger as it stands, an open critique included (critique-scope
+ * opened one before the prompt is built), and anything it cannot read is a
+ * problem that makes the list incomplete, never an empty list.
+ */
+export async function readReviewLimits({ workflowPath, repoRoot }) {
+  // One consistent view (C1-F3): the workflow file and the review ledger are
+  // fingerprinted before and after the read; a write between them (a
+  // reconcile, a close) is read again once, and a second change makes the
+  // list incomplete.
+  for (let attempt = 0; ; attempt += 1) {
+    const before = await reviewLimitsFingerprint(workflowPath);
+    const list = await readReviewLimitsOnce({ workflowPath, repoRoot });
+    const after = await reviewLimitsFingerprint(workflowPath);
+    if (before !== null && before === after) return list;
+    if (attempt >= 1) {
+      const reason = before === null || after === null
+        ? 'the workflow or its review ledger cannot be read as one snapshot'
+        : 'the workflow or its review ledger changed while the list was read; read it again';
+      const problems = [...list.problems, { source: 'workflow', reason }];
+      return { ...list, complete: false, problems };
+    }
+  }
+}
+
+// The bytes the list reads from: the workflow file and its review ledger
+// (absent counts as such), as one digest; null when they cannot be read.
+async function reviewLimitsFingerprint(workflowPath) {
+  try {
+    const text = await readFile(workflowPath, 'utf8');
+    const { frontmatter } = parseWorkflowFile(text);
+    const paths = reviewLedgerPaths(workflowPath, frontmatter.workflow_id);
+    let ledger = '';
+    try {
+      ledger = await readFile(paths.file, 'utf8');
+    } catch (err) {
+      if (err?.code !== 'ENOENT') return null;
+    }
+    return sha256Of(`${text}\u0000${ledger}`);
+  } catch {
+    return null;
+  }
+}
+
+async function readReviewLimitsOnce({ workflowPath, repoRoot }) {
+  const { frontmatter, paths } = await reviewContext(workflowPath, 'known-limits-list');
+  const problems = [];
+  let ledger;
+  try {
+    const read = await readReviewLedger(paths, frontmatter.workflow_id);
+    ledger = read === null
+      ? { state: 'absent', limits: [] }
+      : {
+        state: 'ok',
+        ledger_id: read.ledger_id,
+        limits: read.findings.filter(activeLimit).map((f) => ({ finding: f.id, k_id: f.known_limit.id, path: f.known_limit.path })),
+        // A finding that holds a limit's provenance but is no longer an
+        // active refine-cap limit (reopened, resolved, or deferred again by a
+        // critique): its entry, while the section still shows it, suppresses
+        // nothing (round-2 F1).
+        former: read.findings.filter((f) => !activeLimit(f) && f?.known_limit !== null && typeof f?.known_limit === 'object'
+          && typeof f.known_limit.path === 'string' && typeof f.known_limit.id === 'string')
+          .map((f) => ({ finding: f.id, k_id: f.known_limit.id, path: f.known_limit.path })),
+      };
+  } catch (err) {
+    // Any failure to read it (C1-F8), the other sources kept.
+    ledger = { state: 'unreadable', limits: [], diagnostic: err?.message ?? String(err) };
+  }
+  const record = projectKnownLimits(frontmatter[KNOWN_LIMITS_KEY]);
+  if (record.state !== 'ok') problems.push({ source: 'record', reason: `the known-limits record cannot be read (${record.state}${record.diagnostic ? `: ${record.diagnostic}` : ''}), so the documents it wrote are not known` });
+  // The entries the reconcile has yet to settle, judged as it would judge
+  // them and read only (outstandingLimits): a reopened or resolved limit whose
+  // removal is outstanding, and one rewritten since its decision, which it
+  // lapses. Neither may suppress a finding; nor may an entry on a path it
+  // cannot judge (C1-F2), and when it cannot judge at all, no ledger-backed
+  // entry does.
+  const failedPaths = new Set();
+  if (ledger.state === 'ok') {
+    try {
+      const pending = await outstandingLimits({ workflowPath, repoRoot, now: new Date(), expect: null });
+      ledger.settling = [
+        ...pending.outstanding.map((o) => ({ ...o, reason: 'a critique reopened or resolved it; its removal is outstanding' })),
+        ...pending.lapsed,
+      ];
+      for (const x of pending.failed) {
+        failedPaths.add(x.path);
+        problems.push({ source: 'document', path: x.path, reason: `the reconcile cannot judge it (${x.reason})` });
+      }
+    } catch (err) {
+      // Nothing it would settle is known, a reopened limit whose entry still
+      // shows included: every document the record or the ledger names is
+      // read as unreadable, so none of their entries suppresses a finding.
+      for (const path of [...Object.keys(record.paths), ...ledger.limits.map((l) => l.path), ...ledger.former.map((l) => l.path)]) failedPaths.add(path);
+      problems.push({ source: 'ledger', reason: `the ledger's limits cannot be judged (${err.message})` });
+    }
+  } else if (ledger.state === 'unreadable') {
+    // Which entries a critique reopened is not known (round-2 F3): no entry of
+    // a document the record wrote suppresses a finding.
+    for (const path of Object.keys(record.paths)) failedPaths.add(path);
+  }
+  // The documents: those the known-limits record wrote, those a ledger limit
+  // names, and the Markdown documents the deliverable changed since the
+  // workflow's baseline, as critique-scope reads them (C1-F4), so a section an
+  // earlier workflow wrote is read too.
+  // A checkout that is no git checkout has no such documents; one git cannot
+  // read, a branch other than the workflow's or a baseline that names no
+  // commit leaves them unknown, a problem (C1-F4). Only a changed document
+  // that holds a Known limits heading is read: one without, a symlink or a
+  // file the writer may not target among them, holds no section to list.
+  const artifact = [];
+  const unlisted = (why) => problems.push({ source: 'deliverable', reason: `the deliverable's documents cannot be listed (${why})` });
+  try {
+    const checkout = await workflowCheckout(repoRoot, frontmatter);
+    if (!checkout.ok) {
+      if (checkout.reason !== 'not-a-git-checkout') unlisted(checkout.reason);
+    } else {
+      const base = baselineCommit(checkout.top, frontmatter.git_baseline?.head);
+      if (base === null) unlisted('no baseline commit');
+      else {
+        for (const c of artifactChanges(checkout.top, base, checkout.tree)) {
+          if (c.status === 'D' || !/\.(md|markdown)$/i.test(c.path)) continue;
+          // A regular file only, as the section writer targets (round-2 F6):
+          // a symlink or other entry holds no section of its own.
+          let text;
+          try {
+            const st = await lstat(join(checkout.top, c.path));
+            if (!st.isFile()) continue;
+            text = await readFile(join(checkout.top, c.path), 'utf8');
+          } catch (err) {
+            if (err?.code !== 'ENOENT') problems.push({ source: 'document', path: c.path, reason: `the changed document cannot be read (${err?.code ?? err?.message ?? err})` });
+            continue;
+          }
+          if (/^ {0,3}#{1,6}[ \t]+Known limits\b/im.test(text)) artifact.push(c.path);
+        }
+      }
+    }
+  } catch (err) {
+    unlisted(err?.message ?? String(err));
+  }
+  const docPaths = [...new Set([...Object.keys(record.paths), ...ledger.limits.map((l) => l.path), ...artifact])].sort();
+  const documents = [];
+  for (const path of docPaths) {
+    if (failedPaths.has(path)) {
+      documents.push({ path, state: 'unreadable', diagnostic: 'the reconcile cannot judge it' });
+      continue;
+    }
+    const read = await readKnownLimits({ workflowPath, repoRoot, path });
+    documents.push(read.document.error !== undefined
+      ? { path, state: 'unreadable', diagnostic: read.document.error }
+      : { path, state: 'ok', section: read.document.section });
+  }
+  let code = null;
+  if (capabilityOn('commit_surface')) {
+    const decoded = decodeCodeLimits(frontmatter[CODE_LIMITS_KEY]);
+    code = { state: decoded.state, entries: activeCodeLimits(decoded) ?? [], diagnostic: decoded.diagnostic ?? null };
+  }
+  const list = reviewLimitsList({ documents, ledger, code });
+  // A path both the reconcile and the read call unreadable is one problem.
+  const all = [...problems, ...list.problems.filter((p) => !(p.source === 'document' && failedPaths.has(p.path) && p.qid === undefined))];
+  return { ...list, complete: all.length === 0, problems: all };
+}
+
 // ---------------------------------------------------------------------------
 // ADR-0073 Decision 5, item 2 and Decision 3, exit (c) (implementation note
 // of 2026-12-13) — the engineer's code limits record (lib/code-limits.mjs)
@@ -15643,6 +15814,12 @@ function cliPrintHelp() {
       '  known-limits-read --workflow-path <path> [--repo-root <checkout> --path <document>]',
       '    Read-only. The known-limits record, and the section the document holds.',
       '',
+      '  known-limits-list --workflow-path <path> --repo-root <checkout>',
+      '    Read-only (ADR-0073 Decision 5, item 6). The Known limits list a review',
+      '    prompt carries: {v, complete, entries, problems}, each entry under a',
+      '    qualified id (<path>#K-<n>, a code limit K-<n>); complete is false when',
+      '    a source cannot be read or a limit awaits the reconcile.',
+      '',
       '  known-limits-evidence --workflow-path <path> --repo-root <checkout> --run-id <id>',
       '                        --expected-file <path>',
       '    Read-only (K-3). Whether the only change since the refine run\'s last',
@@ -16642,6 +16819,15 @@ async function cliRun(subcommand, flags) {
         cliRequire(flags, ['workflow-path']);
         if ((flags.path === undefined) !== (flags['repo-root'] === undefined)) throw new Error('known-limits-read: --path and --repo-root go together');
         process.stdout.write(`${JSON.stringify(await readKnownLimits({ workflowPath: flags['workflow-path'], repoRoot: flags['repo-root'], path: flags.path }))}\n`);
+        return 0;
+      }
+
+      // ADR-0073 Decision 5, item 6 — the Known limits list a review prompt
+      // carries; read-only.
+      case 'known-limits-list': {
+        cliTmpdirOnly(flags, ['workflow-path', 'repo-root']);
+        cliRequire(flags, ['workflow-path', 'repo-root']);
+        process.stdout.write(`${JSON.stringify(await readReviewLimits({ workflowPath: flags['workflow-path'], repoRoot: flags['repo-root'] }))}\n`);
         return 0;
       }
 

@@ -2254,3 +2254,132 @@ removes the key as a bounded token before the severity word, so neither a
 one-letter key (`M`) nor a key holding a severity word (`MAJOR-001`) leaves
 part of either as a description (its third verification,
 refine-verify-20261214T174245Z-86e10d).
+
+## Amendment 2026-12-15 — the Known limits in review prompts (S9)
+
+Subtask S9-review-prompts of macro `macro-plan-20261205T122449Z-9428ee`.
+Plan v2 (after the plan's peer review, run
+plan-verify-20261214T221931Z-3d4ac1: 6 gaps, 3 ordering issues, 3 risk areas
+and 6 edge cases, the MAJOR ones adopted) and the owner's decisions of
+2026-12-15: O1 = A (a qualified id), O2 = A (a code limit's reopening in the
+note), O3 = A (a refine-verify's reopening carried to the next critique),
+O4 = A (a limit kept only in a refine note joins the list by its finding
+key). Decision 5 item 6 states the rules; this records how they are built,
+and the bullet on reviewer prompt text leaves *Left to the implementation*.
+
+**The list.** `state.mjs known-limits-list --workflow-path --repo-root`,
+read-only, built by `lib/review-limits.mjs` from three sources: the closing
+Known limits section of each document the known-limits record wrote or a
+ledger limit names (the content: statement, why or accepted effect and gate,
+revisit), the review ledger's active refine-cap limits (which ledger finding
+holds which entry, the only entries a critique close reopens, K-4) and, for
+the persona with a commit surface, the code limits record. It reads the
+ledger as it stands, the generation `critique-scope` just opened included,
+and opens nothing. A `K-<n>` is unique within one document only, so every
+entry is named `<path>#K-<n>` (a code limit `K-<n>`), and nothing is matched
+by the K-id alone: the peer's probe showed a ledger reader accepting either
+of two documents' `K-1`. A source it cannot read, and a ledger limit whose
+section no longer shows it, is listed in `problems` and makes the list
+incomplete; it suppresses nothing.
+
+**The prompts.** One region, `ensemble-known-limits`, in each persona's
+ensemble protocol (§ Known limits in review prompts) holds the read, the
+`<known_limits>` block (inside `<task>`, so it is data under the evidence
+boundary), the reply line `- REOPEN <qualified id> | <evidence>` and the
+synthesis rules. Review, Adversarial-scan and Refine-verify of each persona
+that has them, and the shared Scoped review and Scoped refine-verify, carry
+the block and allow the line; Plan-verify and compose's reuse of Review do
+not. Local reviewers get the same list. A founder's and a designer's list
+passes the artifact's privacy gate (`ensemble-known-limits-privacy`): every
+field genericized, a path that names what the gate hides sent as a label the
+synthesis maps back, a limit that cannot be genericized sent as its id and
+severity, and the scoped prompts carry `<privacy_contract>`.
+
+**Recording a reopening.** An upheld `REOPEN` of an entry the ledger holds,
+in a critique, is the close's `reopen` on that ledger finding (`limit` its
+K-id without the path). Any other (an entry the ledger does not hold, a code
+limit, a limit kept in a note, and every reopening a refine-verify reports,
+since refine has no ledger close) goes to the note under `### Known limits
+reopened`, the finding open again; in a critique with a ledger it is also
+recorded `NEW`, scope `in`, so a scoped critique never leaves it open by
+scope. A refine-verify's reopening is carried into the next critique's
+prompt, which judges and records it.
+
+After the change's review (run review-20261214T234039Z-d19e31): an entry the reconcile has
+yet to settle (a reopened or resolved limit whose removal is outstanding, one
+rewritten since its decision, which the reconcile lapses) is read as the
+reconcile judges it, read only, and listed as a problem, never as a limit; a
+critique whose `critique-scope` moved an unreadable ledger aside sends the list
+as incomplete; the notes a list carries (a note-only limit, a refine-verify's
+reopening) are read from the workflow file's body; an accepted limit is
+reopened only by an upheld `REOPEN` or a severity above the accepted one; a
+reopening is matched by its exact qualified id first, a code limit's bare
+`K-<n>` included; and a skill invoked standalone presents a refine-verify's
+reopening in its result, having no note to write.
+
+Known limits of this implementation:
+
+- A code limit reopened by a review stays in the code limits record, and so
+  in the commit and pull request bodies, until a refine run of the source
+  that wrote it removes it: `code-limits-write` removes only its own run's
+  entries, and a cross-run removal would be a writer and an authority
+  decision of its own (the peer's R1). The note is where the reopening is
+  read.
+- A document whose section was written by hand, never by the known-limits
+  writer and named by no ledger limit, is not read: its entries do not reach
+  the list.
+- A limit kept only in a refine note (a designer's post-code revision) has no
+  record: the list takes it as the note states it, and its reopening is
+  recorded in the note only.
+- The reply names a qualified id; a reviewer that names a bare `K-<n>` held
+  by two documents has its reopening dropped, with a line in the note.
+
+After the critique of the change (round 1, 7 MAJOR): an entry the reconcile
+has yet to settle is a problem even when its section no longer shows it; an
+entry on a path the reconcile cannot judge, and every ledger-backed entry
+when it cannot judge at all, is a problem, never a limit; the documents the
+deliverable changed (its Markdown paths since the workflow's baseline, as
+`critique-scope` reads them) are read too, so a section an earlier workflow
+wrote reaches the list; a ledger read that fails in any way keeps the other
+sources; a reopening any review note records marks its entry reopened until
+a refine removes it or a critique judges it again; and the list is read
+before any reviewer is launched. Its further known limits:
+
+- The list is read from the workflow file and its ledger fingerprinted before
+  and after, read again once on a change and then sent incomplete; a write to
+  a document alone between the two reads is not seen.
+- An `accepted` entry is taken as the section shows it: a section edited by
+  hand to mark an entry accepted, without the owner's decision, is listed as
+  accepted until the writer next judges it.
+- A skill invoked without its command (standalone, or a direct skill call on
+  an active workflow, as Codex allows) closes no ledger and writes no note: it
+  presents each reopening in its result, and nothing carries it to the next
+  critique.
+- Each document is read on its own, repeating the checkout's checks: about 80
+  git subprocesses for 15 documents. A list is read once a review.
+
+After critique round 2 and its refine-verify: a ledger finding that holds a
+limit's provenance but is no longer an active limit (reopened, or resolved)
+makes its entry a problem while the section still shows it as deferred (one
+removed since, or accepted by the owner since, is listed as the section
+shows it); an unreadable ledger makes every
+document the record wrote unreadable to the list; a confirmed carried
+reopening is recorded on its ledger finding as a reopening, never as a plain
+unresolved finding; discovery reads regular files only, and a changed
+document it cannot read is a problem. Its further known limits:
+
+- Discovery reads the documents the deliverable changed since the workflow's
+  baseline: a fresh workflow critiquing a document it has not changed, whose
+  section an earlier workflow wrote, sends no entry of it (no reviewer is
+  told; it may report a limit again).
+- Once a critique moves an unreadable ledger aside, the entries it held are
+  listed as limits again, since what reopened them is not known.
+
+After critique round 3 (the last): the ledger reopening carries the
+synthesis's severity when it differs, and a refine pass marks reopened the
+entries an earlier pass of its run upheld. Its further known limit:
+
+- A refine-cap resolution interrupted between its section write and its
+  ledger deferral leaves a decision the list applies in memory: the entry is
+  listed as a limit reopened by note, while the ledger still holds the
+  finding open, until the next reconcile settles it.
