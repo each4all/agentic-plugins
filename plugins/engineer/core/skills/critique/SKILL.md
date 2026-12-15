@@ -199,9 +199,19 @@ Follow `../_shared/references/orchestration.md`, targeting Review
 Agents based on the implementation's scope and risk areas. Include
 diff hunks and file paths in each reviewer's mission prompt so the
 agent can evaluate before/after behavior rather than only current
-contents. Launch all selected reviewers in parallel.
+contents, and the Known limits list Step 3 names, read first. Launch all
+selected reviewers in parallel.
 
 ### Step 3: Peer ensemble parallel analysis
+
+The prompt, and each local reviewer's, carries the deliverable's Known
+limits list, read with `known-limits-list` after the review scope and before
+any reviewer, local or peer, is launched: §
+Known limits in review prompts of `../_shared/references/ensemble-protocol.md`
+says how to build it, the `REOPEN` line a reviewer returns, and how the
+synthesis records a reopening (ADR-0073 Decision 5, item 6). Invoked
+without its command, the skill closes no ledger and writes no note: present
+each upheld reopening in the result instead.
 
 Simultaneously with subagent dispatch, launch the peer ensemble per
 `../_shared/references/ensemble-protocol.md`:
