@@ -518,6 +518,13 @@ deliverable) the note applies the same rule, listing such a finding under
 
 ### Ensemble dispatch (Review point type)
 
+The prompt, and each local reviewer's, carries the deliverable's Known
+limits list, read with `known-limits-list` after the review scope and before
+any reviewer, local or peer, is launched: §
+Known limits in review prompts of `core/skills/_shared/references/ensemble-protocol.md`
+says how to build it, the `REOPEN` line a reviewer returns, and how the
+synthesis records a reopening (ADR-0073 Decision 5, item 6).
+
 Build the Review prompt (the peer receives the genericized artifact — spec text
 and/or frontend code, or a verified-local screenshot path, **never image bytes**
 — and returns an independent code/text critique across the lenses: usability
@@ -761,6 +768,11 @@ refine-cap known limit (its entry in `critique-scope`'s `findings` carries
 when you restate it; to show the limit wrong, judge it with
 `"reopen": {"limit": "<its limit>", "why": "<one line>"}`, naming that id (a
 CRITICAL report, or `veto` or `conflict`, reopens it too).
+A reviewer names a limit by its qualified id (`<path>#K-<n>`, from
+`known-limits-list`, the ensemble protocol's § Known limits in review
+prompts): the finding is that entry's `ledger_finding`, and `limit` its K-id
+without the path. Never match a reopening by the K-id alone: two documents
+may each hold one.
 Once the close has recorded them,
 the block releases the directory (ADR-0059 Decision 10); a refusal keeps it,
 so the fixed file can be run again.
