@@ -177,6 +177,16 @@ refinements.
 
 ### Step 3: Peer ensemble parallel verification
 
+The prompt carries the deliverable's Known limits list, read with
+`known-limits-list` after the refine record: § Known limits in review
+prompts of `../_shared/references/ensemble-protocol.md` says how to build it;
+a reopening the verification upholds goes to this refine's note under
+`### Known limits reopened`, for the next critique to judge (ADR-0073
+Decision 5, item 6). The note is the invoking command's to write; invoked
+without it (standalone, or a direct skill call on an active workflow),
+present each reopening in the result instead: nothing carries it to the next
+critique then (a known limit of ADR-0073).
+
 Launch the peer ensemble per
 `../_shared/references/ensemble-protocol.md` using the
 **Refine-verify** ensemble point type (peer `task` invocation with

@@ -667,9 +667,22 @@ passages it touched. Otherwise (`full`, no record, or no ledger) build it
 from § Refine-verify, as always: the ledger cannot vouch for a scoped check
 of this tree (`verify.reason` says why). A record that failed leaves the next
 critique full, unless an earlier record of this refine saw the same tree.
+
+Either prompt carries the Known limits list (§ Known limits in review prompts
+of the ensemble protocol). A reopening the refine-verify reports and the
+synthesis upholds is not recorded in the ledger here: the refine note lists it
+under `### Known limits reopened` (`- <qualified id> — <why>`), and the next
+critique's prompt carries it, for that critique to judge and record.
 <!-- pipeline:end refine-scope-record -->
 
 ### Ensemble dispatch (Refine-verify point type)
+
+The prompt carries the deliverable's Known limits list, read with
+`known-limits-list` after the refine record: § Known limits in review
+prompts of `core/skills/_shared/references/ensemble-protocol.md` says how to build it;
+a reopening the verification upholds goes to this refine's note under
+`### Known limits reopened`, for the next critique to judge (ADR-0073
+Decision 5, item 6).
 
 Build the Refine-verify prompt per
 `core/skills/_shared/references/ensemble-protocol.md` § Refine-verify.
