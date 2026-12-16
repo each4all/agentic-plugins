@@ -341,6 +341,18 @@ fi
 ```
 <!-- pipeline:end refine-bootstrap -->
 
+**The refine's mode (ADR-0073).** Run the position block of
+`core/skills/_shared/references/bounded-refine.md` (`HOST` `claude`): with an
+active workflow, before the resume write below, which clears the next step it
+reads; with none, right after the bootstrap. At a pending gate, a hold or a run that
+ended incomplete with no critique since, skip that resume write until the owner has answered (`OP_DIR`
+stays empty until then). When it prints `MODE=recorded` (a
+standalone refine, run interactively), this refine is bounded to two passes,
+plus one final pass only the owner grants, and recorded: follow that
+reference's recovery table, and take its blocks in place of the pass settle and
+of Phase 2's finalize. `lifecycle` and `autopilot` follow this command as
+written.
+
 Non-empty `$ACTIVE` → append-on-resume:
 
 <!-- pipeline:begin refine-resume -->
@@ -700,7 +712,10 @@ and that pass's run is settled before the next pass, with the pass settle
 block of `core/skills/refine/SKILL.md` (`HOST` `claude`); a pass that
 launched no run is settled there too, with its `NO_RUN_REASON`. Phase 2's
 finalize settles the last pass only, from that pass's directory, so every
-attempt keeps one outcome (C163 A1a).
+attempt keeps one outcome (C163 A1a). In `recorded` mode every pass, the last
+included, is opened, settled and judged with the blocks of
+`core/skills/_shared/references/bounded-refine.md` instead, and no edit comes before
+its pass is open.
 
 <!-- pipeline:begin refine-dispatch -->
 The prompt reaches the runner as a file the block never builds: it carries the
@@ -836,9 +851,11 @@ peer output stays in the peer-run ledger. Synthesize per AGREED /
 LOCAL-ONLY / PEER-ONLY / CONFLICT. Peer-flagged regressions or over-fitting concerns block
 completion until addressed.
 
-When a finding that an earlier refine pass on this workflow already
-addressed survives verification again, fixing it again is not this verb's
-call (ADR-0063 D4): record a `### Recurring finding` note naming it, and end
+In `recorded` mode the judgment of
+`core/skills/_shared/references/bounded-refine.md` sets the gate for a finding
+that recurs, and the rest of this paragraph does not apply. Otherwise, when a
+finding that an earlier refine pass on this workflow already addressed survives
+verification again, fixing it again is not this verb's call (ADR-0063 D4): record a `### Recurring finding` note naming it, and end
 with the `recurring-finding` gate (Phase 2's owner-decision form); the Owner
 decision step below resolves it.
 For a document deliverable with a review ledger, the ledger decides which
@@ -850,6 +867,10 @@ above), and no other (C120).
 <!-- pipeline:begin refine-finalize-heading -->
 ## Phase 2 — State finalize
 <!-- pipeline:end refine-finalize-heading -->
+
+In `recorded` mode, finalize with the last block of
+`core/skills/_shared/references/bounded-refine.md` (§ Finalize) instead of the one
+below; `finish-verb` refuses to close a refine whose run is still open.
 
 <!-- pipeline:begin refine-finalize -->
 The phase note this step records — fill in every `<…>`. When no run launched
@@ -1453,6 +1474,10 @@ none of this applies then). What this command does with them:
 
 ---
 
+In `recorded` mode, a `recurring-finding` or `refine-cap` gate is answered with
+`core/skills/_shared/references/bounded-refine.md` (§ Owner decision), never with the
+block below.
+
 <!-- pipeline:begin refine-owner-decision -->
 ## Owner decision (recurring-finding)
 
@@ -1909,6 +1934,11 @@ Output the change summary and one of:
 - `✓ Refinement blocked (peer flagged regression).` — when CONFLICT
   or significant peer concerns surfaced. Surface the issues; pause
   for user direction before retrying.
+- `✓ Refinement complete (known limits listed).` — a recorded refine ended
+  with deferrable findings written as known limits: name each.
+- `✓ Refine stopped for the owner (refine cap).` — the passes are spent and a
+  finding is still open. Show the open blockers, the findings that would
+  become known limits and the exits the gate offers; the workflow stays open.
 - `✓ Refinement complete (deeper root cause suspected).` — the fix did
   not hold or the symptom recurred.
 
