@@ -470,7 +470,7 @@ by introducing a candidate WCAG A/AA barrier has moved the veto gate, not
 cleared it.
 
 Iterate refine + peer re-verify + re-critique (fresh `run_id` each pass) in
-a **bounded** loop (default 2 passes, hard cap 3). If findings do not
+a **bounded** loop: two passes, plus one final pass the owner grants. If findings do not
 converge, STOP: pause and route to the owner — a genuine 2+-direction
 remediation fork goes to `/designer:decide`, a load-bearing unverified claim
 to `/designer:investigate`, otherwise present the residual findings for an

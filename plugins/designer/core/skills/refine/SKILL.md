@@ -126,7 +126,7 @@ route through `/designer:decide` first.
    Loop back to Step 2 for any new finding until findings converge — no new
    CRITICAL / MAJOR and the accessibility gate is **not FAIL** (see
    @refine:convergence-predicate). **Bound the loop**: at most
-   a few passes (default 2, hard cap 3); if findings still do not converge, stop
+   two passes, plus one final pass the owner grants; if findings still do not converge, stop
    and pause (route to `/designer:decide` / `/designer:investigate` / an owner
    decision) rather than iterating indefinitely.
 
@@ -180,6 +180,14 @@ handoff) to confirm the change did not expose a new weakness.
 
 Full refinement with Design Task Profile + peer ensemble verification + state-write.
 
+**First, the mode (ADR-0073).** On Codex, run the position block of
+`../_shared/references/bounded-refine.md` before anything below (on Claude the
+command runs it). When it prints `MODE=recorded`, no edit is made before that
+reference opens a pass, and its blocks take the place of these steps where
+they differ: the targets record, the recurring-finding gate, each settle, the
+finalize, and the route of a fork between approaches, which never leaves an
+open run for another verb (its § Start the run).
+
 ### Step 1: Design Task Profile
 
 Build the Design Task Profile per `../investigate/SKILL.md` § Design Task Profile
@@ -222,10 +230,10 @@ The prompt carries the deliverable's Known limits list, read with
 prompts of `../_shared/references/ensemble-protocol.md` says how to build it;
 a reopening the verification upholds goes to this refine's note under
 `### Known limits reopened`, for the next critique to judge (ADR-0073
-Decision 5, item 6). The note is the invoking command's to write; invoked
-without it (standalone, or a direct skill call on an active workflow),
-present each reopening in the result instead: nothing carries it to the next
-critique then (a known limit of ADR-0073).
+Decision 5, item 6). The note is the invoking command's to write, or the
+pass's own in a recorded refine, on either host; invoked with neither (no
+active workflow), present each reopening in the result instead: nothing
+carries it to the next critique then (a known limit of ADR-0073).
 
 Launch the peer ensemble (always-max policy; never ask the user, never direct
 them to run companion CLIs manually) using the **Refine-verify** ensemble point
@@ -272,13 +280,31 @@ After both sides return:
 Loop Steps 2–5 until findings converge per @refine:convergence-predicate (no
 new CRITICAL / MAJOR and the accessibility gate is not FAIL). This is the
 critique → refine → re-critique
-convergence loop. **Bound it (no unbounded loop)**: run at most a few passes
-(default 2, hard cap 3). If findings still do not converge — each pass exposes a
+convergence loop. **Bound it (no unbounded loop)**: run at most two passes,
+plus one final pass the owner grants. If findings still do not converge — each pass exposes a
 fresh CRITICAL / MAJOR, or the peer keeps flagging a regression — STOP: pause and
 route to an owner decision (a 2+-direction remediation fork → `/designer:decide`;
 a load-bearing unverified claim → `/designer:investigate`; otherwise present the
 residual findings for the owner to weigh). A paused refine is left unresolved on
 purpose — it is not marked complete.
+
+**Bounded passes (ADR-0073).** An interactive refine has two passes, plus one
+final pass only the owner grants: after the second, do not start a third on
+your own. With an
+active workflow outside a lifecycle, the passes are recorded, on both hosts:
+`../_shared/references/bounded-refine.md` holds the steps (its position block
+first, before any write), the classification of what is still open (blocker,
+deferrable or minor), the owner's gate and the finalize, and takes the place
+of the pass settle and review settle below. On Codex, run
+`known-limits-reconcile` (`--workflow-path`, `--repo-root`) and
+`review-status` (`--workflow-path`) of `<plugin-root>/scripts/state.mjs` before
+the first pass. With no active workflow, keep the same bound by hand: after two
+passes, stop and show what is still open. With a blocker open, ask the owner
+for one final pass, for the blockers only, or for the route (decide,
+investigate, or what they will do); with none, they may instead close with the
+rest named as known limits. Say that nothing was recorded. That is a limit:
+no record counts those passes.
+Each change is still confirmed as Step 2 says.
 
 <!-- pipeline:begin refine-pass-settle -->
 **Each pass settles its own run (C163 A1a).** Every refine-verify a pass
@@ -488,7 +514,9 @@ reconciles, gate exposure unchanged, peer verdict, re-critique convergence) to
 its workflow file. This skill itself writes no phase note; its own workflow
 writes are the settles of its refine-verify attempts: each earlier pass's,
 launched or not (the pass settle above) and, on Codex, the last pass's (the
-settle step below). When invoked standalone, no workflow file write occurs.
+settle step below). With no active workflow, no workflow file write
+occurs; with one, a recorded refine writes its passes as
+`../_shared/references/bounded-refine.md` says.
 
 <!-- pipeline:begin refine-review-settle -->
 **On Codex, the skill settles its review (C163 A1a).** Besides the
@@ -876,6 +904,6 @@ being settled inside the refine.
 - **Claiming convergence on a code/text-only pass** when the post-code re-render
   could not be re-critiqued. An unavailable / broken re-render leaves the visual
   re-critique UNVERIFIED — report it, do not mark the refinement complete.
-- **Looping indefinitely**. Bound the convergence loop (default 2 passes, hard cap
-  3); persistent non-convergence pauses and routes to `/designer:decide` /
+- **Looping indefinitely**. Bound the convergence loop (two passes, plus one
+  the owner grants); persistent non-convergence pauses and routes to `/designer:decide` /
   `/designer:investigate` / an owner decision, it does not spin.

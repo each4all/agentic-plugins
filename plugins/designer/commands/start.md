@@ -489,8 +489,8 @@ Follow `${CLAUDE_PLUGIN_ROOT}/core/skills/start/SKILL.md` for the cognitive runb
    held to `core/skills/critique/references/quality-criteria.md`; an unmitigated
    accessibility veto gate is CRITICAL; a11y findings are candidate-level per
    ADR-0042 Non-Goal 6). Post-code, the rendered screen is read host-direct.
-5. **Phase 4 — refine** to convergence in a **bounded** loop (default 2
-   passes, hard cap 3): apply → Refine-verify → re-critique. A revision must
+5. **Phase 4 — refine** to convergence in a **bounded** loop (two passes,
+   plus one final pass the owner grants): apply → Refine-verify → re-critique. A revision must
    not open a new accessibility barrier. designer does **not** run the
    frontend build; when the re-rendered screen is unavailable the vision
    re-critique is UNVERIFIED. Non-convergence pauses and routes to the owner
