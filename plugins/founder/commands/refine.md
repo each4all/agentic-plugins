@@ -248,6 +248,18 @@ fi
 ```
 <!-- pipeline:end refine-bootstrap -->
 
+**The refine's mode (ADR-0073).** Run the position block of
+`core/skills/_shared/references/bounded-refine.md` (`HOST` `claude`): with an
+active workflow, before the resume write below, which clears the next step it
+reads; with none, right after the bootstrap. At a pending gate, a hold or a run that
+ended incomplete with no critique since, skip that resume write until the owner has answered. When it
+prints `MODE=recorded` (a
+standalone refine, run interactively), this refine is bounded to two passes,
+plus one final pass only the owner grants, and recorded: follow that
+reference's recovery table, and take its blocks in place of the pass settle and
+of Phase 2's finalize. `lifecycle` and `autopilot` follow this command as
+written.
+
 Non-empty `$ACTIVE` → append-on-resume:
 
 <!-- pipeline:begin refine-resume -->
@@ -502,7 +514,10 @@ and that pass's run is settled before the next pass, with the pass settle
 block of `core/skills/refine/SKILL.md` (`HOST` `claude`); a pass that
 launched no run is settled there too, with its `NO_RUN_REASON`. Phase 2's
 finalize settles the last pass only, from that pass's directory, so every
-attempt keeps one outcome (C163 A1a).
+attempt keeps one outcome (C163 A1a). In `recorded` mode every pass, the last
+included, is opened, settled and judged with the blocks of
+`core/skills/_shared/references/bounded-refine.md` instead, and no edit comes before
+its pass is open.
 
 <!-- pipeline:begin refine-dispatch -->
 The prompt reaches the runner as a file the block never builds: it carries the
@@ -657,6 +672,10 @@ as always.
 <!-- pipeline:begin refine-finalize-heading -->
 ## Phase 2 — State finalize
 <!-- pipeline:end refine-finalize-heading -->
+
+In `recorded` mode, finalize with the last block of
+`core/skills/_shared/references/bounded-refine.md` (§ Finalize) instead of the one
+below; `finish-verb` refuses to close a refine whose run is still open.
 
 <!-- pipeline:begin refine-finalize -->
 The phase note this step records — fill in every `<…>`. When no run launched
@@ -1071,6 +1090,10 @@ trivial reversible step. A weightier fork should route to
 
 ---
 
+In `recorded` mode, a `recurring-finding` or `refine-cap` gate is answered with
+`core/skills/_shared/references/bounded-refine.md` (§ Owner decision), never with the
+block below.
+
 <!-- pipeline:begin refine-owner-decision -->
 ## Owner decision (recurring-finding)
 
@@ -1307,6 +1330,11 @@ Output the refinement summary (applied / verified / deferred) and one of:
 - `✓ Refine paused (regression flagged).` — when the peer or the
   consistency check surfaced a new inconsistency or gate exposure that
   warrants user input before proceeding.
+- `✓ Refinement complete (known limits listed).` — a recorded refine ended
+  with deferrable findings written as known limits: name each.
+- `✓ Refine stopped for the owner (refine cap).` — the passes are spent and a
+  finding is still open. Show the open blockers, the findings that would
+  become known limits and the exits the gate offers; the workflow stays open.
 - `✓ Refine stopped for the owner (recurring finding).` — a finding an
   earlier refine pass already addressed survived verification again. Phase 2
   ended with the owner-decision form of `finish-verb`, which recorded the

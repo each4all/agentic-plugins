@@ -6959,6 +6959,10 @@ export async function setTerminal({
     if (terminalMarker && capRead.state === 'ok' && capRead.doc.gate !== null) {
       throw new Error(`setTerminal: the ${capRead.doc.gate.kind} gate ${capRead.doc.gate.id} of refine run ${capRead.doc.run} is pending (refine-cap --action ${capRead.doc.gate.kind === 'refine-cap' ? 'clear' : 'recurring'}); nothing was written`);
     }
+    if (terminalMarker && limitsAware) {
+      const open = refineRunKeepsOpen(frontmatter);
+      if (open !== null) throw new Error(`finish-verb: ${open}; nothing was written`);
+    }
     const limitsHeld = limitsAware ? limitsKeepOpenOf(frontmatter, nextStep) : null;
     const held = holdAware ? holdKeepsOpenOf(workflowPath, frontmatter) : null;
     const keptOpen = held ?? limitsHeld;
@@ -7646,8 +7650,7 @@ export async function writeRefineRun({
         // recorded under the critique phase.
         const critiqueSince = (iso) => {
           if (reviewUnusable) throw unusable('no critique since the last run ended can be read');
-          return listed.some((a) => a?.phase === 'critique' && CRITIQUE_REVIEW_TYPES.has(a?.type) && completedSynthesis(a)
-            && attemptBegan(a) !== null && Date.parse(attemptBegan(a)) > Date.parse(iso));
+          return critiqueBegunAfter(listed, iso);
         };
         out = startRefineRun(raw, { now: nowIso, ownerGate, critiqueSince });
       } else if (action === 'pass-open') {
@@ -7704,7 +7707,20 @@ export async function writeRefineRun({
 /** Read-only: the refine-run record as a reader sees it (lib/refine-runs.mjs). */
 export async function readRefineRuns({ workflowPath }) {
   const { frontmatter } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
-  return projectRefineRuns(frontmatter[REFINE_RUNS_KEY]);
+  const runs = projectRefineRuns(frontmatter[REFINE_RUNS_KEY]);
+  if (!runs.last_ended) return runs;
+  // Whether a critique brought refine back since that run ended, as the start
+  // reads it; null when the review attempts cannot be read.
+  const review = decodeReviewAttempts(frontmatter[REVIEW_ATTEMPTS_KEY]);
+  const unusable = review.state === 'later-version' || review.state === 'unreadable';
+  return { ...runs, last_ended: { ...runs.last_ended, critique_since: unusable ? null : critiqueBegunAfter(review.doc?.attempts ?? [], runs.last_ended.ended_at) } };
+}
+
+// A critique since `iso`: an attempt of the critique phase, of a critique
+// review type, begun after it and closed with a completed synthesis.
+function critiqueBegunAfter(attempts, iso) {
+  return attempts.some((a) => a?.phase === 'critique' && CRITIQUE_REVIEW_TYPES.has(a?.type) && completedSynthesis(a)
+    && attemptBegan(a) !== null && Date.parse(attemptBegan(a)) > Date.parse(iso));
 }
 
 /**
@@ -11351,6 +11367,25 @@ export function limitsKeepOpenOf(frontmatter, nextStep) {
   };
 }
 
+/**
+ * ADR-0073 Decisions 1 and 3 — why a refine's last write may not close the
+ * workflow, or null: its refine run is still open (a pass unsettled, or
+ * settled and not judged), or the record of runs cannot be read. Only the
+ * judgment, or the owner's clear, ends a run. A workflow another verb took
+ * over since is not held: its run was left behind, and that verb's close is
+ * its own. A refine that records no run (a lifecycle's, an autopilot's) reads
+ * absent.
+ */
+export function refineRunKeepsOpen(frontmatter) {
+  if (frontmatter.verb !== 'refine') return null;
+  const runs = projectRefineRuns(frontmatter[REFINE_RUNS_KEY]);
+  if (runs.state === 'absent') return null;
+  if (runs.state !== 'ok') return `the refine-run record cannot be read (${runs.diagnostic}), so an open refine run cannot be ruled out`;
+  if (runs.open_run === null) return null;
+  const { id, open_pass: pass } = runs.open_run;
+  return `refine run ${id} is open (${pass !== null ? `its pass ${pass.id} is not settled` : 'its last pass is not judged'}): settle and judge it first (core/skills/_shared/references/bounded-refine.md)`;
+}
+
 function holdKeepsOpenOf(workflowPath, frontmatter, { probe } = {}) {
   const child = macroChildOf(workflowPath, frontmatter);
   if (child === null) return null;
@@ -14268,8 +14303,7 @@ function refineFact(fm, leaving) {
     const review = decodeReviewAttempts(fm[REVIEW_ATTEMPTS_KEY]);
     if (review.state === 'later-version' || review.state === 'unreadable') return { unreadable: `the review attempts read ${review.state}, so no critique since refine run ${r.last_ended.id} ended can be told` };
     const endedAt = Date.parse(r.last_ended.ended_at ?? '');
-    const since = Number.isFinite(endedAt) && (review.doc?.attempts ?? []).some((a) => a?.phase === 'critique' && CRITIQUE_REVIEW_TYPES.has(a?.type)
-      && completedSynthesis(a) && attemptBegan(a) !== null && Date.parse(attemptBegan(a)) > endedAt);
+    const since = Number.isFinite(endedAt) && critiqueBegunAfter(review.doc?.attempts ?? [], r.last_ended.ended_at);
     if (!since) return { incomplete: true, why: `refine run ${r.last_ended.id} ended incomplete and no completed critique has run since` };
   }
   return null;
@@ -15869,6 +15903,8 @@ function cliPrintHelp() {
       '    commit surface\'s; with no commit surface, close is a manual handoff (K-1).',
       '  refine-cap-status --workflow-path <path>',
       '    Read-only: the refine-cap record {state, run, gate, hold, resolved, checks}.',
+      '  refine-classification-check --classification-file <path>',
+      '    Read-only: check a pass\'s classification as judge reads it, and print its sha256.',
       '',
       '  review-status --workflow-path <path>',
       '    Read-only (C120). The review ledger as JSON {ledger, carry, recurring,',
@@ -16891,7 +16927,7 @@ async function cliRun(subcommand, flags) {
       // ADR-0073 Decision 3 (implementation note of 2026-12-15) — the
       // refine-cap gate's own writer, the follow-up hold, and their read.
       case 'refine-cap': {
-        cliTmpdirOnly(flags, ['workflow-path', 'repo-root', 'action', 'run-id', 'gate-id', 'exit', 'answer', 'route', 'classification-file', 'evidence-pass', 'check-name', 'check-result', 'follow-up-file', 'handoff-file', 'resolution-file', 'code-limits-file', 'host']);
+        cliTmpdirOnly(flags, ['workflow-path', 'repo-root', 'action', 'run-id', 'gate-id', 'exit', 'answer', 'route', 'classification-file', 'evidence-pass', 'check-name', 'check-result', 'follow-up-file', 'handoff-file', 'resolution', 'code-limits-file', 'host']);
         cliRequire(flags, ['workflow-path', 'action', 'run-id']);
         if (flags.host !== undefined) validateHost(flags.host);
         let classification;
@@ -16902,7 +16938,6 @@ async function cliRun(subcommand, flags) {
             throw new Error(`--classification-file: ${err.message}; nothing was written`);
           }
         }
-        const text = (name) => (flags[name] === undefined ? undefined : readTextArgumentFile(flags[name], `--${name}`));
         const out = await writeRefineCap({
           workflowPath: flags['workflow-path'],
           repoRoot: flags['repo-root'],
@@ -16916,13 +16951,31 @@ async function cliRun(subcommand, flags) {
           // `none` before any pass settled.
           evidencePass: flags['evidence-pass'] === undefined ? undefined : (flags['evidence-pass'] === 'none' ? null : flags['evidence-pass']),
           check: flags['check-name'] === undefined ? undefined : { name: flags['check-name'], result: flags['check-result'] },
-          followUp: text('follow-up-file'),
-          handoff: text('handoff-file'),
-          resolution: text('resolution-file'),
+          followUp: flags['follow-up-file'] === undefined ? undefined : readTextArgumentFile(flags['follow-up-file'], '--follow-up-file'),
+          handoff: flags['handoff-file'] === undefined ? undefined : readTextArgumentFile(flags['handoff-file'], '--handoff-file'),
+          // --resolution-file, read into this flag before the subcommand runs.
+          resolution: flags.resolution,
           codeLimits: flags['code-limits-file'] === undefined ? undefined : parseCodeLimitsRequest(readTextArgumentFile(flags['code-limits-file'], '--code-limits-file')),
           host: flags.host,
         });
         process.stdout.write(`${JSON.stringify(out)}\n`);
+        return 0;
+      }
+
+      // Read-only (ADR-0073 Decision 4): a pass's classification, checked as
+      // the judgment reads it, before the pass that stores it is settled.
+      case 'refine-classification-check': {
+        cliTmpdirOnly(flags, ['classification-file']);
+        cliRequire(flags, ['classification-file']);
+        let classification;
+        try {
+          classification = JSON.parse(readTextArgumentFile(flags['classification-file'], '--classification-file'));
+        } catch (err) {
+          throw new Error(`--classification-file: ${err.message}; nothing was written`);
+        }
+        if (!Array.isArray(classification?.required_checks)) throw new Error('refine-classification-check: required_checks is not stated ([] when the deliverable has none); nothing was written');
+        const { sha256 } = readClassification(classification, 'refine-classification-check');
+        process.stdout.write(`${sha256}\n`);
         return 0;
       }
 
