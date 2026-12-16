@@ -248,6 +248,18 @@ fi
 ```
 <!-- pipeline:end refine-bootstrap -->
 
+**The refine's mode (ADR-0073).** Run the position block of
+`core/skills/_shared/references/bounded-refine.md` (`HOST` `claude`): with an
+active workflow, before the resume write below, which clears the next step it
+reads; with none, right after the bootstrap. At a pending gate, a hold or a run that
+ended incomplete with no critique since, skip that resume write until the owner has answered. When it
+prints `MODE=recorded` (a
+standalone refine, run interactively), this refine is bounded to two passes,
+plus one final pass only the owner grants, and recorded: follow that
+reference's recovery table, and take its blocks in place of the pass settle and
+of Phase 2's finalize. `lifecycle` and `autopilot` follow this command as
+written.
+
 Non-empty `$ACTIVE` → append-on-resume (refine is single-mode — no `--profile`):
 
 <!-- pipeline:begin refine-resume -->
@@ -531,7 +543,10 @@ and that pass's run is settled before the next pass, with the pass settle
 block of `core/skills/refine/SKILL.md` (`HOST` `claude`); a pass that
 launched no run is settled there too, with its `NO_RUN_REASON`. Phase 2's
 finalize settles the last pass only, from that pass's directory, so every
-attempt keeps one outcome (C163 A1a).
+attempt keeps one outcome (C163 A1a). In `recorded` mode every pass, the last
+included, is opened, settled and judged with the blocks of
+`core/skills/_shared/references/bounded-refine.md` instead, and no edit comes before
+its pass is open.
 
 <!-- pipeline:begin refine-dispatch -->
 The prompt reaches the runner as a file the block never builds: it carries the
@@ -673,12 +688,15 @@ direction. Loop apply → verify → re-critique until findings converge.
 
 <!-- pipeline:extension refine-convergence-bound -->
 **Bounded convergence (no unbounded loop).** Run at most a bounded number of
-apply → verify → re-critique passes (default 2, hard cap 3). If findings still do
+apply → verify → re-critique passes: two passes, plus one final pass the owner
+grants. If findings still do
 not converge — each pass exposes a fresh CRITICAL / MAJOR, or the peer keeps
 flagging a regression — STOP looping: set `CONVERGED=no`, PAUSE, and route to the
 owner (a genuine 2+-direction remediation fork → `/designer:decide`; a
 load-bearing unverified claim → `/designer:investigate`; otherwise present the
-residual findings for an owner decision). Do not loop indefinitely.
+residual findings for an owner decision). Do not loop indefinitely. In `recorded`
+mode the judgment of `core/skills/_shared/references/bounded-refine.md` makes
+that stop and sets the owner's gate, in place of `CONVERGED`.
 
 **Post-code re-render is host-provided, not designer-run.** designer does not run
 the frontend build. The vision re-critique of a post-code change reads the
@@ -707,6 +725,10 @@ as always.
 <!-- pipeline:begin refine-finalize-heading -->
 ## Phase 2 — State finalize
 <!-- pipeline:end refine-finalize-heading -->
+
+In `recorded` mode, finalize with the last block of
+`core/skills/_shared/references/bounded-refine.md` (§ Finalize) instead of the one
+below; `finish-verb` refuses to close a refine whose run is still open.
 
 <!-- pipeline:begin refine-finalize-convergent -->
 The phase note this step records — fill in every `<…>`. When no run launched
@@ -1169,6 +1191,10 @@ full matrix for a trivial reversible fix. A weightier fork routes to
 
 ---
 
+In `recorded` mode, a `recurring-finding` or `refine-cap` gate is answered with
+`core/skills/_shared/references/bounded-refine.md` (§ Owner decision), never with the
+block below.
+
 <!-- pipeline:begin refine-owner-decision-convergent -->
 ## Owner decision (recurring-finding)
 
@@ -1440,6 +1466,11 @@ one of:
   workflow is left ACTIVE (not marked terminal), with the next step recorded;
   resolve the flagged item, then re-run `/designer:refine` or route to
   `/designer:decide`.
+- `✓ Refinement complete (known limits listed).` — a recorded refine ended
+  with deferrable findings written as known limits: name each.
+- `✓ Refine stopped for the owner (refine cap).` — the passes are spent and a
+  finding is still open. Show the open blockers, the findings that would
+  become known limits and the exits the gate offers; the workflow stays open.
 - `✓ Refine stopped for the owner (recurring finding).` — a finding an
   earlier refine pass already addressed survived verification again. Phase 2
   ended with the owner-decision form of `finish-verb`, which recorded the
