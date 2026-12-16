@@ -198,7 +198,11 @@ const TEXT_VARS = /^(NOTE|SUMMARY|RESOLUTION|OWNER_RESOLUTION|APPROVED_SUBJECT|S
 // same way, C163 A1a), and a workflow path a
 // program printed. The user's `archive <workflow-id>` reaches
 // resolve-workflow as a file in TEXT_DIR (C134(a)), never as a variable.
-const PLACEHOLDER_VARS = new Set(['TEXT_DIR', 'ARGS_DIR', 'DISPATCH_DIR', 'DISPATCH_TEXT_DIR', 'OP_DIR', 'READ_DIR', 'VERDICT', 'CONFIDENCE', 'RESOLVE_VERB', 'PEER', 'CONVERGED', 'AGENTIC_DESIGNER_PROFILE', 'WORKFLOW', 'HOST']);
+const PLACEHOLDER_VARS = new Set(['TEXT_DIR', 'ARGS_DIR', 'DISPATCH_DIR', 'DISPATCH_TEXT_DIR', 'OP_DIR', 'READ_DIR', 'VERDICT', 'CONFIDENCE', 'RESOLVE_VERB', 'PEER', 'CONVERGED', 'AGENTIC_DESIGNER_PROFILE', 'WORKFLOW', 'HOST',
+  // The bounded refine's ids a program printed and its enums (ADR-0073), each
+  // held to one word of the id alphabet, or to its enum, by a `case` before
+  // any write.
+  'REFINE_RUN_ID', 'PASS_ID', 'GATE_ID', 'CHECK_NAME', 'CHECK_RESULT', 'RECRITIQUE_ONLY', 'ANSWER', 'EXIT', 'HOLD_TO', 'NEXT_STEP_KIND']);
 
 // The inline values a block may give a free-text flag: fixed literals, an
 // enum placeholder (the profile), the expansion of a literal assigned in the
@@ -235,6 +239,8 @@ const ALLOWED_INLINE = [
   // peer-now's note: the run's ids and the head of the peer's stdout, which
   // the block reads from the run ledger (a program's output, not re-read).
   ['--phase-note', '"peer: $PEER\nrun_id: $RUN_ID\nhandle: $HANDLE_PATH\nprompt-mode: verbatim\n\n### Response\n\n$(head -c 4000 "$STDOUT_PATH")"'],
+  // The bounded refine's deferral: the decision id review-limits-propose printed.
+  ['--decision', '"$DECISION_ID"'],
 ];
 const allowedKey = (flag, value) => `${flag} ${value}`;
 const ALLOWED = new Set(ALLOWED_INLINE.map(([f, v]) => allowedKey(f, v)));

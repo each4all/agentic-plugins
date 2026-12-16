@@ -11,6 +11,11 @@ Sub-decision 7 only. designer's workflow machinery is generated from
 Sub-decision 7 trimmed is a capability designer declares off. The Non-Goals,
 including Non-Goal 2 (no orchestrator→designer dispatch), stand.
 
+**Superseded by [ADR-0073](0073-bounded-interactive-refine.md)** (2026-12-16) —
+Sub-decision 4 item 5, the loop's bound only: an interactive refine runs two
+passes, plus one the owner grants, and may end with known limits or a route
+instead of converging. The item's convergence predicate stands.
+
 > **Status convention note.** This ADR follows the **long-roadmap pattern**
 > (precedent: ADR-0027/0028/0029/0036): it merged `Proposed` ahead of the
 > implementation ladder and flipped to `Accepted` in the roadmap's dogfood PR
@@ -332,7 +337,11 @@ code-materialized UI.
    default.
 
 5. **Convergence loop.** critique → refine → re-critique until findings
-   converge (engineer Phase 5–6 pattern, copied). Convergence means **no
+   converge (engineer Phase 5–6 pattern, copied). *Partially superseded by
+   [ADR-0073](0073-bounded-interactive-refine.md) (2026-12-16): "until
+   findings converge" no longer bounds the loop; ADR-0073 Decisions 1 to 3
+   do. The predicate below stands, a known limit counted as closed (its
+   Decision 1 item 4).* Convergence means **no
    new CRITICAL/MAJOR and the accessibility gate is not `FAIL`** — that
    is, `PASS`, or `CONDITIONAL` with every remediation named as a blocking
    precondition. `CONDITIONAL` converges deliberately: under Non-Goal 6 a

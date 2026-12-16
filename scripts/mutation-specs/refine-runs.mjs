@@ -104,20 +104,20 @@ export const MUTATIONS = [
   // ---- C: the critique that starts a new budget ------------------------------
   {
     id: 'C1', file: STATE, tests: [T],
-    from: "          return listed.some((a) => a?.phase === 'critique' && CRITIQUE_REVIEW_TYPES.has(a?.type) && completedSynthesis(a)\n",
-    to: "          return listed.some((a) => a?.phase === 'critique' && CRITIQUE_REVIEW_TYPES.has(a?.type)\n",
+    from: "  return attempts.some((a) => a?.phase === 'critique' && CRITIQUE_REVIEW_TYPES.has(a?.type) && completedSynthesis(a)\n",
+    to: "  return attempts.some((a) => a?.phase === 'critique' && CRITIQUE_REVIEW_TYPES.has(a?.type)\n",
     why: 'a critique whose run failed starts a new budget after an incomplete end',
   },
   {
     id: 'C2', file: STATE, tests: [T],
-    from: '            && attemptBegan(a) !== null && Date.parse(attemptBegan(a)) > Date.parse(iso));\n',
+    from: '    && attemptBegan(a) !== null && Date.parse(attemptBegan(a)) > Date.parse(iso));\n',
     to: "            && Date.parse(a.recorded_at ?? '') > Date.parse(iso));\n",
     why: 'a critique begun before an incomplete end, closed after it, starts a new budget',
   },
   {
     id: 'C3', file: STATE, tests: [T],
-    from: "          return listed.some((a) => a?.phase === 'critique' && CRITIQUE_REVIEW_TYPES.has(a?.type) && completedSynthesis(a)\n",
-    to: "          return listed.some((a) => a?.phase === 'critique' && completedSynthesis(a)\n",
+    from: "  return attempts.some((a) => a?.phase === 'critique' && CRITIQUE_REVIEW_TYPES.has(a?.type) && completedSynthesis(a)\n",
+    to: "  return attempts.some((a) => a?.phase === 'critique' && completedSynthesis(a)\n",
     why: 'a plan-verify recorded under the critique phase starts a new budget after an incomplete end',
   },
   {
