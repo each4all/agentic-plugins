@@ -190,7 +190,13 @@ interactive use stays true: this ADR changes none of its decisions.
    the engineer, the one persona with `dispatch_target`), refine behaves as it
    does today, `refine-cap` is never set, and the bound is ADR-0063
    § Critique convergence with ADR-0072 Decision 2. Every writer of the
-   refine-run record (item 2) is inert there and writes nothing. *Amended
+   refine-run record (item 2) is inert there and writes nothing.
+   A standalone refine on a verb-chain workflow records its passes on both
+   hosts, by one reference each persona ships
+   (`core/skills/_shared/references/bounded-refine.md`), and `finish-verb`
+   refuses to close a refine whose run is still open. With no active workflow
+   on Codex the bound is kept by prose alone and nothing is recorded. *Amended
+   2026-12-16 (the standalone wiring): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-16--the-standalone-refine-on-both-hosts-s10).* *Amended
    2026-12-06 (the record's writers): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-06--the-refine-run-record-and-the-re-critique-only-pass-s2-k-2).*
 
 ### 2. At the budget, open findings are blockers or deferrable
@@ -899,6 +905,9 @@ autopilot the ceremony passes automatically, as today (ADR-0063 D4).
    before any later release wires one (the refine runbook's limits write
    and note, the gate clears' accepted entries), and that later release
    requires, as its minimum engineer version, the one carrying the readers.
+   The release that wires the standalone refine is that later release: it
+   requires engineer 0.47.0 and orchestrator 0.51.0 on both hosts. *Amended
+   2026-12-16 (the standalone wiring): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-16--the-standalone-refine-on-both-hosts-s10).*
    *Amended 2026-12-13 (the readers of the code limits record and the
    commit hold first): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-13--the-code-limits-record-and-the-commit-hold-s6).*
 
@@ -1037,3 +1046,4 @@ The records behind this decision, in [the history file](history/0073-bounded-int
 - 2026-12-13, amendment: [the code limits record and the commit hold (S6)](history/0073-bounded-interactive-refine.md#amendment-2026-12-13--the-code-limits-record-and-the-commit-hold-s6)
 - 2026-12-15, amendment: [the refine-cap gate's writer (S8)](history/0073-bounded-interactive-refine.md#amendment-2026-12-15--the-refine-cap-gates-writer-s8)
 - 2026-12-15, amendment: [the Known limits in review prompts (S9)](history/0073-bounded-interactive-refine.md#amendment-2026-12-15--the-known-limits-in-review-prompts-s9)
+- 2026-12-16, amendment: [the standalone refine on both hosts (S10)](history/0073-bounded-interactive-refine.md#amendment-2026-12-16--the-standalone-refine-on-both-hosts-s10)

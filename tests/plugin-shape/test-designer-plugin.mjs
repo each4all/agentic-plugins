@@ -119,7 +119,7 @@ async function decideRegistry() {
 // PAUSE"). A bare /hard cap/ also matches the refine skill's anti-pattern
 // bullet, and a bare /stop/ matches "do not stop" or "stop only after
 // convergence", so neither held the instruction.
-const BOUND_THEN_STOP = /\(default 2(?: passes)?, hard cap 3\)[.;] if findings (?:still )?do not converge\b[\s\S]{0,160}?(?<!\bnot )\bstop(?: and|:| looping:) (?:set `CONVERGED=no`, )?pause\b/gi;
+const BOUND_THEN_STOP = /two passes, plus one final pass the owner grants[.;] if findings (?:still )?do not converge\b[\s\S]{0,160}?(?<!\bnot )\bstop(?: and|:| looping:) (?:set `CONVERGED=no`, )?pause\b/gi;
 
 function boundThenStop(text) {
   return [...normalizeWhitespace(text.replaceAll('**', '')).matchAll(BOUND_THEN_STOP)].map((m) => m[0]);
@@ -787,11 +787,11 @@ describe('plugins/designer — when the agent stops (gates and convergence)', ()
     match(skill, /Do not proceed to Phase 3 until the user approves the spec/i,
       'start SKILL must gate Phase 3 on spec approval');
     strictEqual(boundThenStop(skill).length, 1,
-      'start SKILL must cap the Phase 4 loop (default 2 passes, hard cap 3) and STOP when findings do not converge');
+      'start SKILL must cap the Phase 4 loop (two passes, plus one the owner grants) and STOP when findings do not converge');
     ok(/does (\*\*)?not(\*\*)? run the (frontend )?build/i.test(normalizeWhitespace(skill).replaceAll('**', '')),
       'start SKILL must state designer does not run the frontend build (the re-render is host-supplied)');
     const cmd = normalizeWhitespace((await readFile(resolve(PLUGIN_ROOT, 'commands/start.md'), 'utf8')).replaceAll('**', ''));
-    match(cmd, /\(default 2 passes, hard cap 3\)[\s\S]{0,400}?Non-convergence pauses and routes to the owner/,
+    match(cmd, /two passes, plus one final pass the owner grants\)[\s\S]{0,400}?Non-convergence pauses and routes to the owner/,
       'commands/start.md must cap the Phase 4 loop and pause on non-convergence');
   });
 
@@ -874,10 +874,10 @@ describe('plugins/designer — when the agent stops (gates and convergence)', ()
     const skill = await readFile(skillsPath(PLUGIN_ROOT, 'refine/SKILL.md'), 'utf8');
     const cmd = await readFile(resolve(PLUGIN_ROOT, 'commands/refine.md'), 'utf8');
     strictEqual(boundThenStop(skill).length, 2,
-      'refine SKILL must cap both convergence loops (default 2, hard cap 3) and stop when findings do not converge');
+      'refine SKILL must cap both convergence loops (two passes, plus one the owner grants) and stop when findings do not converge');
     strictEqual(boundThenStop(cmd).length, 1,
-      'commands/refine.md must cap the loop (default 2, hard cap 3) and STOP when findings do not converge');
-    match(normalizeWhitespace(cmd.replaceAll('**', '')), /\(default 2, hard cap 3\)\. If findings still do not converge[\s\S]{0,160}?STOP looping: set `CONVERGED=no`, PAUSE/,
+      'commands/refine.md must cap the loop (two passes, plus one the owner grants) and STOP when findings do not converge');
+    match(normalizeWhitespace(cmd.replaceAll('**', '')), /two passes, plus one final pass the owner grants\. If findings still do not converge[\s\S]{0,160}?STOP looping: set `CONVERGED=no`, PAUSE/,
       'commands/refine.md must set CONVERGED=no and pause when the bound is reached');
     for (const [rel, text] of [['refine SKILL', skill], ['commands/refine.md', cmd]]) {
       ok(/does (\*\*)?not(\*\*)? run the (frontend )?build/i.test(normalizeWhitespace(text)),

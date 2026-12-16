@@ -356,6 +356,8 @@ describe('reference contracts: which personas each reference holds generated reg
       [PROTOCOL]: ['designer', 'engineer', 'founder'],
       [HANDOFF]: ['designer', 'engineer', 'founder'],
       [FINALIZE]: ['designer', 'engineer', 'founder'],
+      // ADR-0073 — the recorded passes of a standalone refine.
+      'core/skills/_shared/references/bounded-refine.md': ['designer', 'engineer', 'founder'],
       // ADR-0074 Decision 3, item 2 — the direction approval is engineer's.
       'core/skills/_shared/references/direction-approval.md': ['engineer'],
       'core/skills/investigate/references/business-brief-ensemble.md': ['founder'],

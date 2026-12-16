@@ -2383,3 +2383,144 @@ entries an earlier pass of its run upheld. Its further known limit:
   ledger deferral leaves a decision the list applies in memory: the entry is
   listed as a limit reopened by note, while the ledger still holds the
   finding open, until the next reconcile settles it.
+
+## Amendment 2026-12-16 — the standalone refine on both hosts (S10)
+
+**Why.** S2 to S9 built the refine-run record, the limits, the gate and their
+readers, and no runbook called a writer. This slice wires the standalone
+`/<persona>:refine` and `$<persona>:refine`; the `start` lifecycle is S11's.
+
+**One reference, both hosts.** `core/skills/_shared/references/bounded-refine.md`
+is generated into the three personas from
+`persona-pipeline/regions/bounded-refine.md`, under an authored section per
+persona with its verdict row and a classification example per deliverable form.
+It holds the position, start, open, settle, check, limits, judge, owner
+decision, hold and finalize blocks, and the refine command and skill point to
+it. Every block is keyed on the run's and the pass's ids, so one run again
+after an interruption counts nothing twice. A phase note per settled pass keeps
+its classification, and a `judged: continue` heading is what lets the next pass
+open: the writer alone would open pass 2 over an unjudged pass 1.
+
+**The mode.** A verb-chain workflow run interactively is recorded. A lifecycle
+workflow and an autopilot run keep their own settlement, whole: the start block
+refuses there, and the text turns no batch confirmation on.
+
+**The finalize.** The plan gave refine a finalize template of its own with the
+guard in its shell. The guard went into `finish-verb` instead: under the
+workflow's lock it refuses a refine's terminal write while its run is open or
+its record cannot be read, whichever runbook calls it. The shared finalize
+templates, and so every other verb's text, stay as they were. A workflow that
+another verb took over since is not held.
+
+**After the peer review of the change** (Plan-verify, verdict concerns, 12
+MAJOR and 6 edge cases, most of them reproduced with the writers). Taken in:
+
+- the finalize names its run and takes the refine verb back, so a workflow
+  another verb took over in between is not closed past the limits its commit
+  lists; the position says whether a completed run still has to be finalized,
+  from the workflow's state and not from the note alone;
+- what a judgment needs proved (accepted entries, limits, checks) is written
+  before it, since with no pass left a judgment made first leaves exit (c)
+  only;
+- a completion blocked on a review with no peer run opens a re-critique pass,
+  where the text led back to the same judgment;
+- a pass with no peer run has an attempt key of its own, so a settle run again
+  from another directory finds the same attempt;
+- the entry's classification is kept in a note before its gate is set;
+- a pending gate, a hold and a routed run skip the resume write on Claude;
+- the targets record is a block of the reference, so Codex keeps recurrence
+  too; the Codex skill reads the mode before its first edit;
+- an autopilot run is read as the writers read it;
+- the next step's arguments reach the last write again.
+
+**A defect found by the wiring.** `refine-cap --resolution-file` was refused
+("unexpected flag --resolution"): the CLI reads that file into `--resolution`
+before the subcommand runs, and the subcommand's flag list named the file form.
+No owner answer could be recorded through the CLI until this release. The unit
+tests called the writer, not the CLI; the runbook CLI check found it.
+
+**Owner answers (2026-12-15).** Q1 = A: a document's MAJOR that exit (b) cannot
+carry (raised first by a refine pass, reopened by a critique, or whose evidence
+is a pass with no peer run) is named at the gate and leads back to critique;
+the ledger writer is not extended. Q2 = A: a Codex refine with no active
+workflow keeps the bound by prose and records nothing.
+
+**ADR-0042 SD4 item 5.** The item is marked and the status names this ADR for
+the loop bound only, as § Supersession and amendment says; the designer's
+"default 2, hard cap 3" gives way in refine and start alike. In start the new
+bound is prose until S11.
+
+**Release order.** This release writes what S1 to S9 read: engineer 0.47.0 and
+orchestrator 0.51.0 (designer 0.26.0, founder 0.27.0) are installed on both
+hosts first. Before a downgrade, clear a pending `refine-cap` and leave a hold
+with the release that set it.
+
+**After the critique of the change** (round 1: a Codex review and two local
+ones, no CRITICAL, 12 MAJOR, no way found to a third pass the owner did not
+grant). Taken in:
+
+- a completed run whose workflow is not closed is finalized again until a
+  critique has run since (`refine-run-status` says so, `critique_since`): an interruption between the note and the last write, and a refine
+  invoked again before the commit, started a run with a new budget;
+- on Codex the start block moves the workflow on from a commit that stopped, as
+  Phase 0 does on Claude; the run was refused every time;
+- an owner's answer counts at the entry only for the run it was given in, and
+  after a deferral there no pass opens before the entry is judged again;
+- a finding that recurs is classed `recurring` before `critical`, `contested`
+  or `veto`, its `changes_verdict` `true`, so the owner's gate comes first and a
+  deferral still leaves it a blocker;
+- a classification is checked whole before its pass is settled, by the
+  read-only `refine-classification-check`, which each persona's `state.mjs`
+  gains with the reference that calls it: the two are read from one installed
+  root, so no release has to come between them;
+- the gate text says what a deferral of a verdict-changing finding costs (the
+  run ends only through exit (c)) and recommends no final pass for it; with no
+  peer to run, it names the two ways on;
+- a hold is left to `close` only on a clean tree at the workflow's baseline, where the persona commits;
+- changes are confirmed before the pass opens, and a pass whose changes are all
+  declined is settled on a local synthesis of the unchanged files, since the
+  owner's skip counts as none (Decision 1, item 1);
+- a fork between approaches stays in the open run: the owner settles it before
+  the next pass, or the cap gate routes it to decide;
+- a hold is not left to `commit` on a clean tree at the workflow's baseline;
+- a stop the owner chooses with the run open closes the command's operation,
+  which would refuse the next command of a macro's lane;
+- with no workflow, known limits close a refine only when no blocker is open;
+- a document the limits blocks write is listed for the commit, and the workflow
+  and ledger reach `node` on standard input, where one argument is capped.
+
+**Known limits.**
+
+- On Codex the start block cannot tell a commit that stopped from one running in
+  another session, as Phase 0 on Claude cannot: the reference says not to run it
+  then.
+- A finalize delayed past the start of a newer run on the same workflow checks
+  its run before its writes, not under their lock; it needs two sessions refining
+  one branch.
+- A pass whose changes the owner all declined after it opened is spent.
+- A completed run whose workflow is closed but not archived yet starts another
+  run with no critique since; it left no blocker open.
+- A run that completes with a code limit and no file change goes to a commit
+  that finds nothing to commit: the owner archives the workflow.
+- A command interrupted at a gate, before its finalize, leaves its operation
+  open in a macro's lane, as any interrupted command does: the next one names
+  it, and the owner clears it.
+- A hold left to `commit` is still spent on a commit that refuses when the tree
+  is clean after an unrelated commit, or when an edit is staged and taken back
+  in the working tree.
+- The judgment takes the classification it is given, without comparing it with
+  the pass's note, and a judged heading quoted on a line of its own in a note
+  reads as the record.
+- An autopilot run id inherited on Codex leaves the limits writer inert, and a
+  shell with `errexit` stops the settle at an empty dispatch directory.
+- Without an active workflow on Codex, no record counts the passes and an
+  interrupted refine starts over.
+- The order of limits, checks and judgment is the reference's: a judgment made
+  with no pass left before the limits are written sets the gate with exit (c)
+  only.
+- A document edited between the limits' write and the judgment is caught by
+  the judgment's evidence check, not by the limits block.
+- A pass settled and interrupted before its note takes the classification the
+  agent writes again: the record keeps the attempt, not the classification.
+- A Codex dispatch that leaves no result file is settled from the run's ledger
+  directory: the Codex skill writes no dispatch record before the launch.

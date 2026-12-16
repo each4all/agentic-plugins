@@ -4084,6 +4084,22 @@
       }
     },
     {
+      "id": "bounded-refine",
+      "template": "regions/bounded-refine.md",
+      "dest": "core/skills/_shared/references/bounded-refine.md",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "substitutions": {
+        "persona": {
+          "field": "name",
+          "context": "markdown"
+        }
+      }
+    },
+    {
       "id": "handoff-recipe",
       "template": "regions/handoff-recipe.md",
       "dest": "core/skills/_shared/references/session-handoff.md",

@@ -980,6 +980,211 @@
     },
     {
       "templates": [
+        "regions/bounded-refine.md"
+      ],
+      "blocks": {
+        "targets": "state\\.mjs\" refine-record \\\\$",
+        "settle": "--action pass-settle \\\\$",
+        "code-limits": "state\\.mjs\" code-limits-write \\\\$",
+        "document-limits": "state\\.mjs\" review-limits-propose \\\\$",
+        "accepted-limits": "^TEXT_DIR='<directory holding path\\.txt and the accepted request\\.json>'$",
+        "stop": "^  --operation-dir \"\\$OP_DIR\" --close-operation true ",
+        "judge": "--action judge ",
+        "recurring": "--action recurring ",
+        "clear": "--action clear ",
+        "hold": "state\\.mjs\" refine-hold \\\\$",
+        "finalize": "state\\.mjs\" finish-verb \\\\$"
+      },
+      "directories": [
+        {
+          "variable": "TEXT_DIR",
+          "made": "step",
+          "consumers": [
+            "settle",
+            "judge"
+          ],
+          "release": {
+            "block": "judge",
+            "at": "end"
+          },
+          "paths": {
+            "the judgment says continue, complete or gate": "release: the pass note and the gate hold the classification",
+            "complete-blocked, or a refusal": "keep: the judgment runs again on classification.json",
+            "the settle": "keep: the judgment reads classification.json there"
+          }
+        },
+        {
+          "variable": "DISPATCH_TEXT_DIR",
+          "made": "elsewhere",
+          "consumers": [
+            "settle"
+          ],
+          "release": {
+            "block": "settle",
+            "at": "end"
+          },
+          "paths": {
+            "the pass is settled and its note written": "release: the settle is the result's last reader",
+            "the block stops before its end": "keep: the rerun reads prompt.xml.run.json there"
+          }
+        },
+        {
+          "variable": "TEXT_DIR",
+          "made": "elsewhere",
+          "consumers": [
+            "targets"
+          ],
+          "release": {
+            "block": "targets",
+            "at": "end"
+          },
+          "paths": {
+            "the targets are recorded, or no ledger takes them": "release",
+            "the record refuses": "keep: the rerun reads targets.txt"
+          }
+        },
+        {
+          "variable": "TEXT_DIR",
+          "made": "elsewhere",
+          "consumers": [
+            "code-limits"
+          ],
+          "release": {
+            "block": "code-limits",
+            "at": "end"
+          },
+          "paths": {
+            "the limits are written": "release",
+            "the write refuses": "keep: the rerun reads code-limits.json"
+          },
+          "capability": "commit_surface"
+        },
+        {
+          "variable": "TEXT_DIR",
+          "made": "elsewhere",
+          "consumers": [
+            "document-limits"
+          ],
+          "release": {
+            "block": "document-limits",
+            "at": "end"
+          },
+          "paths": {
+            "the deferral is applied, or every finding is a limit already": "release",
+            "a step refuses, or the deferral is withdrawn": "keep: the rerun reads limits.json"
+          }
+        },
+        {
+          "variable": "TEXT_DIR",
+          "made": "elsewhere",
+          "consumers": [
+            "accepted-limits"
+          ],
+          "release": {
+            "block": "accepted-limits",
+            "at": "end"
+          },
+          "paths": {
+            "the entries are written": "release",
+            "the write refuses": "keep: the rerun reads the request"
+          }
+        },
+        {
+          "variable": "TEXT_DIR",
+          "made": "elsewhere",
+          "consumers": [
+            "recurring"
+          ],
+          "release": {
+            "block": "recurring",
+            "at": "end"
+          },
+          "paths": {
+            "the answer is recorded": "release",
+            "the answer refuses": "keep: the rerun reads resolution.txt"
+          }
+        },
+        {
+          "variable": "TEXT_DIR",
+          "made": "elsewhere",
+          "consumers": [
+            "clear"
+          ],
+          "release": {
+            "block": "clear",
+            "at": "end"
+          },
+          "paths": {
+            "the gate is cleared": "release",
+            "exit (b) is not proved yet, or the clear refuses": "keep: the rerun reads resolution.txt"
+          }
+        },
+        {
+          "variable": "TEXT_DIR",
+          "made": "elsewhere",
+          "consumers": [
+            "hold"
+          ],
+          "release": {
+            "block": "hold",
+            "at": "end"
+          },
+          "paths": {
+            "the hold is left": "release",
+            "the write refuses": "keep: the rerun reads note.txt"
+          }
+        },
+        {
+          "variable": "TEXT_DIR",
+          "made": "elsewhere",
+          "consumers": [
+            "finalize"
+          ],
+          "release": {
+            "block": "finalize",
+            "at": "end"
+          },
+          "paths": {
+            "the last write succeeded, terminal or not": "release",
+            "the run is open with no gate, or a write refuses": "keep: the rerun reads note.md"
+          }
+        },
+        {
+          "variable": "OP_DIR",
+          "made": "elsewhere",
+          "consumers": [
+            "stop"
+          ],
+          "release": {
+            "block": "stop",
+            "at": "end"
+          },
+          "paths": {
+            "the operation is closed": "release",
+            "the close refuses": "keep: the rerun closes the operation it names"
+          },
+          "capability": "dispatch_target"
+        },
+        {
+          "variable": "OP_DIR",
+          "made": "elsewhere",
+          "consumers": [
+            "finalize"
+          ],
+          "release": {
+            "block": "finalize",
+            "at": "end"
+          },
+          "paths": {
+            "the operation is closed by the last write": "release",
+            "the block stops before its end": "keep: the rerun closes the operation it names"
+          },
+          "capability": "dispatch_target"
+        }
+      ]
+    },
+    {
+      "templates": [
         "regions/routing-owner-gates.md"
       ],
       "blocks": {

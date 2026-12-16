@@ -88,8 +88,8 @@ export const MUTATIONS = [
   },
   {
     id: 'K11', file: STATE, tests: [TCLI],
-    from: '      && completedSynthesis(a) && attemptBegan(a) !== null && Date.parse(attemptBegan(a)) > endedAt);',
-    to: '      && attemptBegan(a) !== null && Date.parse(attemptBegan(a)) > endedAt);',
+    from: "  return attempts.some((a) => a?.phase === 'critique' && CRITIQUE_REVIEW_TYPES.has(a?.type) && completedSynthesis(a)\n",
+    to: "  return attempts.some((a) => a?.phase === 'critique' && CRITIQUE_REVIEW_TYPES.has(a?.type)\n",
     why: 'a critique whose run failed lifts the hold of a refine run that ended incomplete (C1-F3)',
   },
   {
