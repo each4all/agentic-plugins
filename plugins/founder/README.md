@@ -83,8 +83,11 @@ generic writer (`awaiting-owner-set`, `--owner-gate`, `awaiting-owner-clear`);
 only refine's own writer sets and clears it: `state.mjs refine-cap` judges a
 refine run after each pass and records the gate, the exit the owner picks
 and, inside an open run, the answer to `recurring-finding`, and `state.mjs
-refine-hold` leaves the hold a follow-up route leaves (the refine and start
-runbooks call them from a later release). An earlier
+refine-hold` leaves the hold a follow-up route leaves. A standalone
+`refine` calls them on both hosts
+([`bounded-refine.md`](core/skills/_shared/references/bounded-refine.md)): two
+passes, plus one final pass the owner grants, with what stays open written as
+known limits; the `start` lifecycle follows in a later release. An earlier
 founder that reads owner gates refuses a file that holds it (one from before
 schema 1.4 ignores owner gates altogether), so on a machine whose two hosts carry
 different versions over one state directory, clear a pending `refine-cap`

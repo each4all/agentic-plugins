@@ -115,6 +115,14 @@ to confirm the change did not expose a new weakness.
 Full refinement with Business Task Profile + peer ensemble verification +
 state-write.
 
+**First, the mode (ADR-0073).** On Codex, run the position block of
+`../_shared/references/bounded-refine.md` before anything below (on Claude the
+command runs it). When it prints `MODE=recorded`, no edit is made before that
+reference opens a pass, and its blocks take the place of these steps where
+they differ: the targets record, the recurring-finding gate, each settle, the
+finalize, and the route of a fork between approaches, which never leaves an
+open run for another verb (its § Start the run).
+
 ### Step 1: Business Task Profile
 
 Build the Business Task Profile per
@@ -146,10 +154,10 @@ The prompt carries the deliverable's Known limits list, read with
 prompts of `../_shared/references/ensemble-protocol.md` says how to build it;
 a reopening the verification upholds goes to this refine's note under
 `### Known limits reopened`, for the next critique to judge (ADR-0073
-Decision 5, item 6). The note is the invoking command's to write; invoked
-without it (standalone, or a direct skill call on an active workflow),
-present each reopening in the result instead: nothing carries it to the next
-critique then (a known limit of ADR-0073).
+Decision 5, item 6). The note is the invoking command's to write, or the
+pass's own in a recorded refine, on either host; invoked with neither (no
+active workflow), present each reopening in the result instead: nothing
+carries it to the next critique then (a known limit of ADR-0073).
 
 Launch the peer ensemble per `../_shared/references/ensemble-protocol.md`
 using the **Refine-verify** ensemble point type (peer `task` with the
@@ -178,7 +186,25 @@ After both sides return:
    - A peer-flagged regression (new inconsistency / new gate exposure) →
      pause and report to the user before proceeding.
 
-Loop Steps 2-5 until no new findings emerge.
+Loop Steps 2-5 until no new findings emerge, within the bound below.
+
+**Bounded passes (ADR-0073).** An interactive refine has two passes, plus one
+final pass only the owner grants: after the second, do not start a third on
+your own. With an
+active workflow outside a lifecycle, the passes are recorded, on both hosts:
+`../_shared/references/bounded-refine.md` holds the steps (its position block
+first, before any write), the classification of what is still open (blocker,
+deferrable or minor), the owner's gate and the finalize, and takes the place
+of the pass settle and review settle below. On Codex, run
+`known-limits-reconcile` (`--workflow-path`, `--repo-root`) and
+`review-status` (`--workflow-path`) of `<plugin-root>/scripts/state.mjs` before
+the first pass. With no active workflow, keep the same bound by hand: after two
+passes, stop and show what is still open. With a blocker open, ask the owner
+for one final pass, for the blockers only, or for the route (decide,
+investigate, or what they will do); with none, they may instead close with the
+rest named as known limits. Say that nothing was recorded. That is a limit:
+no record counts those passes.
+Each change is still confirmed as Step 2 says.
 
 <!-- pipeline:begin refine-pass-settle -->
 **Each pass settles its own run (C163 A1a).** Every refine-verify a pass
@@ -387,7 +413,9 @@ the verification result (consistency confirmed, peer verdict) to its
 workflow file. This skill itself writes no phase note; its own workflow
 writes are the settles of its refine-verify attempts: each earlier pass's,
 launched or not (the pass settle above) and, on Codex, the last pass's (the
-settle step below). When invoked standalone, no workflow file write occurs.
+settle step below). With no active workflow, no workflow file write
+occurs; with one, a recorded refine writes its passes as
+`../_shared/references/bounded-refine.md` says.
 
 <!-- pipeline:begin refine-review-settle -->
 **On Codex, the skill settles its review (C163 A1a).** Besides the
