@@ -245,9 +245,11 @@ the steps stay manual**, and the host-neutral state it reads (`next_step_*`,
   ends a run too. The run itself has no clock, so a step started late gets its whole
   timeout. A step's peak context is recorded in the ledger, never a halt; a PreCompact
   event in a worker still aborts its step. A run started inside a Claude session runs as
-  a background task, which the host stops after two hours, possibly leaving no halt
-  record and its workers at work: check `status`, then `stop` what remains, and relaunch.
-  Longer runs belong in a terminal through the optional launcher — `preview` prints the
+  a background task of that session, which ends with it unless the session is moved to
+  the background on exit, and at the task's `timeout` where the session limits background
+  tasks. Such a stop may leave no halt record and its workers at work: check `status`,
+  then `stop` what remains, and relaunch. A run that must outlive the session belongs in a
+  terminal through the optional launcher — `preview` prints the
   command that installs `adapters/claude/autopilot/launcher.template.mjs` as
   `~/.agentic-plugins/bin/agentic-autopilot`.
 - **Requirements.** The repository ignores `.agentic-plugins/{runs,state,tmp,cache}/`;

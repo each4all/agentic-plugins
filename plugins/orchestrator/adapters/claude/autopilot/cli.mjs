@@ -592,7 +592,7 @@ async function previewCmd(o, repoRoot, env, out) {
     out(`  denied: ${p.denied_tools.join(' ')} (+ ${p.denied_on_non_commit_steps.join(' ')} except on /engineer:commit)`);
     for (const w of pre.warnings) out(`⚠ ${w}`);
     for (const line of proposalLines(proposals)) out(line);
-    if (report.launcher_install) out(`launcher (optional, for runs longer than a session's 2-hour background limit): ${report.launcher_install}`);
+    if (report.launcher_install) out(`launcher (optional, for a run that must outlive the Claude session): ${report.launcher_install}`);
     const lanesArg = o.lanes >= 2 ? `${view?.macro?.id ? ` --macro ${view.macro.id}` : ''} --lanes ${o.lanes}` : '';
     out(`to start: /orchestrator:autopilot start --execute${lanesArg}   (terminal: agentic-autopilot start --execute${lanesArg} --repo ${repoRoot})`);
   }
