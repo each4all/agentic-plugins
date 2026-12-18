@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.28.0](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.27.0...plugin-founder-v0.28.0) (2026-12-18)
+
+
+### Features
+
+* **founder:** bound and record an interactive refine at two passes plus one the owner grants ([34c3f26](https://github.com/each4all/agentic-plugins/commit/34c3f26226cfcd609795fa8fbddd0f8984fb3395))
+* **founder:** give critique and refine-verify prompts the Known limits list with stable qualified ids ([c0ff73a](https://github.com/each4all/agentic-plugins/commit/c0ff73a507018baf54595be37d9bb98b55fb99fe))
+* **founder:** resolve the refine cap through its own gate writer, carrying deferred limits in the review ledger ([ac2e794](https://github.com/each4all/agentic-plugins/commit/ac2e79424508ee15c86cefeb7fce8d4ba056711e))
+
+
+### Bug Fixes
+
+* **founder:** keep the Known limits read's fallback on a line of its own ([948f5a0](https://github.com/each4all/agentic-plugins/commit/948f5a06269ce00f3e8ae22c275cb4b2dd8360c9))
+
 ## [0.27.0](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.26.0...plugin-founder-v0.27.0) (2026-12-14)
 
 

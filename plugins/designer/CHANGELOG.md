@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.27.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.26.0...plugin-designer-v0.27.0) (2026-12-18)
+
+
+### Features
+
+* **designer:** bound and record an interactive refine at two passes plus one the owner grants ([9bda14e](https://github.com/each4all/agentic-plugins/commit/9bda14ee9412fc1eeaacba462a7478d9b4a57a3e))
+* **designer:** give critique and refine-verify prompts the Known limits list with stable qualified ids ([6b243ba](https://github.com/each4all/agentic-plugins/commit/6b243ba5c23362147a28880a781cf126e8ee8c29))
+* **designer:** resolve the refine cap through its own gate writer, with the handoff naming each deferred limit ([7d18fed](https://github.com/each4all/agentic-plugins/commit/7d18fed8af378710cafd8133ac896279485a5f23))
+
+
+### Bug Fixes
+
+* **designer:** keep the Known limits read's fallback on a line of its own ([736eb4c](https://github.com/each4all/agentic-plugins/commit/736eb4c456221c313c931c68d9c23c834fe39cfd))
+
 ## [0.26.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.25.0...plugin-designer-v0.26.0) (2026-12-14)
 
 
