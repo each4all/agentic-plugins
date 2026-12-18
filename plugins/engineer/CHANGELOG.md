@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.48.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.47.0...plugin-engineer-v0.48.0) (2026-12-18)
+
+
+### Features
+
+* **engineer:** bound and record an interactive refine at two passes plus one the owner grants ([5227f9f](https://github.com/each4all/agentic-plugins/commit/5227f9f2ff16871b0b120799d0a74d6e78f87457))
+* **engineer:** give critique and refine-verify prompts the Known limits list with stable qualified ids ([5c711de](https://github.com/each4all/agentic-plugins/commit/5c711de01ada0f2a4a26c441cee25d2f903cb2c6))
+* **engineer:** resolve the refine cap through its own gate writer, proving each deferred limit before the commit ([45f6778](https://github.com/each4all/agentic-plugins/commit/45f67782699bb2d4a1f5931585bd40dc9bdf11df))
+
+
+### Bug Fixes
+
+* **engineer:** keep the Known limits read's fallback on a line of its own ([6e17c81](https://github.com/each4all/agentic-plugins/commit/6e17c81e159e6d144bfbf5ad2ddee585cfef8ce8))
+
 ## [0.47.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.46.0...plugin-engineer-v0.47.0) (2026-12-14)
 
 
