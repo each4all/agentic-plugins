@@ -326,6 +326,15 @@ and turns the marker off in the same write. Without a commit surface, a verb
 whose finish-verb selected the commit (the owner's publish) or done reads as
 the lifecycle's end, and is refused the same way (a known limit).
 
+A lifecycle resumed at the critique phase that feeds its refine phase (its
+`verb` is `critique` at that phase, or, for a lifecycle whose follow-up hold
+was left to critique, at the phase the hold wrote; outside an autopilot run;
+never the engineer's Phase 3 plan-verify) goes on through the position block of
+`core/skills/_shared/references/lifecycle-critique.md`, before any review: it
+tells a critique in progress (its review scope open, its close or its finish
+left to do) from one to enter anew, so a resume notes no second marker for
+one critique (ADR-0073 Decision 6).
+
 A lifecycle resumed at its refine phase (its `verb` is `refine`) goes on through
 the position block of `core/skills/_shared/references/bounded-refine.md`,
 before any edit: it finds the open refine run, and a batch left pending is
@@ -525,7 +534,9 @@ decide in turn) runs it once per attempt. The refine phase releases none
 here: run interactively, its passes settle and release their directories in
 `core/skills/_shared/references/bounded-refine.md`, and under an autopilot run
 its pass settle releases each earlier pass's directory, so here its last pass
-only (ADR-0059 Decision 10):
+only. Nor does the critique phase that feeds it, run interactively: its
+attempt settles and its directories are released in
+`core/skills/_shared/references/lifecycle-critique.md` (ADR-0059 Decision 10):
 
 ```bash
 # The dispatch directory of the ensemble attempt whose settle succeeded.
@@ -595,7 +606,11 @@ phase (ADR-0066 PC2b):
   phase's attempt from its run ledger with `peer-runner.mjs settle --phase
   <verb> --run-id <that attempt's run id>` (empty when no run launched) and
   its `--summary-file`, before
-  the next phase. A repeated phase dispatches under a new run id. The refine
+  the next phase. A repeated phase dispatches under a new run id. The
+  critique phase that feeds the refine phase, run interactively, settles its
+  attempt in `core/skills/_shared/references/lifecycle-critique.md`, after its
+  review ledger's close and the reconcile bound to it, and before its phase
+  note: not here. The refine
   phase settles nothing here. Run interactively it is a bounded, recorded
   refine run (ADR-0073): every pass, the last included, settles in
   `core/skills/_shared/references/bounded-refine.md` (its mode `lifecycle`),
@@ -655,6 +670,33 @@ phase (ADR-0066 PC2b):
 No dispatch passes `--image`: the companion peer path has no image channel, so
 an image never reaches the peer as bytes.
 <!-- pipeline:end start-privacy-no-image -->
+
+---
+
+## Phase 3 — Critique (recorded)
+
+<!-- pipeline:begin start-critique-phase -->
+**The critique phase is recorded in the review ledger (ADR-0073 Decision 6).**
+Run interactively, on either host, the critique phase that feeds the refine
+phase follows `${CLAUDE_PLUGIN_ROOT}/core/skills/_shared/references/lifecycle-critique.md` from its position block, which prints the
+stage the next step is for. Its entry notes the critique run's one marker;
+`critique-scope` then opens the review ledger's generation for a document in
+the checkout (with the default profile's scope, whatever profile the
+reviewers use), every reviewer, local and peer, gets the deliverable's Known
+limits list, and `critique-close` records the synthesis. One finishing block
+reconciles the document's Known limits section bound to that close, settles
+the phase's review attempt and writes the phase's note, which names no verb,
+so the critique notes no second marker. A close that refuses records nothing,
+and the lifecycle does not go on; a reconcile that fails stops it until a
+rerun, against the same ledger and generation, succeeds. A `conflict` verdict
+then ends on its gate before anything else; otherwise the refine phase reads
+the ledger's carry. This phase's attempt settles there, never at the phase's
+boundary. A lifecycle that comes back to the critique (a follow-up hold or an
+owner's decision left to it, or a resume) goes on through the same position
+block, which tells a critique in progress from a new one. A deliverable that
+is no document in the checkout records nothing (`recorded: false`), and its
+critique runs as it always has.
+<!-- pipeline:end start-critique-phase -->
 
 ---
 
