@@ -358,6 +358,8 @@ describe('reference contracts: which personas each reference holds generated reg
       [FINALIZE]: ['designer', 'engineer', 'founder'],
       // ADR-0073 — the recorded passes of a standalone refine.
       'core/skills/_shared/references/bounded-refine.md': ['designer', 'engineer', 'founder'],
+      // ADR-0073 Decision 6 (S12) — a start lifecycle's critique phase.
+      'core/skills/_shared/references/lifecycle-critique.md': ['designer', 'engineer', 'founder'],
       // ADR-0074 Decision 3, item 2 — the direction approval is engineer's.
       'core/skills/_shared/references/direction-approval.md': ['engineer'],
       'core/skills/investigate/references/business-brief-ensemble.md': ['founder'],
