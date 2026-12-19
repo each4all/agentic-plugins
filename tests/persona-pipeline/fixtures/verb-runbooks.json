@@ -10365,6 +10365,29 @@
         ]
       },
       "why": "ADR-0073 Decision 5 item 1 (amendment of 2026-12-13, O2 = A): refine's ledger read runs known-limits-reconcile first, as recovery for a reconcile the last critique's close could not finish"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#9",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "lifecycle-critique-status",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ]
+        ]
+      },
+      "why": "ADR-0073 Decision 6 (amendment of 2026-12-20, S12): the Phase 5 review entry reads the lifecycle critique stage first, so the append that notes the critique-run marker runs only on entry (stage enter, closed, not-lifecycle or autopilot); a critique in progress goes on without a second marker, and any other stage stops the block"
     }
   ],
   "runbooks": {
