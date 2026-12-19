@@ -1760,9 +1760,13 @@ describe('runbook regions: the contracts hold for every enrolled persona', { con
               for (const rule of [
                 '`peer-runner.mjs settle --phase <verb> --run-id <that attempt\'s run id>`',
                 'A repeated phase dispatches under a new run id.',
-                // C163 A1a — a looping refine's earlier passes are the refine
-                // skill's pass settle's; the lifecycle settles the last pass.
-                'so the refine phase settles here the last pass\'s attempt only',
+                // ADR-0073 (S11) — run interactively, the refine phase settles
+                // every pass in the bounded refine reference, none here; under
+                // autopilot (C163 A1a) the refine skill's pass settle takes the
+                // earlier passes and the lifecycle the last.
+                'The refine phase settles nothing here.',
+                'every pass, the last included, settles in',
+                'and the refine phase settles here the last pass\'s attempt only',
                 '(`finish-verb`) never runs inside the lifecycle',
                 '`state.mjs awaiting-owner-set --gate <gate> --anchor <anchor>`',
                 '`state.mjs awaiting-owner-clear --gate <gate> --resolution-file <the owner\'s decision> --next-step-kind verb --next-step-verb <the next phase\'s verb> --next-step-confidence HIGH --next-action-file <the next phase\'s action>`',

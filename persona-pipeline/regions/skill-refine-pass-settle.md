@@ -1,4 +1,7 @@
-**Each pass settles its own run (C163 A1a).** Every refine-verify a pass
+**Each pass settles its own run (C163 A1a).** This step is for a refine the
+bounded-refine reference leaves to it (its mode `autopilot`); a recorded
+refine, standalone or a lifecycle's, settles every pass there. Every
+refine-verify a pass
 runs, or would have run, is a review attempt of its own, and the workflow
 keeps one outcome per attempt (ADR-0023, implementation note of 2026-11-05).
 The finalize settles the last pass's attempt only: on Claude

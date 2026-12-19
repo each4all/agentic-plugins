@@ -2916,6 +2916,42 @@
       }
     },
     {
+      "id": "start-decide-note",
+      "template": "regions/start-decide-note.md",
+      "dest": "commands/start.md",
+      "personas": [
+        "engineer"
+      ],
+      "substitutions": {
+        "root_env": {
+          "field": "derived.root_env",
+          "context": "shell"
+        },
+        "name": {
+          "field": "name",
+          "context": "shell"
+        }
+      }
+    },
+    {
+      "id": "start-plan-note",
+      "template": "regions/start-plan-note.md",
+      "dest": "commands/start.md",
+      "personas": [
+        "engineer"
+      ],
+      "substitutions": {
+        "root_env": {
+          "field": "derived.root_env",
+          "context": "shell"
+        },
+        "name": {
+          "field": "name",
+          "context": "shell"
+        }
+      }
+    },
+    {
       "id": "start-privacy-no-image",
       "template": "regions/verb-privacy-no-image.md",
       "dest": "commands/start.md",
@@ -2926,6 +2962,22 @@
       "when": {
         "field": "peer.images",
         "equals": false
+      }
+    },
+    {
+      "id": "start-refine-phase",
+      "template": "regions/start-refine-phase.md",
+      "dest": "commands/start.md",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "substitutions": {
+        "reference_path": {
+          "value": "${CLAUDE_PLUGIN_ROOT}/core/skills/_shared/references/bounded-refine.md",
+          "context": "markdown"
+        }
       }
     },
     {
@@ -2985,42 +3037,6 @@
         "next_action": {
           "field": "verbs.start.next_action",
           "context": "text"
-        }
-      }
-    },
-    {
-      "id": "start-decide-note",
-      "template": "regions/start-decide-note.md",
-      "dest": "commands/start.md",
-      "personas": [
-        "engineer"
-      ],
-      "substitutions": {
-        "root_env": {
-          "field": "derived.root_env",
-          "context": "shell"
-        },
-        "name": {
-          "field": "name",
-          "context": "shell"
-        }
-      }
-    },
-    {
-      "id": "start-plan-note",
-      "template": "regions/start-plan-note.md",
-      "dest": "commands/start.md",
-      "personas": [
-        "engineer"
-      ],
-      "substitutions": {
-        "root_env": {
-          "field": "derived.root_env",
-          "context": "shell"
-        },
-        "name": {
-          "field": "name",
-          "context": "shell"
         }
       }
     },
@@ -3727,6 +3743,22 @@
       "when": {
         "field": "peer.images",
         "equals": false
+      }
+    },
+    {
+      "id": "start-refine-phase",
+      "template": "regions/start-refine-phase.md",
+      "dest": "core/skills/start/SKILL.md",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "substitutions": {
+        "reference_path": {
+          "value": "../_shared/references/bounded-refine.md",
+          "context": "markdown"
+        }
       }
     },
     {

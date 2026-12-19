@@ -29,8 +29,13 @@ for (const persona of PERSONAS) {
       const own = section(R.text, '## What changes the verdict');
       for (const m of own.matchAll(/```json\n([\s\S]*?)```/g)) JSON.parse(m[1]);
       ok((own.match(/```json/g) ?? []).length >= 1, 'a classification example');
-      // S11 turns the lifecycle's batch on, not this text.
-      for (const p of [REF, 'core/skills/refine/SKILL.md', 'commands/refine.md']) doesNotMatch(readFileSync(R.F.P.path(p), 'utf8'), /refine-batch/, p);
+      // The batch is the lifecycle's only (ADR-0073 Decision 6): its § The
+      // batch holds every call of it, and a standalone refine keeps its
+      // confirmation of each change.
+      const batchSection = section(R.text, '## The batch (a lifecycle)');
+      strictEqual((R.text.match(/refine-batch/g) ?? []).length, (batchSection.match(/refine-batch/g) ?? []).length, 'refine-batch outside § The batch');
+      ok((batchSection.match(/refine-batch/g) ?? []).length >= 5, 'the five batch actions');
+      for (const p of ['core/skills/refine/SKILL.md', 'commands/refine.md']) doesNotMatch(readFileSync(R.F.P.path(p), 'utf8'), /refine-batch/, p);
     });
 
     it('every example classification is one the writer accepts', async () => {
@@ -202,14 +207,23 @@ describe('engineer: the recorded refine of a code change (medium)', () => {
     });
   });
 
-  it('a lifecycle and an autopilot run keep their own settlement: the position says so, and the start refuses', async () => {
+  it('a lifecycle records its run at its refine phase only; an autopilot run keeps its own settlement', async () => {
     const R = await bounded('engineer');
     await R.F.withRepo(async (dir) => {
       const D = R.drive(dir);
-      const wf = R.F.createWorkflow(dir, 'refine', { type: 'start' });
+      // A lifecycle not at its refine phase: its phase block comes first.
+      const early = R.F.createWorkflow(dir, 'critique', { type: 'start' });
       match(D.good('position').stdout, /^MODE=lifecycle$/m);
-      strictEqual(D.run('start').status, 1);
-      strictEqual(R.runsOf(wf).state, 'absent');
+      const refused = D.run('start');
+      strictEqual(refused.status, 1);
+      match(refused.stderr, /not at its refine phase/);
+      strictEqual(R.runsOf(early).state, 'absent');
+      R.F.archive(dir, early);
+      // At it, the run starts, and the start leaves the lifecycle's phase.
+      const wf = R.F.createWorkflow(dir, 'refine', { type: 'start' });
+      const phase = (await R.fm(wf)).current_phase;
+      D.start();
+      deepStrictEqual([R.runsOf(wf).state, (await R.fm(wf)).current_phase], ['ok', phase]);
       R.F.archive(dir, wf);
       const child = R.F.createWorkflow(dir, 'refine', { parent: MACRO });
       const env = { AGENTIC_AUTOPILOT: AUTOPILOT_RUN_ID };
@@ -228,7 +242,8 @@ describe('engineer: the recorded refine of a code change (medium)', () => {
       const D = R.drive(dir);
       const wf = R.F.createWorkflow(dir, 'refine');
       const before = readFileSync(wf, 'utf8');
-      for (const name of ['open', 'settle', 'check', 'codeLimits', 'documentLimits', 'accepted', 'judge', 'recurring', 'clear', 'hold', 'finalize']) {
+      for (const name of ['open', 'settle', 'check', 'codeLimits', 'documentLimits', 'accepted', 'judge', 'recurring', 'clear', 'hold', 'finalize',
+        'batchBegin', 'batchRow', 'batchPresent', 'batchDecide', 'batchRollback', 'lifecycleFinalize']) {
         const r = D.run(name);
         strictEqual(r.status, 1, `${name}: ${r.stdout}`);
         match(r.stderr, /not filled in|is not true or false/, name);

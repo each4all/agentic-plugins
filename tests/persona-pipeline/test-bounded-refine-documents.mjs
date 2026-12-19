@@ -174,10 +174,12 @@ describe('designer: the recorded refine converges from the record (medium)', () 
       const clean = cls([], { deliverable: 'document', accessibility_gate: 'PASS' });
       const p = D.open(id, { RECRITIQUE_ONLY: 'true' });
       const d = await D.passDir(clean);
+      const before = readFileSync(wf, 'utf8');
       let r = D.settle(p, d);
       strictEqual(r.status, 1, 'a re-critique-only pass names its convergence');
-      match(r.stderr, /stays open/);
-      // Settled again from another directory: the same attempt, not a second.
+      match(r.stderr, /CONVERGED does not fit/);
+      strictEqual(readFileSync(wf, 'utf8'), before, 'the refusal recorded nothing');
+      // Refused before any write: the settle from another directory records the first attempt.
       const d2 = await D.passDir(clean);
       r = D.settle(p, d2, { CONVERGED: 'true' });
       strictEqual(r.status, 0, r.stderr);

@@ -30,9 +30,11 @@ Each attempt's settle (the first rule below) is its dispatch directory's last
 reader, so once that settle has succeeded, release the directory with this
 block, a run launched or not; a settle that fails keeps it for the retry. A
 phase that dispatches more than one ensemble (an investigate, a frame and a
-decide in turn) runs it once per attempt, and a looping refine's pass settle
-releases each earlier pass's directory itself, so here the refine phase's
-last pass only (ADR-0059 Decision 10):
+decide in turn) runs it once per attempt. The refine phase releases none
+here: run interactively, its passes settle and release their directories in
+`core/skills/_shared/references/bounded-refine.md`, and under an autopilot run
+its pass settle releases each earlier pass's directory, so here its last pass
+only (ADR-0059 Decision 10):
 
 ```bash
 # The dispatch directory of the ensemble attempt whose settle succeeded.
@@ -74,12 +76,16 @@ phase (ADR-0066 PC2b):
   phase's attempt from its run ledger with `peer-runner.mjs settle --phase
   <verb> --run-id <that attempt's run id>` (empty when no run launched) and
   its `--summary-file`, before
-  the next phase. A repeated phase dispatches under a new run id. A refine
-  that loops settles its passes in the refine skill: its pass settle (the
-  **Each pass settles its own run** step) settles each earlier pass, launched
-  or not, as the loop goes back, so the refine phase settles here the last
-  pass's attempt only. Settling an earlier pass here as well would record a
-  pass that launched no run twice, under two attempt keys. When no run launched for a phase whose
+  the next phase. A repeated phase dispatches under a new run id. The refine
+  phase settles nothing here. Run interactively it is a bounded, recorded
+  refine run (ADR-0073): every pass, the last included, settles in
+  `core/skills/_shared/references/bounded-refine.md` (its mode `lifecycle`),
+  which also confirms each pass's batch once and records the run's end. Under
+  an autopilot run the refine skill's pass settle (the **Each pass settles its
+  own run** step) settles each earlier pass, launched or not, as the loop goes
+  back, and the refine phase settles here the last pass's attempt only.
+  Settling a pass twice would record a pass that launched no run twice, under
+  two attempt keys. When no run launched for a phase whose
   ensemble is a review, the empty-id settle also names that review, by the
   type the phase's dispatch would have used (compose's `plan-verify`, or
   `review` where the compose skill picks the Review point type for code;
@@ -97,8 +103,13 @@ phase (ADR-0066 PC2b):
 - **No phase closes the workflow.** A verb's own terminal write
   (`finish-verb`) never runs inside the lifecycle; the lifecycle's last step
   below makes its one terminal write.
-- **An owner gate pauses the lifecycle.** When a phase meets one (a decide
-  CONFLICT, a recurring finding, a request that belongs elsewhere), record it
+- **An owner gate pauses the lifecycle.** In the refine phase run
+  interactively, a recurring finding and the cap are the refine run's own
+  gates: the bounded refine reference's judgment sets them and its Owner
+  decision step answers them (`refine-cap --action recurring|clear`), and the
+  two commands below refuse a recurring finding inside an open run. When any
+  other phase meets one (a decide CONFLICT, a recurring finding outside a
+  refine run, a request that belongs elsewhere), record it
   after the phase note with `state.mjs awaiting-owner-set --gate <gate>
   --anchor <anchor>`, a write that leaves the workflow open, and pause. Once
   the owner decides, clear it with `state.mjs awaiting-owner-clear --gate

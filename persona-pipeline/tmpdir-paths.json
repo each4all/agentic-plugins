@@ -993,7 +993,12 @@
         "recurring": "--action recurring ",
         "clear": "--action clear ",
         "hold": "state\\.mjs\" refine-hold \\\\$",
-        "finalize": "state\\.mjs\" finish-verb \\\\$"
+        "finalize": "state\\.mjs\" finish-verb \\\\$",
+        "batch-row": "--action row --pass-id ",
+        "batch-present": "--action present --pass-id ",
+        "batch-decide": "--action decide --pass-id ",
+        "batch-rollback": "--action rollback --pass-id ",
+        "lifecycle-finalize": "^    --phase-label 'Refine finalize' --phase-note-file \"\\$TEXT_DIR/run-note\\.txt\" \\|\\| exit \\$\\?$"
       },
       "directories": [
         {
@@ -1180,6 +1185,54 @@
             "the block stops before its end": "keep: the rerun closes the operation it names"
           },
           "capability": "dispatch_target"
+        },
+        {
+          "variable": "TEXT_DIR",
+          "made": "elsewhere",
+          "consumers": [
+            "batch-row",
+            "batch-present",
+            "batch-decide"
+          ],
+          "release": {
+            "block": "batch-decide",
+            "at": "end"
+          },
+          "paths": {
+            "the owner accepts the batch": "release: no later block reads it",
+            "rows are rejected": "keep: the rollback reads kept.txt there",
+            "a row, the table or the decision refuses": "keep: the rerun reads row.json, table.txt or reject.txt"
+          }
+        },
+        {
+          "variable": "TEXT_DIR",
+          "made": "elsewhere",
+          "consumers": [
+            "batch-rollback"
+          ],
+          "release": {
+            "block": "batch-rollback",
+            "at": "end"
+          },
+          "paths": {
+            "the rejected rows are rolled back": "release",
+            "the rollback refuses": "keep: the rerun reads kept.txt"
+          }
+        },
+        {
+          "variable": "TEXT_DIR",
+          "made": "elsewhere",
+          "consumers": [
+            "lifecycle-finalize"
+          ],
+          "release": {
+            "block": "lifecycle-finalize",
+            "at": "end"
+          },
+          "paths": {
+            "the note is recorded, or was already": "release",
+            "the run is open with no gate, or the write refuses": "keep: the rerun reads note.md"
+          }
         }
       ]
     },
