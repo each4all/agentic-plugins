@@ -112,10 +112,11 @@ follows the same operational sequence inline, in this order, using the same
    first (once it is resolved, clear it with the phase the lifecycle
    continues at and that phase's next action, the owner's decision and the
    action each a file written with the file-writing tool:
-   `--resolution-file`, `--next-action-file`; a `refine-cap` is never cleared
-   so, since `awaiting-owner-clear` refuses it: only refine's Owner decision
-   step, in the lifecycle's refine phase, clears it, through `state.mjs
-   refine-cap --action clear`), then continue from its
+   `--resolution-file`, `--next-action-file`; a `refine-cap` gate, or a
+   `recurring-finding` gate of an open refine run, is never cleared so: only
+   refine's Owner decision step, in the lifecycle's refine phase, clears it,
+   through `state.mjs refine-cap --action clear` or `--action recurring`),
+   then continue from its
    `current_phase`; no description is needed. Any other workflow
    (`verb-chain`, or a legacy one without the field) → typed conflict:
    refuse, writing nothing, its owner gate included — `start` must not
@@ -224,9 +225,11 @@ the runner writes its result. Each attempt's settle (below) is its dispatch
 directory's last reader, so once that settle has succeeded, release the
 directory with this block, a run launched or not; a settle that fails keeps
 it for the retry. A phase that dispatches more than one ensemble runs it once
-per attempt, and a looping refine's pass settle releases each earlier pass's
-directory itself, so here the refine phase's last pass only (ADR-0059
-Decision 10):
+per attempt. The refine phase releases none here: run interactively, its
+passes settle and release their directories in
+`../_shared/references/bounded-refine.md`, and under an autopilot run its pass
+settle releases each earlier pass's directory, so here its last pass only
+(ADR-0059 Decision 10):
 
 ```bash
 # The dispatch directory of the ensemble attempt whose settle succeeded.
@@ -286,12 +289,15 @@ fi
 
 Each phase's
 ensemble attempt is settled from its run ledger (`peer-runner.mjs settle`) before the next phase,
-a repeated phase under a new run id. A refine that loops settles its passes
-in the refine skill: its pass settle (the **Each pass settles its own run**
-step) settles each earlier pass, launched or not, and the refine phase
-settles the last pass's attempt only, so no pass is settled twice (a pass
-that launched no run, settled twice, would be recorded twice under two
-attempt keys). When no run launched for a phase whose
+a repeated phase under a new run id. The refine phase settles nothing here.
+Run interactively it is a bounded, recorded refine run (ADR-0073): every pass,
+the last included, settles in `../_shared/references/bounded-refine.md` (its
+mode `lifecycle`), which also confirms each pass's batch once and records the
+run's end. Under an autopilot run the refine skill's pass settle (the **Each
+pass settles its own run** step) settles each earlier pass, launched or not,
+and the refine phase settles the last pass's attempt only, so no pass is
+settled twice (a pass that launched no run, settled twice, would be recorded
+twice under two attempt keys). When no run launched for a phase whose
 ensemble is a review, its empty-id settle also names that review, by the
 type the phase's dispatch would have used (compose's `plan-verify`, or
 `review` where the compose skill picks the Review point type for code;
@@ -306,8 +312,12 @@ name `--no-run-reason` in its usage predates the record: settle without those
 flags then. No phase makes a verb's terminal write;
 the lifecycle's one terminal write is `finish-verb` at the end, once it
 converged where the persona waits for convergence.
-An owner gate met in a
-phase (a decide CONFLICT, a recurring finding) is recorded with
+In the refine phase run interactively, a recurring finding and the cap are
+the refine run's own gates: the bounded refine reference's judgment sets them
+and its Owner decision step answers them (`refine-cap --action
+recurring|clear`), and the two commands below refuse a recurring finding
+inside an open run. An owner gate met in another
+phase (a decide CONFLICT, a recurring finding outside a refine run) is recorded with
 `state.mjs awaiting-owner-set`, which leaves the workflow open; the lifecycle
 pauses, and continues at the next phase once the owner's decision clears it
 (`state.mjs awaiting-owner-clear` with that phase as the next step and its
@@ -479,6 +489,30 @@ re-rendered screen is supplied by the user / frontend engineer. When it is
 unavailable or the edit broke the render, the vision re-critique is
 **UNVERIFIED** — report the code/text verification only and do not claim
 convergence.
+
+<!-- pipeline:begin start-refine-phase -->
+**The refine phase is bounded and recorded (ADR-0073).** Run interactively,
+the refine phase is one refine run: two passes, plus one final pass only the
+owner grants, counted on the workflow so that a resume counts nothing twice.
+Once the phase's own write has made the workflow a refine (where this text
+gives no block for it, the reference's § Enter the refine phase), follow
+`../_shared/references/bounded-refine.md` from its position block, which prints `MODE=lifecycle`.
+It starts or resumes the run (reading the review ledger's carry when the
+critique phase left a ledger), keeps refine Step 1's confirmation of which
+findings to address, and applies each pass's revisions as one batch the owner
+confirms once, after applying and before its refine-verify, in place of the
+confirmation of each change; a re-critique-only pass has no batch. It settles
+every pass, the last included, judges each against the budget and the
+recurring-finding gate, sets the `refine-cap` gate when the run cannot
+complete, and records the run's end (§ Finalize in a lifecycle). No pass
+settles at this phase's boundary.
+
+The lifecycle then goes on from the record. A run that completed is the
+phase's convergence, and the lifecycle goes on to its next step. A run stopped
+at a gate pauses the lifecycle for the owner's decision, which the reference's
+Owner decision step records; a run routed at the cap gate goes on at the phase
+the route moved the workflow to.
+<!-- pipeline:end start-refine-phase -->
 
 A non-converged Phase 4 does **not** reach the terminal write (the
 Terminal step below states the write it makes instead): the macro stays
