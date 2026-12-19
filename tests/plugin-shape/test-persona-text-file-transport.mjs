@@ -202,7 +202,12 @@ const PLACEHOLDER_VARS = new Set(['TEXT_DIR', 'ARGS_DIR', 'DISPATCH_DIR', 'DISPA
   // The bounded refine's ids a program printed and its enums (ADR-0073), each
   // held to one word of the id alphabet, or to its enum, by a `case` before
   // any write.
-  'REFINE_RUN_ID', 'PASS_ID', 'GATE_ID', 'CHECK_NAME', 'CHECK_RESULT', 'RECRITIQUE_ONLY', 'ANSWER', 'EXIT', 'HOLD_TO', 'NEXT_STEP_KIND']);
+  'REFINE_RUN_ID', 'PASS_ID', 'GATE_ID', 'CHECK_NAME', 'CHECK_RESULT', 'RECRITIQUE_ONLY', 'ANSWER', 'EXIT', 'HOLD_TO', 'NEXT_STEP_KIND',
+  // The lifecycle's batch (ADR-0073 Decision 6): its baseline, the owner's
+  // decision and the by-hand restore, each an enum held by a `case`; and the
+  // refine phase's id the phase write records, held to one word of
+  // lowercase letters, digits and '-' by a `case`.
+  'BASELINE', 'DECISION', 'RESTORED', 'PHASE']);
 
 // The inline values a block may give a free-text flag: fixed literals, an
 // enum placeholder (the profile), the expansion of a literal assigned in the

@@ -276,7 +276,7 @@ const edit = (file, from, to) => writeFileSync(file, readFileSync(file, 'utf8').
 // A checkout on branch `test` with a.txt (20 lines) and b.txt committed, and
 // a workflow of the persona in its state home, with a refine run whose pass 1
 // is open.
-async function checkout(t) {
+async function checkout(t, { workflowType = 'start' } = {}) {
   const repoRoot = tmpDir(t, `${persona}-refine-batch-`);
   git(repoRoot, 'init', '-q', '-b', 'test');
   writeFileSync(join(repoRoot, 'a.txt'), LINES(20));
@@ -285,7 +285,7 @@ async function checkout(t) {
   git(repoRoot, 'commit', '-q', '-m', 'base');
   const head = git(repoRoot, 'rev-parse', 'HEAD').trim();
   await S.createWorkflow({
-    repoRoot, verb: 'refine', host: 'claude', persona, originalRequest: 'refine batch', env: noEnv(),
+    repoRoot, verb: 'refine', host: 'claude', persona, originalRequest: 'refine batch', env: noEnv(), workflowType,
     gitBaseline: { branch: 'test', head, status_digest: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855' },
   });
   const [workflowPath] = await S.listWorkflowFiles(repoRoot);
@@ -313,6 +313,13 @@ async function applied(c) {
 const manifestPaths = (workflowPath) => (S.parseWorkflowFile(readFileSync(workflowPath, 'utf8')).frontmatter.commit_manifest ?? []).map((e) => e.path);
 
 describe(`${persona}: the rollback on a checkout`, () => {
+  it('no batch begins on a standalone refine, which confirms each change (Decision 6)', async (t) => {
+    const c = await checkout(t, { workflowType: 'verb-chain' });
+    const before = readFileSync(c.workflowPath, 'utf8');
+    await rejects(c.batch('begin'), (err) => err.code === 'not-lifecycle');
+    strictEqual(readFileSync(c.workflowPath, 'utf8'), before, 'nothing written');
+  });
+
   it('a rejected row is undone in a file another row kept, and an edit made since in another part is kept', async (t) => {
     const c = await checkout(t);
     await applied(c);
@@ -893,7 +900,7 @@ for (const name of personas) {
   describe(`${name}: the CLI dispatches refine-batch`, () => {
     it('reads the row, table, reject and kept files, and refuses a malformed one', async (t) => {
       const repoRoot = tmpDir(t, `${name}-refine-batch-cli-`);
-      await SQ.createWorkflow({ repoRoot, verb: 'refine', host: 'claude', persona: name, gitBaseline: { branch: 'test', head: '0'.repeat(40), status_digest: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855' }, originalRequest: 'cli', env: noEnv() });
+      await SQ.createWorkflow({ repoRoot, verb: 'refine', host: 'claude', persona: name, gitBaseline: { branch: 'test', head: '0'.repeat(40), status_digest: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855' }, originalRequest: 'cli', env: noEnv(), workflowType: 'start' });
       const [workflowPath] = await SQ.listWorkflowFiles(repoRoot);
       const cli = (...args) => spawnSync(process.execPath, [Q.path('scripts/state.mjs'), ...args], { encoding: 'utf8', env: noEnv() });
       const runId = JSON.parse(cli('refine-run', '--workflow-path', workflowPath, '--action', 'start').stdout).run.id;

@@ -6951,7 +6951,7 @@ export async function setTerminal({
       throw new Error(`setTerminal: the refine-cap record cannot be read (${capRead.diagnostic}), so no hold or gate of it can be ruled out; nothing was written`);
     }
     if (terminalMarker && capRead.state === 'ok' && outstandingHold(capRead.doc) !== null) {
-      throw new Error(`setTerminal: refine run ${capRead.doc.run} left a follow-up hold not yet taken (refine-hold --to critique|commit|close); nothing was written`);
+      throw new Error(`setTerminal: refine run ${capRead.doc.run} left a follow-up hold not yet taken (refine-hold --to ${holdDestinations(frontmatter)}); nothing was written`);
     }
     if (terminalMarker && capRead.state === 'ok' && capRead.doc.gate !== null) {
       throw new Error(`setTerminal: the ${capRead.doc.gate.kind} gate ${capRead.doc.gate.id} of refine run ${capRead.doc.run} is pending (refine-cap --action ${capRead.doc.gate.kind === 'refine-cap' ? 'clear' : 'recurring'}); nothing was written`);
@@ -7627,11 +7627,11 @@ export async function writeRefineRun({
       if (action === 'start') {
         // ADR-0073 Decision 3, exit (c) (implementation note of 2026-12-15) —
         // a follow-up hold not yet left keeps a new run from starting: the
-        // owner leaves it first (refine-hold --to critique|commit|close).
+        // owner leaves it first (refine-hold, holdDestinations).
         const capDoc = decodeRefineCap(frontmatter[REFINE_CAP_KEY]);
         if (capDoc.state === 'unreadable') throw new RefineRunError(`the refine-cap record cannot be read (${capDoc.diagnostic}); nothing was written`, 'cap-unreadable');
         const hold = outstandingHold(capDoc.doc);
-        if (hold !== null) throw new RefineRunError(`refine run ${capDoc.doc.run} left a follow-up hold (gate ${hold.gate}) not yet taken: leave it first (refine-hold --to critique${capabilityOn('commit_surface') ? '|commit' : ''}|close); nothing was written`, 'hold-outstanding');
+        if (hold !== null) throw new RefineRunError(`refine run ${capDoc.doc.run} left a follow-up hold (gate ${hold.gate}) not yet taken: leave it first (refine-hold --to ${holdDestinations(frontmatter)}); nothing was written`, 'hold-outstanding');
         // A recurring-finding gate set outside a run is answered before one
         // starts: inside the run only refine's own writer answers it.
         if (ownerGate === 'recurring-finding') {
@@ -7661,6 +7661,12 @@ export async function writeRefineRun({
         const afterAttempt = typeof listed.at(-1)?.id === 'string' ? listed.at(-1).id : null;
         out = openRefinePass(raw, { runId, now: nowIso, recritiqueOnly, ownerGate, afterAttempt });
       } else if (action === 'pass-settle') {
+        // Decision 6: in a lifecycle a pass with revisions is confirmed once,
+        // as its batch; one still open with none settles on nothing.
+        if (frontmatter.workflow_type === 'start') {
+          const named = decodeRefineRunsStrict(raw).doc?.runs.at(-1)?.passes.find((p) => p.id === passId);
+          if (named?.state === 'open' && !named.recritique_only && named.batch === undefined) throw new RefineRunError(`pass ${passId} has revisions and no batch: in a lifecycle the owner confirms a pass's revisions once, as its batch, before it settles (ADR-0073 Decision 6); nothing was written`, 'no-batch');
+        }
         const attempt = listed.find((a) => a?.id === attemptId) ?? null;
         try {
           out = settleRefinePass(raw, { passId, attemptId, attempt, attemptOrder: listed.map((a) => a?.id), converged, now: nowIso });
@@ -7773,6 +7779,9 @@ export async function writeRefineBatch({
     // rollback writes the checkout before its record's edit).
     const decoded = decodeRefineRunsStrict(raw);
     if (decoded.state === 'unreadable') throw fail(`the refine-run record cannot be read (${decoded.diagnostic}); nothing was written`, 'unreadable');
+    // Decision 6: a batch confirms a lifecycle's pass; a standalone refine
+    // confirms each change, so no batch begins on one.
+    if (action === 'begin' && frontmatter.workflow_type !== 'start') throw fail(`a batch confirms the pass of a start lifecycle (ADR-0073 Decision 6); this workflow is workflow_type=${frontmatter.workflow_type ?? 'verb-chain'}, whose refine confirms each change and has no batch; nothing was written`, 'not-lifecycle');
     const lastRun = decoded.doc?.runs.at(-1);
     const namedPass = lastRun?.state === 'open' ? lastRun.passes.find((p) => p.id === passId) : undefined;
     const batch = namedPass?.batch;
@@ -10231,7 +10240,7 @@ export async function writeRefineCap({
     if (route === 'follow-up') {
       next.hold = { gate: gateId, run_ended_at: nowIso, follow_up_sha256: sha256Cap(followUp.trim()), set_at: nowIso, consumed: null };
       nextStep = { kind: 'owner-decision', confidence: 'HIGH' };
-      nextAction = `Owner: take up the follow-up of refine run ${run.id}, then leave the hold (refine-hold --to critique${capabilityOn('commit_surface') ? '|commit' : ''}|close)`;
+      nextAction = `Owner: take up the follow-up of refine run ${run.id}, then leave the hold (refine-hold --to ${holdDestinations(frontmatter)})`;
     } else {
       nextStep = { kind: 'verb', verb: route, confidence: 'HIGH' };
       nextAction = `Run ${commandPrefix()}${route}: refine run ${run.id} was routed there at the refine cap`;
@@ -10252,6 +10261,16 @@ const sha256Cap = (text) => createHash('sha256').update(text).digest('hex');
 function holdLeavePhase(verb) {
   const phases = (loadPersona().lifecycle?.phases ?? []).filter((p) => p.id !== REFINE_CAP_HOLD_PHASE);
   return phases.filter((p) => p.verb === verb).at(-1)?.id ?? phases[0]?.id ?? null;
+}
+
+// ADR-0073 Decision 3, exit (c) — the destinations a follow-up hold may be
+// left to here, as every message that names them spells them: commit only
+// with a commit surface, close except in a start lifecycle that has one
+// (its commit step closes none with no change; the handoff close of a
+// persona without one stays).
+function holdDestinations(frontmatter) {
+  const commit = capabilityOn('commit_surface');
+  return ['critique', ...(commit ? ['commit'] : []), ...(commit && frontmatter?.workflow_type === 'start' ? [] : ['close'])].join('|');
 }
 
 /**
@@ -10277,6 +10296,9 @@ export async function writeRefineHold({ workflowPath, runId, gateId, to, note = 
   const result = await withFileLock(workflowPath, async (ownership) => {
     const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
     if (frontmatter.persona !== undefined && frontmatter.persona !== personaName()) throw new Error(`${what}: the workflow is ${frontmatter.persona}'s, not ${personaName()}'s; nothing was written`);
+    // A lifecycle closes only through its commit step, which closes none with
+    // no change yet (ADR-0073, a known limit): the hold is not spent on it.
+    if (to === 'close' && !handoffClose && frontmatter.workflow_type === 'start') throw new Error(`${what}: a start lifecycle closes only through its commit step, which does not yet close one with no change: leave the hold to critique, or archive the lifecycle with ${commandPrefix()}resume; nothing was written`);
     const nowIso = isoUtc(now);
     const d = decodeRefineCap(frontmatter[REFINE_CAP_KEY]);
     if (d.state !== 'ok') throw new Error(`${what}: the refine-cap record ${d.state === 'absent' ? 'is absent: no hold was left' : `cannot be read (${d.diagnostic})`}; nothing was written`);
@@ -16766,6 +16788,12 @@ async function cliRun(subcommand, flags) {
             throw new Error(`--table-file: cannot read ${flags['table-file']} (${err.code ?? err.message}); nothing was written`);
           }
         }
+        // A reject file names at least one row: one that reads as none (blank,
+        // or a byte-order mark alone) would record the batch accepted.
+        const reject = flags['reject-file'] === undefined ? [] : readListFile(flags['reject-file'], '--reject-file', isBatchRowId, 'a row id');
+        if (flags['reject-file'] !== undefined && reject.length === 0) {
+          throw new Error(`--reject-file: ${flags['reject-file']} names no row; to accept the batch, decide without it; nothing was written`);
+        }
         const out = await writeRefineBatch({
           workflowPath: flags['workflow-path'],
           repoRoot: flags['repo-root'],
@@ -16775,7 +16803,7 @@ async function cliRun(subcommand, flags) {
           rowId: row?.id,
           dependsOn: row?.dependsOn ?? [],
           table,
-          reject: flags['reject-file'] === undefined ? [] : readListFile(flags['reject-file'], '--reject-file', isBatchRowId, 'a row id'),
+          reject,
           abandon: cliBoolean(flags, 'abandon', false),
           restored: cliBoolean(flags, 'restored', false),
           keptUnreviewed: flags['kept-unreviewed-file'] === undefined ? undefined : readListFile(flags['kept-unreviewed-file'], '--kept-unreviewed-file', isRepoPath, 'a repository-relative path'),

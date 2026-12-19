@@ -194,9 +194,18 @@ interactive use stays true: this ADR changes none of its decisions.
    A standalone refine on a verb-chain workflow records its passes on both
    hosts, by one reference each persona ships
    (`core/skills/_shared/references/bounded-refine.md`), and `finish-verb`
-   refuses to close a refine whose run is still open. With no active workflow
+   refuses to close a refine whose run is still open. The refine phase of a
+   `/<persona>:start` lifecycle records its passes by the same reference, on
+   both hosts, once the phase's own write has made the workflow a refine (where
+   the lifecycle's text gives no block for that write, as on Codex, the
+   reference's own phase write makes it; a lifecycle whose commit step began,
+   or that a single verb's resume moved to `phase-0-resume`, starts no run): every
+   pass, the last included, settles there and none at the phase's boundary,
+   and the run's end is recorded as a note, the lifecycle making its one
+   terminal write at its end. With no active workflow
    on Codex the bound is kept by prose alone and nothing is recorded. *Amended
-   2026-12-16 (the standalone wiring): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-16--the-standalone-refine-on-both-hosts-s10).* *Amended
+   2026-12-16 (the standalone wiring): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-16--the-standalone-refine-on-both-hosts-s10).*
+   *Amended 2026-12-19 (the lifecycle wiring): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-19--the-refine-phase-of-a-start-lifecycle-s11).* *Amended
    2026-12-06 (the record's writers): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-06--the-refine-run-record-and-the-re-critique-only-pass-s2-k-2).*
 
 ### 2. At the budget, open findings are blockers or deferrable
@@ -288,7 +297,12 @@ decision step resolves it with one of three exits:
   is that hold, not the refine phase. The owner leaves the hold with a
   decision recorded on the workflow: back to critique, from which a new
   refine run with a new budget may follow; to the commit, with the override
-  below; or to closing the workflow. An incomplete refine run is not
+  below; or to closing the workflow. Inside an engineer `/<persona>:start`
+  (a persona with a commit surface) the hold is not left to a close: the
+  lifecycle's commit step does not yet close one with no change, a known
+  limit, so the owner leaves it to critique or archives the lifecycle; a
+  persona without one closes it as its manual handoff (K-1). *Amended 2026-12-19 (S11):
+  [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-19--the-refine-phase-of-a-start-lifecycle-s11).* An incomplete refine run is not
   committable by default: the commit surface refuses a workflow whose last
   refine run ended incomplete until a later refine run completes, or the
   owner says otherwise in a decision recorded on the workflow. The surface
@@ -854,6 +868,15 @@ decided, never rest on the agent's memory:
   done, and only on a refine-verify begun after that.
 - After the second batch rejected entirely, the record opens no further
   pass in the run, of either kind.
+- No review attempt of a pass is recorded while its batch is neither
+  accepted nor rolled back, nor, in a lifecycle, for a pass with revisions
+  that has no batch: the pass's settle refuses before it records one, since an
+  attempt begun before the tree its refine-verify reviews is not the pass's
+  evidence and, recorded under the pass's key, would refuse every later settle
+  of it, and a pass with no batch was confirmed by no one. A rejection names at
+  least one row; one that names none is refused, never read as an
+  acceptance. *Amended 2026-12-19 (S11):
+  [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-19--the-refine-phase-of-a-start-lifecycle-s11).*
 
 *Amended 2026-12-11 (the pending batch and its rollback):
 [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-11--the-pending-batch-and-its-rollback-s3).*
@@ -865,8 +888,25 @@ second batch rejected entirely in the same refine run, at any pass, ends the
 loop on `refine-cap` whatever the pass count, with exits (b), when allowed
 (its evidence as Decision 3 says), and (c).
 
-A standalone `/<persona>:refine` keeps its confirmation of each change. Under
+A standalone `/<persona>:refine` keeps its confirmation of each change, and
+no batch begins on it. In a lifecycle the owner declines every change of an
+open pass through its batch, begun and abandoned before any row: a batch
+rejected entirely. *Amended 2026-12-19 (S11):
+[history](history/0073-bounded-interactive-refine.md#amendment-2026-12-19--the-refine-phase-of-a-start-lifecycle-s11).*
+Under
 autopilot the ceremony passes automatically, as today (ADR-0063 D4).
+
+The lifecycle's refine phase reaches the batch confirmation, the budget and
+the ledger carry through the bounded refine reference (Decision 1 item 6), in
+its lifecycle mode; each persona's start text points there, and the refine
+phase reads the review ledger's carry (`known-limits-reconcile`,
+`review-status`) on both hosts as a standalone refine on Codex does. A
+lifecycle whose critique phase opened no review ledger has none to carry:
+its document findings cannot be deferred to Known limits there, so exit (b)
+is not open to them, until the lifecycle's critique phase opens and closes
+the ledger as the critique command does (a known limit of this wiring, to be
+closed by a later slice). *Amended 2026-12-19 (S11):
+[history](history/0073-bounded-interactive-refine.md#amendment-2026-12-19--the-refine-phase-of-a-start-lifecycle-s11).*
 
 ### 7. Durability and rollout
 
@@ -954,10 +994,11 @@ Decision 3): [history](history/0073-bounded-interactive-refine.md#amendment-2026
 *Amended 2026-12-15 (the reviewer prompt text, decided in Decision 5 item
 6): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-15--the-known-limits-in-review-prompts-s9).*
 
-- How the refine phase of `/<persona>:start` reaches the ledger carry and the
-  batch confirmation, since `refine-scope-record` reaches `commands/refine.md`
-  only.
 - The baseline helper for documents without git (C195).
+
+*Amended 2026-12-19 (how the refine phase of `/<persona>:start` reaches the
+ledger carry and the batch confirmation, decided in Decision 6):
+[history](history/0073-bounded-interactive-refine.md#amendment-2026-12-19--the-refine-phase-of-a-start-lifecycle-s11).*
 
 ## Consequences
 

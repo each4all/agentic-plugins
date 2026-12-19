@@ -13,6 +13,7 @@ import { blocks, verbRunbookFixture } from './_verb-runbook-fixture.mjs';
 export const REF = 'core/skills/_shared/references/bounded-refine.md';
 export const BLOCKS = {
   position: 'MODE=no-workflow',
+  enter: '--current-phase "$PHASE"',
   start: '--action start ',
   open: '--action pass-open ',
   targets: 'refine-record ',
@@ -27,6 +28,13 @@ export const BLOCKS = {
   clear: '--action clear ',
   hold: 'refine-hold ',
   finalize: 'finish-verb ',
+  // The lifecycle's batch (ADR-0073 Decision 6) and its finalize.
+  batchBegin: '--action begin ',
+  batchRow: '--action row ',
+  batchPresent: '--action present ',
+  batchDecide: '--action decide ',
+  batchRollback: '--action rollback ',
+  lifecycleFinalize: 'phase-note-file "$TEXT_DIR/run-note.txt" || exit',
 };
 
 export const row = (key, kind, extra = {}) => ({
@@ -45,7 +53,7 @@ export async function bounded(persona) {
     strictEqual(hits.length, 1, `${persona}: the ${name} block`);
     return hits[0];
   };
-  const drive = (dir) => {
+  const drive = (dir, { shell = 'bash' } = {}) => {
     /** Fill a block's head as the agent does (each value a line of its own) and run it. */
     const run = (name, values = {}, env = {}) => {
       let b = named(name).replaceAll('<plugin-root>', F.P.root);
@@ -56,7 +64,7 @@ export async function bounded(persona) {
         ok(line.test(b) || (k === 'HOST' && !b.includes('HOST=')), `${name} has ${k}`);
         b = b.replace(line, () => `${k}='${v}'`);
       }
-      return F.runBlock('bash', dir, b, env);
+      return F.runBlock(shell, dir, b, env);
     };
     const good = (name, values, env) => {
       const r = run(name, values, env);
@@ -87,7 +95,23 @@ export async function bounded(persona) {
     };
     const finalizeDir = (files) => texts({ 'note.md': 'What this refine did.', 'next-action.txt': 'Critique the result', ...files });
     const finalize = async (id, extra = {}, files = {}) => run('finalize', { TEXT_DIR: await finalizeDir(files), REFINE_RUN_ID: id, CONFIDENCE: 'HIGH', NEXT_STEP_KIND: 'verb', NEXT_STEP_VERB: 'critique', ...(F.dispatchOn ? { OP_DIR: '' } : {}), ...extra });
-    return { run, good, texts, json, passDir, start, open, settle, judge, pass, finalize, noRun };
+    // The lifecycle's batch: begun, one row per finding applied by `edit`,
+    // shown, then the owner's decision.
+    const batch = async (passId, rows, { baseline = 'git', edit = () => {}, decision = 'accept', reject = [] } = {}) => {
+      good('batchBegin', { PASS_ID: passId, BASELINE: baseline });
+      const d = await texts({});
+      for (const r of rows) {
+        edit(r.id);
+        writeFileSync(join(d, 'row.json'), JSON.stringify(r));
+        good('batchRow', { TEXT_DIR: d, PASS_ID: passId });
+      }
+      writeFileSync(join(d, 'table.txt'), `${rows.map((r) => `| ${r.id} | MAJOR | fix |`).join('\n')}\n`);
+      good('batchPresent', { TEXT_DIR: d, PASS_ID: passId });
+      if (reject.length > 0) writeFileSync(join(d, 'reject.txt'), `${reject.join('\n')}\n`);
+      return { dir: d, decided: good('batchDecide', { TEXT_DIR: d, PASS_ID: passId, DECISION: decision }) };
+    };
+    const lifecycleFinalize = async (id) => run('lifecycleFinalize', { TEXT_DIR: await texts({ 'note.md': 'What this refine phase did.' }), REFINE_RUN_ID: id });
+    return { run, good, texts, json, passDir, start, open, settle, judge, pass, finalize, noRun, batch, lifecycleFinalize };
   };
   const fm = async (wf) => (await F.readWorkflow(wf)).frontmatter;
   const capOf = (wf) => JSON.parse(F.state('refine-cap-status', '--workflow-path', wf));

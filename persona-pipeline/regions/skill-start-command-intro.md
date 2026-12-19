@@ -31,10 +31,11 @@ follows the same operational sequence inline, in this order, using the same
    first (once it is resolved, clear it with the phase the lifecycle
    continues at and that phase's next action, the owner's decision and the
    action each a file written with the file-writing tool:
-   `--resolution-file`, `--next-action-file`; a `refine-cap` is never cleared
-   so, since `awaiting-owner-clear` refuses it: only refine's Owner decision
-   step, in the lifecycle's refine phase, clears it, through `state.mjs
-   refine-cap --action clear`), then continue from its
+   `--resolution-file`, `--next-action-file`; a `refine-cap` gate, or a
+   `recurring-finding` gate of an open refine run, is never cleared so: only
+   refine's Owner decision step, in the lifecycle's refine phase, clears it,
+   through `state.mjs refine-cap --action clear` or `--action recurring`),
+   then continue from its
    `current_phase`; no description is needed. Any other workflow
    (`verb-chain`, or a legacy one without the field) → typed conflict:
    refuse, writing nothing, its owner gate included — `start` must not
@@ -172,9 +173,11 @@ the runner writes its result. Each attempt's settle (below) is its dispatch
 directory's last reader, so once that settle has succeeded, release the
 directory with this block, a run launched or not; a settle that fails keeps
 it for the retry. A phase that dispatches more than one ensemble runs it once
-per attempt, and a looping refine's pass settle releases each earlier pass's
-directory itself, so here the refine phase's last pass only (ADR-0059
-Decision 10):
+per attempt. The refine phase releases none here: run interactively, its
+passes settle and release their directories in
+`../_shared/references/bounded-refine.md`, and under an autopilot run its pass
+settle releases each earlier pass's directory, so here its last pass only
+(ADR-0059 Decision 10):
 
 ```bash
 # The dispatch directory of the ensemble attempt whose settle succeeded.
@@ -206,12 +209,15 @@ RELEASE_PATH="$TEXT_DIR"
 
 Each phase's
 ensemble attempt is settled from its run ledger (`peer-runner.mjs settle`) before the next phase,
-a repeated phase under a new run id. A refine that loops settles its passes
-in the refine skill: its pass settle (the **Each pass settles its own run**
-step) settles each earlier pass, launched or not, and the refine phase
-settles the last pass's attempt only, so no pass is settled twice (a pass
-that launched no run, settled twice, would be recorded twice under two
-attempt keys). When no run launched for a phase whose
+a repeated phase under a new run id. The refine phase settles nothing here.
+Run interactively it is a bounded, recorded refine run (ADR-0073): every pass,
+the last included, settles in `../_shared/references/bounded-refine.md` (its
+mode `lifecycle`), which also confirms each pass's batch once and records the
+run's end. Under an autopilot run the refine skill's pass settle (the **Each
+pass settles its own run** step) settles each earlier pass, launched or not,
+and the refine phase settles the last pass's attempt only, so no pass is
+settled twice (a pass that launched no run, settled twice, would be recorded
+twice under two attempt keys). When no run launched for a phase whose
 ensemble is a review, its empty-id settle also names that review, by the
 type the phase's dispatch would have used (compose's `plan-verify`, or
 `review` where the compose skill picks the Review point type for code;
@@ -232,8 +238,12 @@ converged where the persona waits for convergence.
 the lifecycle's one terminal write is the Phase 7 commit driver
 (`phase7-commit.mjs` in execute mode, which writes `set-terminal` last).
 {{/capability}}
-An owner gate met in a
-phase (a decide CONFLICT, a recurring finding) is recorded with
+In the refine phase run interactively, a recurring finding and the cap are
+the refine run's own gates: the bounded refine reference's judgment sets them
+and its Owner decision step answers them (`refine-cap --action
+recurring|clear`), and the two commands below refuse a recurring finding
+inside an open run. An owner gate met in another
+phase (a decide CONFLICT, a recurring finding outside a refine run) is recorded with
 `state.mjs awaiting-owner-set`, which leaves the workflow open; the lifecycle
 pauses, and continues at the next phase once the owner's decision clears it
 (`state.mjs awaiting-owner-clear` with that phase as the next step and its

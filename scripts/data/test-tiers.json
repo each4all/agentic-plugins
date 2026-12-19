@@ -12,6 +12,7 @@
     "tests/orchestrator/test-next-holds-e2e.mjs",
     "tests/orchestrator/test-peer-snapshot-claude.mjs",
     "tests/orchestrator/test-peer-snapshot.mjs",
+    "tests/persona-pipeline/test-bounded-refine-lifecycle-e2e.mjs",
     "tests/persona-pipeline/test-continue-claim-executor-live.mjs",
     "tests/persona-pipeline/test-known-limits-name-time.mjs",
     "tests/persona-pipeline/test-peer-runner-scope-live.mjs",

@@ -2524,3 +2524,191 @@ grant). Taken in:
   agent writes again: the record keeps the attempt, not the classification.
 - A Codex dispatch that leaves no result file is settled from the run's ledger
   directory: the Codex skill writes no dispatch record before the launch.
+
+## Amendment 2026-12-19 — the refine phase of a start lifecycle (S11)
+
+**Why.** S10 wired the standalone refine and left the lifecycle's refine phase
+on its old settlement, with the new bound in prose only. This slice wires
+`/<persona>:start`'s refine phase, on both hosts, to the budget, the pass
+settle, the batch confirmation and the ledger carry, settling the item
+"Left to the implementation" named.
+
+**One reference, a mode of its own.** The bounded refine reference's position
+block already printed `MODE=lifecycle`; it now leads, like `recorded`, through
+the reference. The start block accepts a lifecycle at its refine phase (its
+`verb` is `refine`), makes no write of its own there (the phase's block made
+the workflow a refine at the lifecycle's phase), and refuses a lifecycle at
+any other phase. An autopilot run keeps its own settlement, as before.
+
+**The batch.** A new § The batch holds five blocks over `refine-batch`
+(S3's writer): begin, a row per finding, the table shown, the owner's
+decision (accept, reject rows, abandon) and the rollback. Step 1's
+confirmation of which findings to address stays; the confirmation of each
+change does not, in a lifecycle only. A re-critique-only pass has no batch.
+The recovery table resumes a batch at the step its record names, and the
+owner may abandon one interrupted before its decision.
+
+**Settle at the boundary.** `start-phase-boundary` and the start skills'
+intro said the refine phase settled the last pass at its boundary. Run
+interactively it now settles nothing there: every pass settles in the
+reference. Under an autopilot run the old rule stands. The refine skill's pass
+settle step says it is for the reference's `autopilot` mode.
+
+**The finalize.** § Finalize in a lifecycle records the run's note once (its
+end, or its stop at a gate, a route or a hold) and makes no terminal write:
+`finish-verb` would close the lifecycle at its refine phase. The lifecycle then
+goes on from the record: a completed run is the phase's convergence.
+
+**Each persona's start text.** A shared region, `start-refine-phase`, is
+rendered into each persona's start command and start skill, beside the
+refine phase's own text, which loses its unbounded "until findings converge"
+loop. `start-resume` says that a lifecycle resumed at its refine phase goes on
+through the position block, where a pending batch is resumed or abandoned
+first.
+
+**A defect found by the wiring.** A pass's settle run while its batch was
+still pending recorded a review attempt with no peer run under the pass's own
+key, then the pass settle refused it as begun before the batch's tree. Every
+later settle of that pass with the same reason found the same stale attempt,
+so the pass could not settle without a peer run. The settle block now refuses
+before any write while the open pass's batch is not accepted or rolled back
+(Decision 6).
+
+**What the review of this slice found.** The compose's review (Codex, verdict
+concerns) found more ways to reach a write that a later check refuses, or a
+state no block leaves:
+
+- The settle block now checks, before it records an attempt, the rules a
+  refused pass settle would leave half-written by the batch: in a lifecycle a pass with revisions settles only on
+  a batch (a pass opened and interrupted before its batch began would have
+  settled with no owner confirmation), and `CONVERGED` must fit the pass
+  (given for a re-critique-only pass, empty for one with revisions). The run
+  records go to these checks on standard input: a large batch's projection
+  passed as one argument exceeded the system's argument limit after the
+  acceptance was recorded.
+- `refine-batch --action decide` refuses a `--reject-file` that names no row: a
+  file that read as none (blank, or a byte-order mark alone) recorded the batch
+  accepted.
+- The recovery table settles a pass whose attempt is already closed before it
+  reads the batch's `verify`, so an interruption between the peer run's settle
+  and the pass settle does not dispatch a second refine-verify; a
+  re-critique-only pass has its own row.
+- A lifecycle's resume clears the recorded next step, so after an incomplete
+  run the position block also prints `next_action`, and the table names what
+  the lifecycle does from its phase.
+- A commit that stopped at `phase-7-commit` between two passes: the Start block
+  refuses there, and the refine phase's own write moves the lifecycle back,
+  keeping the run and its count.
+- A recurring finding inside the refine phase is the run's own gate, answered
+  by `refine-cap --action recurring`; the generic owner-gate commands, which
+  refuse it inside an open run, are for the other phases.
+- The two finalizes refuse each other's workflow: § Finalize a lifecycle's (its
+  terminal write would close the lifecycle), § Finalize in a lifecycle a
+  standalone one's. The Claude refine commands name `MODE=lifecycle` and each
+  finalize by its section.
+
+**What the critique of this slice found.** The critique (a Codex review and
+an independent local review, round 1) found these, fixed in the same change:
+
+- On Codex no start skill gives the refine phase's write, so § Start the run
+  refused every Codex lifecycle (its verb was never `refine`). A new § Enter
+  the refine phase makes that write wherever the lifecycle's text gives no
+  block for it; the start texts point there.
+- A single verb's resume write (a refine command run at another phase) made a
+  lifecycle a refine at `phase-0-resume`, and a run started outside the refine
+  phase. § Start the run refuses a lifecycle at `phase-0-resume`, and the
+  Claude refine commands skip their resume write in `MODE=lifecycle`.
+- `refine-batch --action begin` accepted a standalone refine; it refuses any
+  workflow that is not a start lifecycle (Decision 6).
+- A follow-up hold left to `close` in an engineer lifecycle was used up on a
+  close the commit step refuses (`start-workflow`). That close is refused
+  before any write (in `refine-hold` itself since the second round); closing a lifecycle with no change is a known
+  limit (below).
+- The entry judgment (`PASS_ID` `none`) appended its classification note
+  before the judgment refused a run with a pass open; it now checks the run
+  first.
+- In a lifecycle "every change declined" could not settle (no batch); it is a
+  batch begun and abandoned. The recovery table restricts the edit row to
+  passes with revisions, routes a decided batch to the rollback block (not
+  the decision's, which needs `reject.txt` again) and sends an attempt that
+  does not count to a fresh refine-verify; an agent copy lives in the batch
+  directory, released with it; a row's dependency is stated in the direction
+  the rollback applies it.
+
+A second round of the Codex review found more, also fixed in the change:
+
+- The agent copies sat in a folder inside the batch directory, whose release
+  refuses a nested folder: the copies stayed on disk. They are now files of
+  the batch directory itself, listed in `baseline.txt`.
+- The refusals the runbook made were not the writers': `refine-hold --to
+  close` refuses a lifecycle of a persona with a commit surface, whose next
+  action no longer offers it, and a lifecycle pass with revisions settles
+  only on its batch (`pass-settle` refuses one with none).
+- § Enter the refine phase took any phase id and an ended lifecycle; it takes
+  only the persona's refine phase and refuses a lifecycle whose terminal
+  marker is set.
+- The entry judgment's check let a run with a settled pass append its note
+  before the judgment refused stale evidence; it now refuses a settled pass
+  too.
+- The Codex start skill's resume cleared a `recurring-finding` gate of an
+  open run as a generic owner gate, the recovery row counted a
+  `privacy-gate` skip as one that does not count, and the hold's close was
+  stated for every lifecycle where a persona without a commit surface keeps
+  its manual handoff; each is corrected.
+
+The third and last round found two more, fixed as well: § Enter's and the
+entry judgment's checks passed their value to `node -e` with no `--`, so a
+value node reads as its own option (`-v`) ended the check with success; and
+the hold's other refusals (a new run's start, a terminal write, the commit
+with nothing to commit) still named `close` in an engineer lifecycle; the
+writer's messages now take their destinations from one helper.
+
+Recorded as known limits, each on a rarer path than those fixed (the owner
+rule of 2026-10-25):
+
+- A row recorded again after an interruption takes the tree as it stands
+  then, edits made since to other files included (recorded with S3); a
+  rejection of that row rolls them back too.
+- A lifecycle in flight across the upgrade with a refine-verify pending and no
+  refine run is not reconciled: its old attempt is settled and then refused as
+  predating the pass.
+- Batch tables are bounded by characters, not bytes: three passes of tables
+  near the bound in a multi-byte script can exceed the workflow's frontmatter
+  limit before the judgment.
+- An exit (c) whose lifecycle finalize is interrupted leaves no `finalize_due`
+  for the incomplete run; two lifecycle finalizes run at once can each write
+  the run's note.
+- A start lifecycle cannot be closed with no change: its commit step closes
+  none, so the follow-up hold goes to critique, or the owner archives it.
+- A commit hook that fails after the lifecycle's refine run completed and was
+  finalized is not taken back into the refine phase, which starts no new run
+  without a new critique: the fix is made by hand, and the commit's review
+  binding asks for a critique of the change or the owner's acceptance.
+- The engineer start command's own Phase 6 block, which an agent runs by hand
+  only after the lifecycle's own checks, does not check the workflow type
+  itself as § Enter the refine phase does.
+- An agent-copy batch over a document outside the checkout, rejected
+  entirely while an edit of another hand is kept in that document, cannot
+  name the document in `kept.txt`, which takes repository-relative paths
+  only: the rollback waits there for the owner.
+- Designer's and founder's lifecycle declarations list neither
+  `phase-4-refine` nor their other middle phases, so a lifecycle continuation
+  reads that phase as unrecognized, as it reads the others.
+
+**The ledger carry, and its limit.** The refine phase runs
+`known-limits-reconcile` and `review-status` on both hosts. The lifecycle's
+critique phase does not open the review ledger (only the critique command
+does), so a lifecycle has none: a document's deferrable finding cannot be
+written to Known limits there, and exit (b) is not open to it. The owner
+decided (2026-12-19) to keep this slice to the refine phase and give the
+lifecycle critique's ledger a slice of its own (S12).
+
+**Tests.** The branches run once in bash
+(`tests/persona-pipeline/test-bounded-refine-lifecycle.mjs`: a partial
+rejection and its rollback, two batches rejected entirely and the cap gate,
+a re-critique-only pass, an agent-copy baseline, the refusals above, the
+Codex phase entry and the lifecycle's follow-up hold), with mutation cases
+B17 to B26 for the critique's refusals; the happy
+path runs in every shell on the large tier
+(`tests/persona-pipeline/test-bounded-refine-lifecycle-e2e.mjs`), entering the
+refine phase through the engineer start command's own Phase 6 block.

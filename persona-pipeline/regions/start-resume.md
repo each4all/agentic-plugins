@@ -17,6 +17,13 @@ and turns the marker off in the same write. Without a commit surface, a verb
 whose finish-verb selected the commit (the owner's publish) or done reads as
 the lifecycle's end, and is refused the same way (a known limit).
 
+A lifecycle resumed at its refine phase (its `verb` is `refine`) goes on through
+the position block of `core/skills/_shared/references/bounded-refine.md`,
+before any edit: it finds the open refine run, and a batch left pending is
+resumed or abandoned there before anything else is edited (ADR-0073 Decision
+7, item 3). A `refine-cap` gate stays pending through the resume: only the
+reference's Owner decision step clears it.
+
 ```bash
 ROOT_OVERRIDE="$(printenv {{root_env}} || true)"
 CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"

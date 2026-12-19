@@ -672,7 +672,7 @@ export const MUTATIONS = [
   {
     id: 'N24', tests: [T_RA],
     prepare: (copy, tools) => {
-      tools.applyEdit(copy, { file: 'persona-pipeline/regions/start-phase-boundary.md', from: "  or not, as the loop goes back, so the refine phase settles here the last\n  pass's attempt only.", to: '  or not, as the loop goes back, and the refine phase settles each attempt.' });
+      tools.applyEdit(copy, { file: 'persona-pipeline/regions/start-phase-boundary.md', from: "  back, and the refine phase settles here the last pass's attempt only.", to: '  back, and the refine phase settles each attempt.' });
       regenerate(copy);
     },
     killed_by: /leaves a looping refine's earlier passes to the refine skill's pass settle, on both hosts$/,
