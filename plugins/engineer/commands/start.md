@@ -34,8 +34,8 @@ shell variable does not outlive a Bash call.
 is the documented phase-boundary ensemble; model/effort defaults are
 host-native or explicit `runtime:settings` values and must not be downshifted
 for token saving without a user constraint; review depth follows the workflow
-phase, including Phase 5 `parallel-review` and re-review after refine until
-findings converge or a design-level issue is surfaced.
+phase, including Phase 5 `parallel-review` and re-review after each refine
+pass, within the refine run's bound (Phase 6).
 
 ---
 
@@ -326,6 +326,13 @@ and turns the marker off in the same write. Without a commit surface, a verb
 whose finish-verb selected the commit (the owner's publish) or done reads as
 the lifecycle's end, and is refused the same way (a known limit).
 
+A lifecycle resumed at its refine phase (its `verb` is `refine`) goes on through
+the position block of `core/skills/_shared/references/bounded-refine.md`,
+before any edit: it finds the open refine run, and a batch left pending is
+resumed or abandoned there before anything else is edited (ADR-0073 Decision
+7, item 3). A `refine-cap` gate stays pending through the resume: only the
+reference's Owner decision step clears it.
+
 ```bash
 ROOT_OVERRIDE="$(printenv 'AGENTIC_ENGINEER_ROOT' || true)"
 CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
@@ -540,9 +547,11 @@ Each attempt's settle (the first rule below) is its dispatch directory's last
 reader, so once that settle has succeeded, release the directory with this
 block, a run launched or not; a settle that fails keeps it for the retry. A
 phase that dispatches more than one ensemble (an investigate, a frame and a
-decide in turn) runs it once per attempt, and a looping refine's pass settle
-releases each earlier pass's directory itself, so here the refine phase's
-last pass only (ADR-0059 Decision 10):
+decide in turn) runs it once per attempt. The refine phase releases none
+here: run interactively, its passes settle and release their directories in
+`core/skills/_shared/references/bounded-refine.md`, and under an autopilot run
+its pass settle releases each earlier pass's directory, so here its last pass
+only (ADR-0059 Decision 10):
 
 ```bash
 # The dispatch directory of the ensemble attempt whose settle succeeded.
@@ -612,12 +621,16 @@ phase (ADR-0066 PC2b):
   phase's attempt from its run ledger with `peer-runner.mjs settle --phase
   <verb> --run-id <that attempt's run id>` (empty when no run launched) and
   its `--summary-file`, before
-  the next phase. A repeated phase dispatches under a new run id. A refine
-  that loops settles its passes in the refine skill: its pass settle (the
-  **Each pass settles its own run** step) settles each earlier pass, launched
-  or not, as the loop goes back, so the refine phase settles here the last
-  pass's attempt only. Settling an earlier pass here as well would record a
-  pass that launched no run twice, under two attempt keys. When no run launched for a phase whose
+  the next phase. A repeated phase dispatches under a new run id. The refine
+  phase settles nothing here. Run interactively it is a bounded, recorded
+  refine run (ADR-0073): every pass, the last included, settles in
+  `core/skills/_shared/references/bounded-refine.md` (its mode `lifecycle`),
+  which also confirms each pass's batch once and records the run's end. Under
+  an autopilot run the refine skill's pass settle (the **Each pass settles its
+  own run** step) settles each earlier pass, launched or not, as the loop goes
+  back, and the refine phase settles here the last pass's attempt only.
+  Settling a pass twice would record a pass that launched no run twice, under
+  two attempt keys. When no run launched for a phase whose
   ensemble is a review, the empty-id settle also names that review, by the
   type the phase's dispatch would have used (compose's `plan-verify`, or
   `review` where the compose skill picks the Review point type for code;
@@ -635,8 +648,13 @@ phase (ADR-0066 PC2b):
 - **No phase closes the workflow.** A verb's own terminal write
   (`finish-verb`) never runs inside the lifecycle; the lifecycle's last step
   below makes its one terminal write.
-- **An owner gate pauses the lifecycle.** When a phase meets one (a decide
-  CONFLICT, a recurring finding, a request that belongs elsewhere), record it
+- **An owner gate pauses the lifecycle.** In the refine phase run
+  interactively, a recurring finding and the cap are the refine run's own
+  gates: the bounded refine reference's judgment sets them and its Owner
+  decision step answers them (`refine-cap --action recurring|clear`), and the
+  two commands below refuse a recurring finding inside an open run. When any
+  other phase meets one (a decide CONFLICT, a recurring finding outside a
+  refine run, a request that belongs elsewhere), record it
   after the phase note with `state.mjs awaiting-owner-set --gate <gate>
   --anchor <anchor>`, a write that leaves the workflow open, and pause. Once
   the owner decides, clear it with `state.mjs awaiting-owner-clear --gate
@@ -1073,6 +1091,33 @@ node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
   --next-action "Address findings; converge or escalate same-finding recurrence" \
   --event updated || exit $?
 ```
+
+<!-- pipeline:begin start-refine-phase -->
+**The refine phase is bounded and recorded (ADR-0073).** Run interactively,
+the refine phase is one refine run: two passes, plus one final pass only the
+owner grants, counted on the workflow so that a resume counts nothing twice.
+Once the phase's own write has made the workflow a refine (where this text
+gives no block for it, the reference's § Enter the refine phase), follow
+`${CLAUDE_PLUGIN_ROOT}/core/skills/_shared/references/bounded-refine.md` from its position block, which prints `MODE=lifecycle`.
+It starts or resumes the run (reading the review ledger's carry when the
+critique phase left a ledger), keeps refine Step 1's confirmation of which
+findings to address, and applies each pass's revisions as one batch the owner
+confirms once, after applying and before its refine-verify, in place of the
+confirmation of each change; a re-critique-only pass has no batch. It settles
+every pass, the last included, judges each against the budget and the
+recurring-finding gate, sets the `refine-cap` gate when the run cannot
+complete, and records the run's end (§ Finalize in a lifecycle). No pass
+settles at this phase's boundary.
+
+The lifecycle then goes on from the record. A run that completed is the
+phase's convergence, and the lifecycle goes on to its next step. A run stopped
+at a gate pauses the lifecycle for the owner's decision, which the reference's
+Owner decision step records; a run routed at the cap gate goes on at the phase
+the route moved the workflow to.
+Under an autopilot run none of this applies: the refine phase keeps its own
+bound (ADR-0063 § Critique convergence), settles each earlier pass with the
+refine skill's pass settle and the last at this phase's boundary.
+<!-- pipeline:end start-refine-phase -->
 
 ---
 

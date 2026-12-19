@@ -37,18 +37,26 @@ in that file:
 <!-- pipeline:begin bounded-refine -->
 ## When this applies (the mode)
 
-A standalone refine on a verb-chain workflow, run interactively, is bounded
-and recorded (ADR-0073 Decisions 1 to 3): **two passes**, plus one final pass
-only the owner grants. Run the position block below first, before any write of
-this refine, Phase 0's resume included: that write clears the next step the
-position reads. The block prints the mode, chosen once for the whole refine:
+A refine run interactively on a workflow, standalone or as the refine phase of
+a `/engineer:start` lifecycle, is bounded and recorded (ADR-0073 Decisions 1
+to 3): **two passes**, plus one final pass only the owner grants. Run the
+position block below first, before any write of this refine, Phase 0's resume
+included: that write clears the next step the position reads. The block prints
+the mode, chosen once for the whole refine:
 
-- `recorded`: follow this reference from here to its finalize. It takes the
-  place of the pass settle block and of the finalize; per-change confirmation
-  (Step 2) stays as it is.
-- `lifecycle` (a `/engineer:start` workflow) and `autopilot`: nothing here
-  applies. Each settles as before: the earlier passes with the refine skill's
-  pass settle block, the last with its own finalize.
+- `recorded` (a standalone refine on a verb-chain workflow): follow this
+  reference from here to its finalize. It takes the place of the pass settle
+  block and of the finalize; per-change confirmation (Step 2) stays as it is.
+- `lifecycle` (the refine phase of a `/engineer:start` workflow): follow it
+  the same way, with two differences (Decision 6). Step 1's confirmation of
+  which findings to address stays, but no change is confirmed one by one: the
+  pass's batch is confirmed once, after it is applied and before its
+  refine-verify (§ The batch). And § Finalize in a lifecycle takes the place
+  of § Finalize: the lifecycle makes the one terminal write, at its end. The
+  refine phase then settles nothing at its phase boundary: every pass, the
+  last included, settles here.
+- `autopilot`: nothing here applies. It settles as before: the earlier passes
+  with the refine skill's pass settle block, the last with its own finalize.
 - `no-workflow`: no workflow is active on this branch. `/engineer:refine`
   on Claude bootstraps one and runs the block again, which then prints
   `recorded`. On Codex the skill makes none: keep the same bound by hand (two
@@ -85,7 +93,7 @@ fi
 # the recorded next step, the peer runs still pending and the latest refine
 # attempts. Exit 3: the workflow's type cannot be read.
 # The records go in on standard input: one argument has a size limit.
-{ printf '%s\0' "$WORKFLOW_JSON"; printf '%s' "$RUNS_JSON"; } | node -e 'let w,s;try{[w,s]=require("fs").readFileSync(0,"utf8").split("\0").map((x)=>JSON.parse(x))}catch{process.exit(3)}const f=w.frontmatter??w;const e=s.open_run?null:s.last_ended;console.log("MODE="+(process.argv[1]?"autopilot":f.workflow_type==="start"?"lifecycle":"recorded"));console.log("verb="+f.verb);console.log("phase="+(f.current_phase??""));console.log("finalize_due="+(e&&e.state==="complete"&&f.terminal_marker!==true&&e.critique_since!==true?"yes":"no"));console.log("next_step="+[f.next_step_kind,f.next_step_verb].filter(Boolean).join(" "));console.log("owner_gate="+(f.awaiting_owner_gate??""));console.log("pending_runs="+(f.pending_ensemble??[]).map((e)=>e.phase+":"+e.run_id).join(" "));let a=[];try{const r=f.review_attempts;a=(typeof r==="string"?JSON.parse(r):r??{}).attempts??[]}catch{a=[{id:"unreadable",phase:"refine"}]}console.log("refine_attempts="+a.filter((x)=>x.phase==="refine").slice(-3).map((x)=>x.id+":"+(x.state??"")+":"+(x.outcome??"")).join(" "))' "$AUTOPILOT" || exit 1
+{ printf '%s\0' "$WORKFLOW_JSON"; printf '%s' "$RUNS_JSON"; } | node -e 'let w,s;try{[w,s]=require("fs").readFileSync(0,"utf8").split("\0").map((x)=>JSON.parse(x))}catch{process.exit(3)}const f=w.frontmatter??w;const e=s.open_run?null:s.last_ended;console.log("MODE="+(process.argv[1]?"autopilot":f.workflow_type==="start"?"lifecycle":"recorded"));console.log("verb="+f.verb);console.log("phase="+(f.current_phase??""));console.log("finalize_due="+(e&&e.state==="complete"&&f.terminal_marker!==true&&e.critique_since!==true?"yes":"no"));console.log("next_step="+[f.next_step_kind,f.next_step_verb].filter(Boolean).join(" "));console.log("next_action="+String(f.next_action??"").split("\n")[0]);console.log("owner_gate="+(f.awaiting_owner_gate??""));console.log("pending_runs="+(f.pending_ensemble??[]).map((e)=>e.phase+":"+e.run_id).join(" "));let a=[];try{const r=f.review_attempts;a=(typeof r==="string"?JSON.parse(r):r??{}).attempts??[]}catch{a=[{id:"unreadable",phase:"refine"}]}console.log("refine_attempts="+a.filter((x)=>x.phase==="refine").slice(-3).map((x)=>x.id+":"+(x.state??"")+":"+(x.outcome??"")).join(" "))' "$AUTOPILOT" || exit 1
 printf 'runs=%s\ncap=%s\n' "$RUNS_JSON" "$CAP_JSON"
 # The notes this reference writes: a run's entry classification, a pass
 # settled, a pass judged, a run finalized.
@@ -100,12 +108,19 @@ counted twice, because every block is keyed on the run's and the pass's ids.
 With no gate pending, when `runs.open_run` is set and `verb` is not `refine`, another verb took the
 workflow over in between, and on Codex a `phase` of `phase-7-commit` is a commit
 that stopped between two passes: in both, run the Start block first, which
-takes the workflow back and resumes the open run, then read the table.
+takes the workflow back and resumes the open run, then read the table. In a
+lifecycle at `phase-7-commit`, on either host, once the commit is known to have
+stopped, make the refine phase's own write first (§ Enter the refine phase,
+or the lifecycle's own phase block where its text has one), which moves the
+lifecycle back to its refine phase keeping the run and its count, then run
+the Start block.
 
 At a gate, a hold, or a run that ended `incomplete` with no critique since
 (`critique_since` is not `true`), skip Phase 0's resume
 write on Claude: it would clear the owner's step. Run it once the owner's
-answer lets the refine go on.
+answer lets the refine go on. In a lifecycle the start's own resume makes that
+write, as at any phase; the lifecycle goes on from the phase the record holds,
+which a route at the cap gate has moved already.
 
 | what the position shows | continue at |
 |---|---|
@@ -114,16 +129,21 @@ answer lets the refine go on.
 | `cap.hold` is set | § Owner decision, the hold |
 | `cap.gate` is set | § Owner decision, for that gate |
 | `open_run.open_pass` is set, a peer run of phase `refine` is in `pending_runs` | collect that run, synthesize, then § Settle the pass with its directory, or its ledger directory |
-| `open_run.open_pass` is set, its edits not made yet, or only some | apply the pass's revisions (§ Open a pass), comparing the files first |
-| `open_run.open_pass` is set, its edits are made but not verified | dispatch the refine-verify on the edits as they stand, then § Settle the pass |
-| `open_run.open_pass` is set, its synthesis is done, or `refine_attempts` already holds its closed attempt | § Settle the pass, with the text directory it used when that is still there and the same run or `NO_RUN_REASON`: the same attempt is found again, never a second one |
+| `open_run.open_pass` is set, its synthesis is done, or `refine_attempts` already holds its closed attempt | § Settle the pass, with the text directory it used when that is still there and the same run or `NO_RUN_REASON`: the same attempt is found again, never a second one. When the settle refuses that attempt as one that does not count (a failed or degraded run, one skipped for any reason but `local-only` or `privacy-gate`, or one begun before the pass), dispatch a fresh refine-verify and settle on it |
+| `open_run.open_pass.batch.next` is `apply` (a lifecycle) | § The batch, from the row after the last one `open_pass.batch.rows` lists, comparing the files with the rows first; or the owner abandons the batch there (§ The batch, the owner's decision) |
+| `open_run.open_pass.batch.next` is `decide` | § The batch, the owner's decision: show the table the batch recorded (`open_pass.batch.table`) again, as it stands |
+| `open_run.open_pass.batch.next` is `rollback` | § The batch, its rollback block (not the decision's, which needs `reject.txt` again), with the batch directory the decision kept or a new one: the rollback completes from the record, and the owner is not asked again |
+| `open_run.open_pass.batch.next` is `verify`, and no attempt of this pass is closed | dispatch the refine-verify on the batch as it stands, then § Settle the pass |
+| `open_run.open_pass` is set, not re-critique-only, its edits not made yet, or only some | apply the pass's revisions (§ Open a pass), comparing the files first; in a lifecycle with no batch yet, § The batch from its begin |
+| `open_run.open_pass` is set, its edits are made but not verified, or it is re-critique-only and not yet verified | dispatch the refine-verify (for a re-critique-only pass, the re-critique) on the deliverable as it stands, then § Settle the pass |
 | `open_run.last_pass` has no `settled` note | § Settle the pass again: it records nothing but the missing note |
 | `open_run.last_pass` has no `judged: continue` note, and `final_grant` is not `open` | § Judge, from its first step, with the classification kept in that pass's note |
+| `open_run.rejected_batches` is `2` | § Judge, on the latest settled pass (`PASS_ID` `none` when none settled) and the classification of what is open: two batches rejected entirely end the loop, and the judgment sets the cap gate |
 | `open_run.final_grant` is `open` | § Open a pass: the owner granted the final pass already, so do not ask again |
 | `open_run` holds no pass yet | § Start the run, from its numbered steps |
 | `open_run` is set otherwise | § Open a pass |
-| `finalize_due` is `yes` | § Finalize for `last_ended.id`, starting no new run: it writes nothing twice. The run may have been finalized already and wait for its commit; then say that the commit is next, and that another refine starts after a new critique |
-| `last_ended.state` is `incomplete`, and no critique ran since | nothing here: take the recorded `next_step` (`decide`, `investigate` or `critique`, or the commit or close the owner left the hold to): a new budget starts only through a new critique |
+| `finalize_due` is `yes` | § Finalize for `last_ended.id` (in a lifecycle, § Finalize in a lifecycle), starting no new run: it writes nothing twice. The run may have been finalized already and wait for its commit; then say that the commit is next, and that another refine starts after a new critique. In a lifecycle whose notes hold that run's `finalized` note, the refine phase is done: the lifecycle goes on at its next phase |
+| `last_ended.state` is `incomplete`, and no critique ran since | nothing here: take the recorded `next_step` (`decide`, `investigate` or `critique`, or the commit or close the owner left the hold to): a new budget starts only through a new critique. A lifecycle's resume clears that step: there `next_action` and the run's `### Owner decision` note say it, and the lifecycle goes on at its phase (a route or a critique moved it there; after a commit the owner chose, its commit step; after a close, a persona without a commit surface ends at its handoff) |
 | anything else | § Start the run |
 
 A pass judged again after the owner answered a recurring finding is judged on
@@ -182,11 +202,62 @@ esac
 printf '%s\n' "$MADE_DIR"
 ```
 
+## Enter the refine phase (a lifecycle)
+
+A lifecycle's refine phase begins with its own write, which makes the
+workflow a refine at the phase: § Start the run refuses a lifecycle whose
+verb is not `refine`. Where no block of the lifecycle's text makes that write
+(on Codex, whose start skill runs no phase block, and in a lifecycle whose
+text gives the phase boundary's `append` only in prose), make it with this
+block: once, when the lifecycle reaches its refine phase, and again only when
+its commit step is known to have stopped and the refine phase resumes. `PHASE`
+is the refine phase's id in the lifecycle (`phase-6-resolve` in an engineer
+lifecycle, `phase-4-refine` in a designer's or founder's). Then run the
+position block.
+
+```bash
+PHASE='<the refine phase id>'
+HOST='<claude or codex, the host you run on>'
+case "$HOST" in
+  claude|codex) ;;
+  *) echo "✗ HOST is not claude or codex, the host you run on; nothing was written." >&2; exit 1 ;;
+esac
+case "$PHASE" in
+  phase-7-commit|''|*[!abcdefghijklmnopqrstuvwxyz0123456789-]*) echo "✗ PHASE is not the refine phase's id (lowercase letters, digits and '-', not phase-7-commit); nothing was written." >&2; exit 1 ;;
+esac
+REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
+ACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
+[ -n "$ACTIVE" ] || { echo "✗ No active workflow on this branch; nothing was written." >&2; exit 1; }
+WORKFLOW_JSON="$(node "<plugin-root>/scripts/state.mjs" read --workflow-path "$ACTIVE")" || exit $?
+# Exit 4: not a lifecycle; 5: PHASE is not this persona's refine phase; 6:
+# a lifecycle that ended (its terminal marker set); 1: a workflow that cannot
+# be read.
+printf '%s' "$WORKFLOW_JSON" | node -e 'let w;try{w=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(1)}const f=w.frontmatter??w;if(f.workflow_type!=="start")process.exit(4);const ids={engineer:["phase-6-resolve"],designer:["phase-4-refine"],founder:["phase-4-refine"]};const want=ids[f.persona]??(f.persona===undefined?["phase-6-resolve","phase-4-refine"]:[]);if(!want.includes(process.argv[1]))process.exit(5);process.exit(f.terminal_marker===true?6:0)' -- "$PHASE" \
+  && TYPE_RC=0 || TYPE_RC=$?
+case "$TYPE_RC" in
+  0) ;;
+  4) echo "✗ This workflow is not a start lifecycle: a standalone refine needs no phase write (§ Start the run makes its own). Nothing was written." >&2; exit 1 ;;
+  5) echo "✗ PHASE ($PHASE) is not this lifecycle's refine phase (phase-6-resolve for an engineer, phase-4-refine for a designer or founder); nothing was written." >&2; exit 1 ;;
+  6) echo "✗ This lifecycle has ended (its terminal marker is set): it has no refine phase to enter. Nothing was written." >&2; exit 1 ;;
+  *) echo "✗ The workflow cannot be read; nothing was written." >&2; exit 1 ;;
+esac
+node "<plugin-root>/scripts/state.mjs" append \
+  --workflow-path "$ACTIVE" --host "$HOST" \
+  --verb refine \
+  --current-phase "$PHASE" \
+  --next-action "Address findings; converge or escalate same-finding recurrence" \
+  --event updated || exit $?
+```
+
 ## Start the run
 
 Run this after Phase 0 on Claude (the position block came before it), and
 first on Codex. It makes the workflow a refine, clears the terminal marker an
-earlier verb left, and starts the run or resumes the open one. Never run it
+earlier verb left, and starts the run or resumes the open one. In a lifecycle
+it runs once the refine phase's own write has been made (§ Enter the refine
+phase, or the lifecycle's own phase block; the workflow's `verb` is then
+`refine`), and starts or resumes the run only: that write made the workflow a
+refine at the lifecycle's phase, which this one leaves. Never run it
 while a commit of this workflow runs in another session. A request that
 does not belong in this verb is decided before it: on Claude end with the
 command's own Phase 2 and `OWNER_GATE` `scope-routing`, on Codex say which
@@ -212,16 +283,24 @@ if [ "$HOST" = claude ] && printf '%s\n' "${AGENTIC_AUTOPILOT:-}" | grep -Eq '^a
   AUTOPILOT=yes
 fi
 WORKFLOW_JSON="$(node "<plugin-root>/scripts/state.mjs" read --workflow-path "$ACTIVE")" || exit $?
-printf '%s' "$WORKFLOW_JSON" | node -e 'let w;try{w=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(1)}const f=w.frontmatter??w;process.exit(f.workflow_type==="start"||process.argv[1]?1:0)' "$AUTOPILOT" \
-  || { echo "✗ This workflow is a lifecycle's, or an autopilot run's: it settles its passes as before, and no refine run is recorded. Nothing was written." >&2; exit 1; }
+# The mode: recorded, or lifecycle (exit 4: a lifecycle not at its refine
+# phase; exit 1: an autopilot run, or a workflow that cannot be read).
+MODE="$(printf '%s' "$WORKFLOW_JSON" | node -e 'let w;try{w=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(1)}const f=w.frontmatter??w;if(process.argv[1])process.exit(1);if(f.workflow_type!=="start"){process.stdout.write("recorded");process.exit(0)}if(f.verb!=="refine"||f.current_phase==="phase-7-commit"||f.current_phase==="phase-0-resume")process.exit(4);process.stdout.write("lifecycle")' "$AUTOPILOT")" && MODE_RC=0 || MODE_RC=$?
+case "$MODE_RC" in
+  0) ;;
+  4) echo "✗ This lifecycle is not at its refine phase (its verb is not refine, its commit step began, or a single verb's resume moved it): make the refine phase's own write first (§ Enter the refine phase, or the lifecycle's own phase block where its text has one), and after a commit step only once that commit is known to have stopped. Nothing was written." >&2; exit 1 ;;
+  *) echo "✗ This workflow is an autopilot run's, or cannot be read: an autopilot run settles its passes as before, and no refine run is recorded. Nothing was written." >&2; exit 1 ;;
+esac
 # On Codex no Phase 0 write moves the workflow on from a commit that stopped;
 # this is that write. On Claude Phase 0 made it, and a commit begun since is
-# left to refuse the run below.
-set --
-[ "$HOST" != codex ] || set -- --current-phase phase-0-resume
-node "<plugin-root>/scripts/state.mjs" append \
-  --workflow-path "$ACTIVE" --host "$HOST" --verb refine \
-  --clear-terminal-marker true --event updated "$@" || exit $?
+# left to refuse the run below. A lifecycle's phase block made its own.
+if [ "$MODE" = recorded ]; then
+  set --
+  [ "$HOST" != codex ] || set -- --current-phase phase-0-resume
+  node "<plugin-root>/scripts/state.mjs" append \
+    --workflow-path "$ACTIVE" --host "$HOST" --verb refine \
+    --clear-terminal-marker true --event updated "$@" || exit $?
+fi
 node "<plugin-root>/scripts/state.mjs" refine-run \
   --workflow-path "$ACTIVE" --host "$HOST" --action start || exit $?
 ```
@@ -230,8 +309,12 @@ The output's `run.id` is the run, `REFINE_RUN_ID` below: never a peer run's
 id. Then, before the first edit:
 
 1. Reconcile and read the review ledger (§ Review scope of the refine
-   command; on Codex run `known-limits-reconcile` and `review-status` as the
-   refine skill's § Bounded passes says).
+   command; on Codex, and in a lifecycle on either host, run
+   `known-limits-reconcile` and `review-status` as the refine skill's
+   § Bounded passes says). A lifecycle whose critique phase opened no review
+   ledger has none to read (`review-status` reports it): its findings are the
+   critique phase's synthesis, and a document's deferrable finding then has no
+   ledger to defer it in, so exit (b) is not open to it.
 2. A finding already in the ledger's `recurring`, or one an earlier refine on
    this workflow addressed, is the owner's before any edit: classify the
    findings as below and run § Judge with `PASS_ID` set to `none`. It sets the
@@ -247,13 +330,20 @@ id. Then, before the first edit:
 ## Open a pass
 
 Show the owner the changes and have each confirmed (Step 2 of the refine
-skill) before the pass opens: one with no change confirmed is not opened. Show
+skill) before the pass opens: one with no change confirmed is not opened. In
+a lifecycle no change is confirmed one by one: Step 1's confirmation of which
+findings to address stays, and the pass's whole batch is confirmed once,
+after it is applied (§ The batch). Show
 then what stays open, and the owner decides: other changes, a re-critique
 alone, or to stop here (§ Stop with the run open). When every change is
 declined with the pass open already, make no edit: check each finding against
 the files as they stand yourself, and settle the pass on that local synthesis,
 `NO_RUN_REASON` `local-only`, with the findings still open in its
-classification. It counts as a pass.
+classification. It counts as a pass. Not in a lifecycle, where a pass with
+revisions settles only on its batch: there the owner declines the changes
+through the batch: begin it, abandon it before any row is applied (§ The
+batch, the owner's decision) and run its rollback. That counts as a batch
+rejected entirely and spends no pass (Decision 6).
 
 Open the pass before its first edit. `RECRITIQUE_ONLY` is `true` only when no
 revision is left to apply and a re-critique alone is needed (a designer
@@ -295,7 +385,11 @@ The output's `pass.id` is `PASS_ID`; `final` says it is the final pass, which
 fixes the open blockers and nothing else. Then apply the confirmed revisions,
 run the local checks,
 record what was targeted, and dispatch the refine-verify from a directory of
-its own. Nothing else is edited until the pass is settled.
+its own. Nothing else is edited until the pass is settled. In a lifecycle the
+revisions are applied as § The batch says, and the refine-verify is
+dispatched only once the batch is accepted or its rejected rows are rolled
+back; a re-critique-only pass has no batch and goes straight to its
+verification.
 
 With a review ledger, record the targets after the fix and its checks, and
 again after any later edit of the pass: without it no critique can tell that a
@@ -321,6 +415,240 @@ ACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active --repo-root "$REPO_
 node "<plugin-root>/scripts/state.mjs" refine-record \
   --workflow-path "$ACTIVE" --host "$HOST" --repo-root "$REPO_ROOT" \
   --targets-file "$TEXT_DIR/targets.txt" || exit $?
+RELEASE_PATH="$TEXT_DIR"
+# ADR-0059 Decision 10, item 4: release RELEASE_PATH (nothing when it is
+# empty), cleanup only. On standard error the CLI's own line, or one of these
+# when its result cannot be read; the block's standard output and exit status
+# stay what its own work set, errexit or not.
+if [ -n "${RELEASE_PATH:-}" ]; then
+  if grep -q -e "'tmpdir-release'" "<plugin-root>/scripts/state.mjs" 2>/dev/null; then
+    RELEASE_REPORT="$(node "<plugin-root>/scripts/state.mjs" tmpdir-release --path "$RELEASE_PATH")" || :
+    node -e 'let r=null;try{r=JSON.parse(process.argv[1])}catch{}process.exit(r!==null&&typeof r==="object"&&typeof r.outcome==="string"?0:1)' "$RELEASE_REPORT" 2>/dev/null \
+      || echo "agentic-dir release: the result is unknown; the directory may remain at $RELEASE_PATH or at its .removing- path" >&2
+  elif [ -r "<plugin-root>/scripts/state.mjs" ]; then
+    echo "agentic-dir release: no tmpdir-release in this state.mjs; the directory is kept at $RELEASE_PATH" >&2
+  else
+    echo "agentic-dir release: the result is unknown (cannot read <plugin-root>/scripts/state.mjs); the directory may remain at $RELEASE_PATH" >&2
+  fi
+fi
+```
+
+## The batch (a lifecycle)
+
+In a lifecycle each pass that has revisions applies them as one batch, and the
+owner confirms the batch once, after it is applied and before its refine-verify
+(ADR-0073 Decision 6). A re-critique-only pass has no batch: skip this section
+and go straight to its verification. A standalone refine skips it too, and
+keeps its confirmation of each change.
+
+**Begin it before the first edit.** `BASELINE` is `git` when every file the
+batch edits is in this checkout: the record takes the commit and the working
+tree as they stand. Otherwise it is `agent-copy`: before the first edit, make
+the batch's directory (below) and copy each file the batch edits into it,
+as a file of its own named `baseline-<n>` (`n` counting from 1), with a
+`baseline.txt` listing each copy's name and the path it copies, one pair a
+line. Keep them in the batch directory itself, never in a folder within it:
+its release refuses a directory that holds one. The release takes the copies
+with it once the batch is accepted or rolled back. Begun again, it returns the batch
+begun.
+
+```bash
+PASS_ID='<the open pass id, rr-….p<n>>'
+BASELINE='<git or agent-copy>'
+HOST='<claude or codex, the host you run on>'
+case "$HOST" in
+  claude|codex) ;;
+  *) echo "✗ HOST is not claude or codex, the host you run on; nothing was written." >&2; exit 1 ;;
+esac
+case "$PASS_ID" in
+  ''|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-]*) echo "✗ PASS_ID is not filled in with one word of letters, digits, '.', '_', ':' and '-'; nothing was written." >&2; exit 1 ;;
+esac
+case "$BASELINE" in
+  git|agent-copy) ;;
+  *) echo "✗ BASELINE is not git or agent-copy; nothing was written." >&2; exit 1 ;;
+esac
+REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
+ACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
+[ -n "$ACTIVE" ] || { echo "✗ No active workflow on this branch; nothing was written." >&2; exit 1; }
+node "<plugin-root>/scripts/state.mjs" refine-batch \
+  --workflow-path "$ACTIVE" --host "$HOST" --repo-root "$REPO_ROOT" \
+  --action begin --pass-id "$PASS_ID" --baseline "$BASELINE" || exit $?
+```
+
+**Record each row once its edits are made.** A row is one finding the batch
+addresses, named by its id; it depends on the rows applied before it that its
+edits build on (a row rejected takes every row that depends on it with it). Make one directory for the
+batch's texts (§ A text directory; `tmpdir-make --kind text`), once per batch
+(with an agent-copy baseline, before its begin) and, before each row's block,
+write there with your file-writing tool `row.json`, `{"id": "<finding id>", "depends_on":
+["<earlier row id>", ...]}`. Recording the same last row again, after an
+interruption, takes the tree as it stands then.
+
+```bash
+TEXT_DIR='<the batch directory holding row.json>'
+PASS_ID='<the open pass id, rr-….p<n>>'
+HOST='<claude or codex, the host you run on>'
+case "$HOST" in
+  claude|codex) ;;
+  *) echo "✗ HOST is not claude or codex, the host you run on; nothing was written." >&2; exit 1 ;;
+esac
+case "$TEXT_DIR" in
+  ''|'<'*) echo "✗ TEXT_DIR is not filled in; nothing was written." >&2; exit 1 ;;
+esac
+case "$PASS_ID" in
+  ''|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-]*) echo "✗ PASS_ID is not filled in with one word of letters, digits, '.', '_', ':' and '-'; nothing was written." >&2; exit 1 ;;
+esac
+[ -f "$TEXT_DIR/row.json" ] || { echo "✗ row.json in TEXT_DIR ($TEXT_DIR) is missing; nothing was written." >&2; exit 1; }
+REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
+ACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
+[ -n "$ACTIVE" ] || { echo "✗ No active workflow on this branch; nothing was written." >&2; exit 1; }
+node "<plugin-root>/scripts/state.mjs" refine-batch \
+  --workflow-path "$ACTIVE" --host "$HOST" --repo-root "$REPO_ROOT" \
+  --action row --pass-id "$PASS_ID" --row-file "$TEXT_DIR/row.json" || exit $?
+```
+
+**Show the table.** Once every row is applied, its local checks run and its
+targets recorded (§ Open a pass), write `table.txt` in the batch directory
+with your file-writing tool: one
+row per finding, with its id and severity; fix or limit, with its
+classification (§ Classify what is open) and the evidence; the change made;
+the before → after of every non-trivial change (unit economics, a
+gate-relevant claim, a primary flow, a shared component, a non-trivial diff);
+its gate impact; and the rows it depends on. The block records the table with
+the tree as it stands: an edit made after it belongs to no row. Show the owner
+that table, as recorded, and ask which rows to keep. On a resume, show the
+table the batch recorded (`open_pass.batch.table`), not a new one.
+
+```bash
+TEXT_DIR='<the batch directory holding table.txt>'
+PASS_ID='<the open pass id, rr-….p<n>>'
+HOST='<claude or codex, the host you run on>'
+case "$HOST" in
+  claude|codex) ;;
+  *) echo "✗ HOST is not claude or codex, the host you run on; nothing was written." >&2; exit 1 ;;
+esac
+case "$TEXT_DIR" in
+  ''|'<'*) echo "✗ TEXT_DIR is not filled in; nothing was written." >&2; exit 1 ;;
+esac
+case "$PASS_ID" in
+  ''|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-]*) echo "✗ PASS_ID is not filled in with one word of letters, digits, '.', '_', ':' and '-'; nothing was written." >&2; exit 1 ;;
+esac
+grep -q '[^[:space:]]' "$TEXT_DIR/table.txt" 2>/dev/null || { echo "✗ table.txt in TEXT_DIR ($TEXT_DIR) is missing or blank; nothing was written." >&2; exit 1; }
+REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
+ACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
+[ -n "$ACTIVE" ] || { echo "✗ No active workflow on this branch; nothing was written." >&2; exit 1; }
+node "<plugin-root>/scripts/state.mjs" refine-batch \
+  --workflow-path "$ACTIVE" --host "$HOST" --repo-root "$REPO_ROOT" \
+  --action present --pass-id "$PASS_ID" --table-file "$TEXT_DIR/table.txt" || exit $?
+```
+
+**The owner's decision.** `DECISION` is `accept` (every row kept), `reject`
+(the rows the owner rejects, one id a line, in `reject.txt`, written in the
+batch directory with your file-writing tool; the rows that depend on one go with it) or `abandon` (every row
+rejected, whether or not the table was shown: the owner's way out of a batch
+interrupted before its decision). A decision is recorded once: the same one
+again changes nothing, another is refused. Accepted, the block releases the
+batch directory, and the pass goes on to its refine-verify. With rows
+rejected it prints the rollback as the next step.
+
+```bash
+TEXT_DIR='<the batch directory>'
+PASS_ID='<the open pass id, rr-….p<n>>'
+DECISION='<accept, reject or abandon>'
+HOST='<claude or codex, the host you run on>'
+case "$HOST" in
+  claude|codex) ;;
+  *) echo "✗ HOST is not claude or codex, the host you run on; nothing was written." >&2; exit 1 ;;
+esac
+case "$TEXT_DIR" in
+  ''|'<'*) echo "✗ TEXT_DIR is not filled in; nothing was written." >&2; exit 1 ;;
+esac
+case "$PASS_ID" in
+  ''|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-]*) echo "✗ PASS_ID is not filled in with one word of letters, digits, '.', '_', ':' and '-'; nothing was written." >&2; exit 1 ;;
+esac
+case "$DECISION" in
+  accept) set -- ;;
+  reject)
+    grep -q '[^[:space:]]' "$TEXT_DIR/reject.txt" 2>/dev/null || { echo "✗ reject.txt in TEXT_DIR ($TEXT_DIR) is missing or blank: name the rows rejected, or accept the batch; nothing was written." >&2; exit 1; }
+    set -- --reject-file "$TEXT_DIR/reject.txt" ;;
+  abandon) set -- --abandon true ;;
+  *) echo "✗ DECISION is not accept, reject or abandon; nothing was written." >&2; exit 1 ;;
+esac
+REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
+ACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
+[ -n "$ACTIVE" ] || { echo "✗ No active workflow on this branch; nothing was written." >&2; exit 1; }
+DECIDED="$(node "<plugin-root>/scripts/state.mjs" refine-batch \
+  --workflow-path "$ACTIVE" --host "$HOST" --repo-root "$REPO_ROOT" \
+  --action decide --pass-id "$PASS_ID" "$@")" || exit $?
+printf '%s\n' "$DECIDED"
+BATCH_STATE="$(printf '%s' "$DECIDED" | node -e 'let o;try{o=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(1)}process.stdout.write(String(o.batch?.state??""))')" || exit 1
+if [ "$BATCH_STATE" != accepted ]; then
+  echo "Rows were rejected: roll them back next (the rollback block), before anything else is edited." >&2
+  exit 0
+fi
+RELEASE_PATH="$TEXT_DIR"
+# ADR-0059 Decision 10, item 4: release RELEASE_PATH (nothing when it is
+# empty), cleanup only. On standard error the CLI's own line, or one of these
+# when its result cannot be read; the block's standard output and exit status
+# stay what its own work set, errexit or not.
+if [ -n "${RELEASE_PATH:-}" ]; then
+  if grep -q -e "'tmpdir-release'" "<plugin-root>/scripts/state.mjs" 2>/dev/null; then
+    RELEASE_REPORT="$(node "<plugin-root>/scripts/state.mjs" tmpdir-release --path "$RELEASE_PATH")" || :
+    node -e 'let r=null;try{r=JSON.parse(process.argv[1])}catch{}process.exit(r!==null&&typeof r==="object"&&typeof r.outcome==="string"?0:1)' "$RELEASE_REPORT" 2>/dev/null \
+      || echo "agentic-dir release: the result is unknown; the directory may remain at $RELEASE_PATH or at its .removing- path" >&2
+  elif [ -r "<plugin-root>/scripts/state.mjs" ]; then
+    echo "agentic-dir release: no tmpdir-release in this state.mjs; the directory is kept at $RELEASE_PATH" >&2
+  else
+    echo "agentic-dir release: the result is unknown (cannot read <plugin-root>/scripts/state.mjs); the directory may remain at $RELEASE_PATH" >&2
+  fi
+fi
+```
+
+**The rollback.** With a git baseline the block takes each rejected row out
+from the record, latest first, and keeps every other edit; where an edit's
+owner cannot be proved it writes nothing, keeps the batch pending with its
+decision, and lists each path. Resolve those (or restore the rejected rows by
+hand, keeping every other edit) and run it again; after restoring by hand set
+`RESTORED` to `true`. With an agent-copy baseline restore the rejected rows
+from their copies in the batch directory (`baseline.txt` names each) yourself, keeping every other edit, and set `RESTORED` to
+`true`. When every row was rejected and you restored by hand, write
+`kept.txt` in the batch directory with your file-writing tool: the repository-relative paths that still
+differ from the baseline, one a line (an empty file when none). A rollback
+interrupted after its decision completes from the record without asking the
+owner again.
+
+A batch rejected entirely spends no pass and rolls its pass back: open the
+next pass (§ Open a pass), or, once two batches of the run were rejected
+entirely, judge (§ Judge): the judgment sets the cap gate. A batch partly kept
+leaves its pass open: dispatch its refine-verify on the tree as it stands.
+
+```bash
+TEXT_DIR='<the batch directory the decision kept>'
+PASS_ID='<the open pass id, rr-….p<n>>'
+RESTORED='<true or false>'
+HOST='<claude or codex, the host you run on>'
+case "$HOST" in
+  claude|codex) ;;
+  *) echo "✗ HOST is not claude or codex, the host you run on; nothing was written." >&2; exit 1 ;;
+esac
+case "$TEXT_DIR" in
+  ''|'<'*) echo "✗ TEXT_DIR is not filled in; nothing was written." >&2; exit 1 ;;
+esac
+case "$PASS_ID" in
+  ''|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-]*) echo "✗ PASS_ID is not filled in with one word of letters, digits, '.', '_', ':' and '-'; nothing was written." >&2; exit 1 ;;
+esac
+case "$RESTORED" in
+  true) set -- --restored true ;;
+  false) set -- ;;
+  *) echo "✗ RESTORED is not true or false; nothing was written." >&2; exit 1 ;;
+esac
+[ ! -f "$TEXT_DIR/kept.txt" ] || set -- "$@" --kept-unreviewed-file "$TEXT_DIR/kept.txt"
+REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
+ACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
+[ -n "$ACTIVE" ] || { echo "✗ No active workflow on this branch; nothing was written." >&2; exit 1; }
+node "<plugin-root>/scripts/state.mjs" refine-batch \
+  --workflow-path "$ACTIVE" --host "$HOST" --repo-root "$REPO_ROOT" \
+  --action rollback --pass-id "$PASS_ID" "$@" || exit $?
 RELEASE_PATH="$TEXT_DIR"
 # ADR-0059 Decision 10, item 4: release RELEASE_PATH (nothing when it is
 # empty), cleanup only. On standard error the CLI's own line, or one of these
@@ -443,7 +771,23 @@ ACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active --repo-root "$REPO_
 # Where the pass stands: open (settle it), settled (only its note may be
 # missing), or neither, which is refused.
 RUNS_JSON="$(node "<plugin-root>/scripts/state.mjs" refine-run-status --workflow-path "$ACTIVE")" || exit $?
-PASS_STATE="$(node -e 'let s;try{s=JSON.parse(process.argv[1])}catch{process.exit(1)}const id=process.argv[2],r=s.open_run;process.stdout.write(r&&r.open_pass&&r.open_pass.id===id?"open":r&&!r.open_pass&&r.last_pass&&r.last_pass.id===id?"settled":"other")' "$RUNS_JSON" "$PASS_ID")" || exit 1
+WORKFLOW_JSON="$(node "<plugin-root>/scripts/state.mjs" read --workflow-path "$ACTIVE")" || exit $?
+# Where the pass stands, and what an open pass's settle needs before any write
+# (ADR-0073 Decisions 1 and 6): in a lifecycle a pass with revisions settles
+# only on its batch, accepted or rolled back, since one recorded before it
+# would stand under the pass's key and refuse every later settle; a
+# re-critique-only pass names whether it converged, and a pass with revisions
+# does not. Exit 4: no batch in a lifecycle; 5: its batch pending; 6: CONVERGED
+# does not fit the pass. The records go in on standard input: one argument has
+# a size limit.
+PASS_STATE="$({ printf '%s\0' "$WORKFLOW_JSON"; printf '%s' "$RUNS_JSON"; } | node -e 'let w,s;try{[w,s]=require("fs").readFileSync(0,"utf8").split("\0").map((x)=>JSON.parse(x))}catch{process.exit(1)}const f=w.frontmatter??w;const [id,conv]=process.argv.slice(1),r=s.open_run;if(r&&!r.open_pass&&r.last_pass&&r.last_pass.id===id){process.stdout.write("settled");process.exit(0)}if(!(r&&r.open_pass&&r.open_pass.id===id)){process.stdout.write("other");process.exit(0)}const p=r.open_pass;if(p.recritique_only!==(conv!==""))process.exit(6);if(!p.recritique_only&&f.workflow_type==="start"&&!p.batch)process.exit(4);if(p.batch&&p.batch.next!=="verify")process.exit(5);process.stdout.write("open")' "$PASS_ID" "$CONVERGED")"
+case $? in
+  0) ;;
+  4) echo "✗ $PASS_ID has no batch: in a lifecycle a pass with revisions is confirmed once, as its batch (§ The batch), before its refine-verify. Nothing was written." >&2; exit 1 ;;
+  5) echo "✗ The batch of $PASS_ID is not accepted or rolled back yet (§ The batch): its refine-verify comes after. Nothing was written." >&2; exit 1 ;;
+  6) echo "✗ CONVERGED does not fit $PASS_ID: true or false for a re-critique-only pass, empty for a pass with revisions. Nothing was written." >&2; exit 1 ;;
+  *) echo "✗ The workflow or its refine-run record cannot be read; nothing was written." >&2; exit 1 ;;
+esac
 case "$PASS_STATE" in
   open|settled) ;;
   *) echo "✗ $PASS_ID is neither the open pass of the open refine run nor its last settled one; run the position block. Nothing was written." >&2; exit 1 ;;
@@ -821,6 +1165,12 @@ if [ "$PASS_ID" = none ] && ! grep -qxF "### Refine run $REFINE_RUN_ID entry" "$
   node "<plugin-root>/scripts/state.mjs" refine-classification-check \
     --classification-file "$TEXT_DIR/classification.json" > /dev/null \
     || { echo "✗ The judgment would refuse classification.json in TEXT_DIR ($TEXT_DIR), for the reason above: fix it and run this block again. Nothing was written." >&2; exit 1; }
+  # The judgment's own refusals of the run, checked before the note: the run
+  # open, no pass of it open (a batch pending or rolling back included), and
+  # none settled (PASS_ID none).
+  RUNS_JSON="$(node "<plugin-root>/scripts/state.mjs" refine-run-status --workflow-path "$ACTIVE")" || exit $?
+  printf '%s' "$RUNS_JSON" | node -e 'let o;try{o=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(1)}const r=o.open_run;process.exit(r&&r.id===process.argv[1]&&!r.open_pass&&!r.last_pass?0:1)' -- "$REFINE_RUN_ID" \
+    || { echo "✗ Refine run $REFINE_RUN_ID is not the open run, a pass of it is open (its batch pending or rolling back), or a pass of it settled (judge that pass: PASS_ID is its id): settle the pass or finish its rollback first. Nothing was written." >&2; exit 1; }
   { printf '### Refine run %s entry\n\n~~~json\n' "$REFINE_RUN_ID"; cat "$TEXT_DIR/classification.json"; printf '\n~~~\n'; } > "$TEXT_DIR/entry-note.txt" || exit 1
   node "<plugin-root>/scripts/state.mjs" append \
     --workflow-path "$ACTIVE" --host "$HOST" \
@@ -890,7 +1240,8 @@ fi
 ## Stop with the run open
 
 With no gate set and no pass open, the owner may stop between two steps: there
-is no finalize, and the position block finds the run again.
+is no finalize, and the position block finds the run again. In a lifecycle the
+stop leaves the lifecycle at its refine phase, and its resume comes back here.
 Close this command's operation first, when Phase 0 printed an `OP_DIR`: left
 open, it refuses the next command in a macro's lane.
 
@@ -1091,8 +1442,11 @@ new refine starts a new budget;
 `commit`, the owner's decision to commit after an incomplete run;
 or `close`.
 Offer `close` only on a clean working tree whose HEAD is still the workflow's
-baseline: the commit command closes a workflow on nothing else, and the hold is
-used up once left. The block refuses it otherwise: `commit` takes changes in the
+baseline, and never in a `/engineer:start` lifecycle: the commit command
+closes a workflow on nothing else, a lifecycle's commit step does not yet
+close one with no change (a known limit: there the owner leaves the hold to
+`critique`, or archives the lifecycle with `/engineer:resume`), and the
+hold is used up once left. The block refuses it otherwise: `commit` takes changes in the
 tree, and `critique` is the way on after HEAD moved. `commit` is refused the
 same way when there is nothing to commit.
 
@@ -1131,7 +1485,7 @@ if [ "$HOLD_TO" != critique ]; then
     AT_BASELINE=yes
   fi
   [ "$HOLD_TO" != commit ] || [ -n "$CHANGES" ] || [ -z "$AT_BASELINE" ] \
-    || { echo "✗ There is nothing to commit: leave the hold to close or critique. Nothing was written." >&2; exit 1; }
+    || { echo "✗ There is nothing to commit: leave the hold to critique, or to close outside a start lifecycle. Nothing was written." >&2; exit 1; }
   [ "$HOLD_TO" = commit ] || [ -n "$AT_BASELINE" ] \
     || { echo "✗ HEAD is not the commit this workflow began on, and the commit command closes it on no other: leave the hold to critique. Nothing was written." >&2; exit 1; }
 fi
@@ -1216,6 +1570,11 @@ done
 REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
 ACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
 [ -n "$ACTIVE" ] || { echo "✗ No active workflow on this branch; nothing was written." >&2; exit 1; }
+# A lifecycle's refine phase finalizes with § Finalize in a lifecycle: this
+# block's terminal write would close the lifecycle there.
+WORKFLOW_JSON="$(node "<plugin-root>/scripts/state.mjs" read --workflow-path "$ACTIVE")" || exit $?
+printf '%s' "$WORKFLOW_JSON" | node -e 'let w;try{w=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(1)}process.exit((w.frontmatter??w).workflow_type==="start"?1:0)' \
+  || { echo "✗ This workflow is a lifecycle's, or cannot be read: finalize its refine phase with § Finalize in a lifecycle. Nothing was written." >&2; exit 1; }
 RUNS_JSON="$(node "<plugin-root>/scripts/state.mjs" refine-run-status --workflow-path "$ACTIVE")" || exit $?
 CAP_JSON="$(node "<plugin-root>/scripts/state.mjs" refine-cap-status --workflow-path "$ACTIVE")" || exit $?
 # "complete <run> finalized", "stopped <run> at gate <id>" or "stopped <run>
@@ -1304,5 +1663,81 @@ for RELEASE_PATH in "$TEXT_DIR" "$OP_DIR"; do
     fi
   fi
 done
+```
+
+## Finalize in a lifecycle
+
+In a lifecycle this block takes the place of § Finalize, on both hosts: the
+refine phase makes no terminal write and no footer, since the lifecycle makes
+its one terminal write at its end. It records the run's note, as § Finalize
+does, and nothing else. Make a new directory (§ A text directory;
+`tmpdir-make --kind text`) and with your file-writing tool write there
+`note.md`: what this refine phase did and its verification. The block adds the
+run's heading to it (`run-note.txt`) and records that once. It refuses,
+with nothing written, while the run is open with no gate.
+
+Then the lifecycle goes on from the record. A run that completed goes on to the
+lifecycle's next phase (its commit, or its terminal step, where the run's
+completion is its convergence). A gate pauses the lifecycle at the owner's
+decision (§ Owner decision); a run routed at the cap gate goes on at the phase
+the route moved the workflow to, and a hold waits for the owner to leave it.
+
+```bash
+TEXT_DIR='<directory holding note.md>'
+REFINE_RUN_ID='<the refine run id, rr-…>'
+HOST='<claude or codex, the host you run on>'
+case "$HOST" in
+  claude|codex) ;;
+  *) echo "✗ HOST is not claude or codex, the host you run on; nothing was written." >&2; exit 1 ;;
+esac
+case "$TEXT_DIR" in
+  ''|'<'*) echo "✗ TEXT_DIR is not filled in; nothing was written." >&2; exit 1 ;;
+esac
+case "$REFINE_RUN_ID" in
+  ''|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-]*) echo "✗ REFINE_RUN_ID is not filled in with one word of letters, digits, '.', '_', ':' and '-'; nothing was written." >&2; exit 1 ;;
+esac
+node -e 'let t;try{t=new TextDecoder("utf-8",{fatal:true}).decode(require("fs").readFileSync(process.argv[1]))}catch{process.exit(1)}process.exit(t.includes("\0")||t.trim()===""?1:0)' "$TEXT_DIR/note.md" || { echo "✗ note.md in TEXT_DIR ($TEXT_DIR) is missing, blank or not UTF-8 text; nothing was written." >&2; exit 1; }
+REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
+ACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
+[ -n "$ACTIVE" ] || { echo "✗ No active workflow on this branch; nothing was written." >&2; exit 1; }
+# A standalone refine finalizes with § Finalize, which makes its terminal write.
+WORKFLOW_JSON="$(node "<plugin-root>/scripts/state.mjs" read --workflow-path "$ACTIVE")" || exit $?
+printf '%s' "$WORKFLOW_JSON" | node -e 'let w;try{w=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(1)}process.exit((w.frontmatter??w).workflow_type==="start"?0:1)' \
+  || { echo "✗ This workflow is no lifecycle's, or cannot be read: finalize a standalone refine with § Finalize. Nothing was written." >&2; exit 1; }
+RUNS_JSON="$(node "<plugin-root>/scripts/state.mjs" refine-run-status --workflow-path "$ACTIVE")" || exit $?
+CAP_JSON="$(node "<plugin-root>/scripts/state.mjs" refine-cap-status --workflow-path "$ACTIVE")" || exit $?
+# "complete <run> finalized", "stopped <run> at gate <id>" or "stopped <run>
+# incomplete" (routed, or held), which the note's heading carries; exit 3: a run open with no gate, no run, or a record that cannot be read.
+ENDED="$({ printf '%s\0' "$RUNS_JSON"; printf '%s' "$CAP_JSON"; } | node -e 'let r,c;try{[r,c]=require("fs").readFileSync(0,"utf8").split("\0").map((x)=>JSON.parse(x))}catch{process.exit(3)}if(r.state!=="ok"||c.state==="unreadable"||(r.open_run??r.last_ended??{}).id!==process.argv[1])process.exit(3);if(r.open_run){if(c.gate&&c.run===r.open_run.id&&!r.open_run.open_pass)process.stdout.write("stopped "+r.open_run.id+" at gate "+c.gate.id);else process.exit(3)}else if(r.last_ended)process.stdout.write(r.last_ended.state==="complete"?"complete "+r.last_ended.id+" finalized":"stopped "+r.last_ended.id+" incomplete");else process.exit(3)' "$REFINE_RUN_ID")" \
+  || { echo "✗ The refine run is still open with no gate (settle its pass and judge it first), none was recorded, REFINE_RUN_ID is not the latest run, or the record cannot be read; run the position block. Nothing was written." >&2; exit 1; }
+# One note per stop, and one for the run's end, whatever reruns.
+NOTE_HEAD="### Refine run ${ENDED#* }"
+if ! grep -qxF "$NOTE_HEAD" "$ACTIVE"; then
+  { printf '%s\n\n' "$NOTE_HEAD"; cat "$TEXT_DIR/note.md"; } > "$TEXT_DIR/run-note.txt" || exit 1
+  # The known limits the run leaves, as the commit will list them.
+  if ! node "<plugin-root>/scripts/state.mjs" code-limits --workflow-path "$ACTIVE" --format note >> "$TEXT_DIR/run-note.txt"; then
+    printf '\nThe code limits record cannot be read.\n' >> "$TEXT_DIR/run-note.txt" || exit 1
+  fi
+  node "<plugin-root>/scripts/state.mjs" append \
+    --workflow-path "$ACTIVE" --host "$HOST" --event updated \
+    --phase-label 'Refine finalize' --phase-note-file "$TEXT_DIR/run-note.txt" || exit $?
+fi
+printf 'ENDED=%s\n' "$ENDED"
+RELEASE_PATH="$TEXT_DIR"
+# ADR-0059 Decision 10, item 4: release RELEASE_PATH (nothing when it is
+# empty), cleanup only. On standard error the CLI's own line, or one of these
+# when its result cannot be read; the block's standard output and exit status
+# stay what its own work set, errexit or not.
+if [ -n "${RELEASE_PATH:-}" ]; then
+  if grep -q -e "'tmpdir-release'" "<plugin-root>/scripts/state.mjs" 2>/dev/null; then
+    RELEASE_REPORT="$(node "<plugin-root>/scripts/state.mjs" tmpdir-release --path "$RELEASE_PATH")" || :
+    node -e 'let r=null;try{r=JSON.parse(process.argv[1])}catch{}process.exit(r!==null&&typeof r==="object"&&typeof r.outcome==="string"?0:1)' "$RELEASE_REPORT" 2>/dev/null \
+      || echo "agentic-dir release: the result is unknown; the directory may remain at $RELEASE_PATH or at its .removing- path" >&2
+  elif [ -r "<plugin-root>/scripts/state.mjs" ]; then
+    echo "agentic-dir release: no tmpdir-release in this state.mjs; the directory is kept at $RELEASE_PATH" >&2
+  else
+    echo "agentic-dir release: the result is unknown (cannot read <plugin-root>/scripts/state.mjs); the directory may remain at $RELEASE_PATH" >&2
+  fi
+fi
 ```
 <!-- pipeline:end bounded-refine -->

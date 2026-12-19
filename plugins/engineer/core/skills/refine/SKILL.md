@@ -163,13 +163,16 @@ regressions or newly-exposed issues.
 Full refinement with peer ensemble verification and (when invoked
 from a workflow command) state writes.
 
-**First, the mode (ADR-0073).** On Codex, run the position block of
-`../_shared/references/bounded-refine.md` before anything below (on Claude the
-command runs it). When it prints `MODE=recorded`, no edit is made before that
-reference opens a pass, and its blocks take the place of these steps where
-they differ: the targets record, the recurring-finding gate, each settle, the
-finalize, and the route of a fork between approaches, which never leaves an
-open run for another verb (its § Start the run).
+**First, the mode (ADR-0073).** On Codex, and in a `/engineer:start` lifecycle's
+refine phase on either host, run the position block of
+`../_shared/references/bounded-refine.md` before anything below (a standalone
+refine on Claude has the command run it). When it prints `MODE=recorded` or
+`MODE=lifecycle`, no edit is made before that reference opens a pass, and its
+blocks take the place of these steps where they differ: the targets record,
+the recurring-finding gate, each settle, the finalize, and the route of a fork
+between approaches, which never leaves an open run for another verb (its
+§ Start the run). In a lifecycle they take the place of Step 2's confirmation
+of each change too: each pass's batch is confirmed once (its § The batch).
 
 ### Step 1: Task Profile
 
@@ -233,11 +236,13 @@ Loop Steps 2-4 until no new findings emerge, within the bound below.
 final pass only the owner grants: after the second, do not start a third on
 your own. An autopilot run keeps its own bound (ADR-0063 § Critique
 convergence), and nothing here applies to it. With an
-active workflow outside a lifecycle, the passes are recorded, on both hosts:
+active workflow, standalone or a lifecycle's refine phase, the passes are
+recorded, on both hosts:
 `../_shared/references/bounded-refine.md` holds the steps (its position block
 first, before any write), the classification of what is still open (blocker,
 deferrable or minor), the owner's gate and the finalize, and takes the place
-of the pass settle and review settle below. On Codex, run
+of the pass settle and review settle below. On Codex, and in a lifecycle on
+either host, run
 `known-limits-reconcile` (`--workflow-path`, `--repo-root`) and
 `review-status` (`--workflow-path`) of `<plugin-root>/scripts/state.mjs` before
 the first pass. With no active workflow, keep the same bound by hand: after two
@@ -246,10 +251,15 @@ for one final pass, for the blockers only, or for the route (decide,
 investigate, or what they will do); with none, they may instead close with the
 rest named as known limits. Say that nothing was recorded. That is a limit:
 no record counts those passes.
-Each change is still confirmed as Step 2 says.
+Each change is still confirmed as Step 2 says, except in a lifecycle, where
+each pass's batch is confirmed once, after it is applied and before its
+refine-verify.
 
 <!-- pipeline:begin refine-pass-settle -->
-**Each pass settles its own run (C163 A1a).** Every refine-verify a pass
+**Each pass settles its own run (C163 A1a).** This step is for a refine the
+bounded-refine reference leaves to it (its mode `autopilot`); a recorded
+refine, standalone or a lifecycle's, settles every pass there. Every
+refine-verify a pass
 runs, or would have run, is a review attempt of its own, and the workflow
 keeps one outcome per attempt (ADR-0023, implementation note of 2026-11-05).
 The finalize settles the last pass's attempt only: on Claude
