@@ -257,8 +257,14 @@ prints `MODE=recorded` (a
 standalone refine, run interactively), this refine is bounded to two passes,
 plus one final pass only the owner grants, and recorded: follow that
 reference's recovery table, and take its blocks in place of the pass settle and
-of Phase 2's finalize. `lifecycle` and `autopilot` follow this command as
-written.
+of Phase 2's finalize. When it prints `MODE=lifecycle` (this refine runs at
+the refine phase of a `/designer:start` lifecycle), follow the reference the
+same way: its § The batch confirms each pass's batch once in place of the
+confirmation of each change, and its § Finalize in a lifecycle takes the place
+of Phase 2's finalize, since the lifecycle makes its one terminal write. Skip
+the resume write below then: the lifecycle's own refine phase write stands,
+and § Start the run refuses a lifecycle a resume write moved.
+`autopilot` follows this command as written.
 
 Non-empty `$ACTIVE` → append-on-resume (refine is single-mode — no `--profile`):
 
@@ -726,9 +732,10 @@ as always.
 ## Phase 2 — State finalize
 <!-- pipeline:end refine-finalize-heading -->
 
-In `recorded` mode, finalize with the last block of
-`core/skills/_shared/references/bounded-refine.md` (§ Finalize) instead of the one
-below; `finish-verb` refuses to close a refine whose run is still open.
+In `recorded` mode, finalize with the block of § Finalize of
+`core/skills/_shared/references/bounded-refine.md` instead of the one below, and
+in `lifecycle` mode with its § Finalize in a lifecycle; `finish-verb` refuses to
+close a refine whose run is still open.
 
 <!-- pipeline:begin refine-finalize-convergent -->
 The phase note this step records — fill in every `<…>`. When no run launched
