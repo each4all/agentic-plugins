@@ -207,7 +207,12 @@ const PLACEHOLDER_VARS = new Set(['TEXT_DIR', 'ARGS_DIR', 'DISPATCH_DIR', 'DISPA
   // decision and the by-hand restore, each an enum held by a `case`; and the
   // refine phase's id the phase write records, held to one word of
   // lowercase letters, digits and '-' by a `case`.
-  'BASELINE', 'DECISION', 'RESTORED', 'PHASE']);
+  'BASELINE', 'DECISION', 'RESTORED', 'PHASE',
+  // The lifecycle critique's close (ADR-0073 Decision 6, amendment of
+  // 2026-12-20): the ledger id and generation critique-scope printed, held to
+  // lowercase hex and to digits by a `case`; and the reason no review run
+  // launched, an enum held by a `case`.
+  'LEDGER', 'GENERATION', 'NO_RUN_REASON']);
 
 // The inline values a block may give a free-text flag: fixed literals, an
 // enum placeholder (the profile), the expansion of a literal assigned in the

@@ -1026,9 +1026,14 @@ hook archives the workflow (unless its subtask is held, has a kept lane park,
 or a run of its macro is live, D6), so the next verb starts a new workflow with no
 ledger and its critique is full; under autopilot one workflow carries the
 loop. `/engineer:commit` commits the tree as it is and does not check the
-tree the last critique reviewed. A `/<persona>:start` lifecycle runs
-critique and refine as skills, not as the commands that hold the ledger
-blocks, so its critique stays full; so does every critique on Codex. *Amended 2026-10-14 (C120): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-10-14--document-deliverables-converge-c120).*
+tree the last critique reviewed. *Amended 2026-10-14 (C120): [history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-10-14--document-deliverables-converge-c120).*
+Run interactively, the critique phase of a `/<persona>:start` lifecycle that
+feeds its refine phase records its critique in the review ledger on both
+hosts (ADR-0073 Decision 6), so a later critique there is scoped where the
+ledger vouches for it; the engineer's Phase 3 plan-verify critique records
+none, and the standalone critique skill on Codex records none either, so its
+critique stays full. *Amended 2026-12-20 (ADR-0073 S12):
+[history](history/0063-autopilot-fresh-session-driver.md#amendment-2026-12-20--the-lifecycle-critique-phase-is-recorded-adr-0073).*
 
 #### Critique convergence
 

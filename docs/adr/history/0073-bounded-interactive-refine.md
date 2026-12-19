@@ -2712,3 +2712,170 @@ B17 to B26 for the critique's refusals; the happy
 path runs in every shell on the large tier
 (`tests/persona-pipeline/test-bounded-refine-lifecycle-e2e.mjs`), entering the
 refine phase through the engineer start command's own Phase 6 block.
+
+## Amendment 2026-12-20 — the critique phase of a start lifecycle (S12)
+
+**Why.** S11 left the lifecycle's critique phase outside the review ledger: a
+`/<persona>:start` lifecycle ran its critique as a skill, never through the
+critique command's ledger blocks, so it had no carry for the refine phase, a
+document's deferrable finding could not be written to Known limits there, and
+exit (b) was not open to it. The owner gave that its own slice (2026-12-19).
+Decision 6's sentence naming the limit now states the wiring, and ADR-0063's
+Known limits on lifecycle critiques is amended with it (that ADR's history,
+same date).
+
+**One reference, six entries.** A host-neutral reference,
+`core/skills/_shared/references/lifecycle-critique.md`, holds the blocks, in
+S11's pattern: a position block, the entry, the review scope, the close and
+one finishing block. The six start surfaces (three Claude start commands,
+three Codex start skills) carry a generated entry (`start-critique-phase`)
+that points to it; the founder's and designer's start commands gain a
+`Phase 3 — Critique (recorded)` section for it. The critique command's
+`critique-scope-prepare` and `critique-scope-close` regions are adapted, not
+copied: the reference takes `<plugin-root>` and `HOST` as the bounded refine
+reference does, and has no standalone Phase 2 routing.
+
+**The stage.** A read-only `state.mjs lifecycle-critique-status` reports
+where the phase stands, from the workflow file and the ledger
+(`lib/review-scope.mjs` `lifecycleCritiqueStage`): `enter`, `scope`, `review`,
+`reconcile` or `closed`, or a position that takes no write (`not-lifecycle`,
+`autopilot`, `ended`, `owner-gate`, `refine-hold`, `refine-open`,
+`other-critique`). A critique is in
+progress when the phase holds the workflow and its last critique-run marker
+follows the last note that ended a critique (the lifecycle critique's own
+note, a refine run's or pass's, the owner's leave of a follow-up hold to
+critique); the ledger's generation is this critique's only when it was opened
+at the same marker count. A re-entry (a hold or an owner's decision left to
+critique, a resume) is told from a critique in progress on both hosts; the
+phase representation is kept: a designer's or founder's hold to critique
+still writes `phase-1-discover`, which the reader counts as the critique
+phase.
+
+**One marker.** The entry is the critique's only `--verb critique` write; the
+phase note names no verb. The entry block refuses at any stage but `enter` and
+`closed`, and the engineer start command's own Phase 5 block makes no write
+while a critique of the phase is in progress (a state.mjs without the reader,
+or a workflow that is no lifecycle, writes as before).
+
+**Scope, close, finish.** The scope is always the default profile's: the
+engineer's `parallel-review` stays in the workflow's metadata, and the
+standalone profile semantics are unchanged. Every reviewer gets the Known
+limits list (S9) with the same privacy gate. The close names the ledger and
+generation the scope printed, so a ledger replaced since refuses, and a
+refused close leaves the generation open (the refine phase then reads no
+carry). The finishing block checks the stage against the named ledger and
+generation, runs `known-limits-reconcile --ledger --generation` (a failure
+stops the lifecycle; its rerun retries against the same pair), settles the
+phase's review attempt (a run's id read as the bounded refine's settle reads
+it; a run that never launched keyed on the critique's marker count) and
+writes the note, the critique's last write. The start phase boundary and the
+start skills' intro say the critique phase that feeds refine settles there,
+not at the boundary; the start resume sends a lifecycle at its critique phase
+through the position block.
+
+**The draft.** A designer or founder saves the draft to its output location
+before the scope when that location is in the checkout; a draft kept in the
+conversation or saved outside the checkout stays `recorded: false`, a stated
+limit. A peer reads the checkout, so a saved draft reaches it as written: the
+draft is saved there only when the privacy gate lets the deliverable travel as
+it is, else kept unsaved or reviewed local-only.
+
+**The peer review's findings (compose, 2026-12-20).** The Codex review of the
+change found, and this slice fixed: a critique at a phase that does not feed
+refine (the engineer's Phase 3 plan-verify) read as one to enter, now the
+stage `other-critique`, and the start resume routes only the deliverable's
+critique phase; the engineer's Phase 5 guard let every stage but three fall
+through to a second marker, and now writes only at `enter`, `closed` and
+where nothing applies, and stops on a stage it cannot read; the finish took
+the agent's verdict over the one recorded for a run settled earlier, left an
+earlier run of a review begun again pending, keyed a no-run attempt on its
+reason (two attempts for one critique), discarded a no-run settle that
+recorded nothing, and closed with no ledger named over a ledger it could not
+read, each now refused; an owner's decision to critique again, its next step
+cleared by a resume, is told by `decided_since` (the position's
+`DECIDED=yes`); and the status captures run under `sh -e`. Concurrent
+finishes and note text quoting a heading the stage reads are stated limits.
+
+**The critique's own review (critique, 2026-12-20).** A second Codex review,
+of the fixed change, found and this slice fixed: a rerun of the finish could
+name another run than the one it settled as a conflict, or none, and close
+past the conflict gate, so the finish now keeps its run in the text
+directory (`finish-run.json`) and a rerun settles that run only; a run the
+runner judged `failed` or `degraded` could never be finished, since the
+verdict had to equal the agent's, so only a conflict must agree and the note
+follows the recorded verdict; a no-run settle that recorded an attempt with
+no outcome passed; a refine run's follow-up hold not yet taken read as
+`enter`, now the stage `refine-hold`; the stage `commit` kept a stopped
+commit from going back to the critique its recovery names, so the commit
+phase now reads as `enter` and the entry moves the phase back, as the refine
+phase's Phase 0 write does; the status read touched the ledger before it
+knew a run was autopilot; and a saved draft would reach the later phases'
+peers past the privacy gate, so a draft the gate keeps from travelling stays
+unsaved. Kept as stated limits: a ledger damaged between the close and the
+reconcile reads as no generation of this critique, so the review scope runs
+again and may move that ledger aside; and note text quoting a marker or a
+heading the stage reads.
+
+**The re-review before the commit (critique, 2026-12-20).** The commit's
+review binding held the change, since the fixes above came after the review,
+so a third Codex review read the change as it stands. This slice fixed: the
+reference gave the peer's launch in prose only, and a launch without
+`--kind ensemble`, the workflow and the run id would leave the finish nothing
+to settle, so it now has a dispatch block of its own, which the end-to-end
+run uses; a commit that stopped right after a critique keeps the verb
+critique (`beginCommit` moves only the phase), so it read as another
+critique and its return was refused, and now reads as `enter`; the finish
+kept its run before the settle had accepted it, so a run named wrongly could
+not be corrected from the same directory, and it now keeps the run only once
+the settle succeeded; the close checked no stage; a `VERDICT` of `conflict`
+against a run recorded `failed` was told to use a verdict the block refuses;
+the reference said the note follows the recorded verdict where only the next
+action does; and the refine phase's `needs-critique` refusal after a critique
+whose review was no completed synthesis had no route back named. Kept as
+stated limits: a review begun again whose earlier run is settled `conflict`
+only after the later run's finish; a launched run whose review attempt is
+left unrecorded (the commit's review hold reads it as unknown); and a draft
+kept unsaved for privacy beside an earlier phase's saved document, which the
+ledger then records. The bounded refine reference gives its refine-verify
+launch in prose too: the same gap, left to a change of its own.
+
+**Known limits of this wiring.**
+- A critique an older release ran in the lifecycle reads as one in progress
+  (its marker, no note): the next critique there opens its scope without a
+  marker of its own, and is recorded all the same.
+- Two sessions entering the same lifecycle's critique phase at once can each
+  note a marker (the next scope finds a critique the ledger never recorded,
+  and is full), and two finishing it at once can each write its note.
+- A note whose text holds a line that reads as a critique-run marker or as a
+  heading the stage reads (quoted in a code fence, say) is read as that line.
+- A draft that is no document in the checkout has no ledger: exit (b) is not
+  open to its deferrable findings. One kept unsaved for privacy beside a
+  document an earlier phase saved leaves the ledger recording that document.
+- The finish reads the verdict of the run it settles only: an earlier run of
+  a review begun again, settled `conflict` after the later run's finish, is
+  passed over.
+- A launched run's settle can commit its verdict with its review attempt left
+  unrecorded; the commit's review hold reads that outcome as unknown.
+- The engineer's Phase 3 plan-verify critique opens no ledger, and the
+  standalone critique skill on Codex still opens none (ADR-0063).
+
+**Tests.** The branches run once in bash
+(`tests/persona-pipeline/test-lifecycle-critique.mjs`: the stage reader, the
+six surfaces, recorded:false beside recorded:true, a refused close, a failed
+reconcile and its retry, a scoped re-entry through a follow-up hold with a
+rejected row's target withdrawn, a scope abandoned within the critique and a
+re-entry with no refine record giving full, round 2's deferral refused for a
+CRITICAL, a veto's and a contested finding, a ledger replaced between scope
+and close with an old finding id refused, an older lifecycle with no ledger,
+the designer's convergence with the ledger converged, the engineer's Phase 5
+entry, an owner gate and autopilot, a verdict other than the recorded one, an
+earlier run left pending, a finish that named no run corrected from the same
+directory, a conflict against a run recorded failed, a stopped commit after a
+critique and an unreadable ledger under an unbound finish), with mutation
+cases L1 to L12
+(`scripts/mutation-specs/lifecycle-critique.mjs`). The happy path runs in
+every shell on the large tier
+(`tests/persona-pipeline/test-lifecycle-critique-e2e.mjs`): a founder
+document's critique entered, scoped, reviewed by a stub companion's run,
+closed, reconciled, settled and noted, then the refine phase reading the
+carry and closing with a known limit by exit (b).

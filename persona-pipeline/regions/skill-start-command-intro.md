@@ -176,8 +176,10 @@ it for the retry. A phase that dispatches more than one ensemble runs it once
 per attempt. The refine phase releases none here: run interactively, its
 passes settle and release their directories in
 `../_shared/references/bounded-refine.md`, and under an autopilot run its pass
-settle releases each earlier pass's directory, so here its last pass only
-(ADR-0059 Decision 10):
+settle releases each earlier pass's directory, so here its last pass only.
+Nor does the critique phase that feeds it, run interactively: its attempt
+settles and its directories are released in
+`../_shared/references/lifecycle-critique.md` (ADR-0059 Decision 10):
 
 ```bash
 # The dispatch directory of the ensemble attempt whose settle succeeded.
@@ -209,7 +211,11 @@ RELEASE_PATH="$TEXT_DIR"
 
 Each phase's
 ensemble attempt is settled from its run ledger (`peer-runner.mjs settle`) before the next phase,
-a repeated phase under a new run id. The refine phase settles nothing here.
+a repeated phase under a new run id. The critique phase that feeds the
+refine phase, run interactively, settles its attempt in
+`../_shared/references/lifecycle-critique.md`, after its review ledger's
+close and the reconcile bound to it, and before its phase note: not here.
+The refine phase settles nothing here.
 Run interactively it is a bounded, recorded refine run (ADR-0073): every pass,
 the last included, settles in `../_shared/references/bounded-refine.md` (its
 mode `lifecycle`), which also confirms each pass's batch once and records the

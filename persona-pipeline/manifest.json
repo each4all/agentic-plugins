@@ -2965,6 +2965,22 @@
       }
     },
     {
+      "id": "start-critique-phase",
+      "template": "regions/start-critique-phase.md",
+      "dest": "commands/start.md",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "substitutions": {
+        "reference_path": {
+          "value": "${CLAUDE_PLUGIN_ROOT}/core/skills/_shared/references/lifecycle-critique.md",
+          "context": "markdown"
+        }
+      }
+    },
+    {
       "id": "start-refine-phase",
       "template": "regions/start-refine-phase.md",
       "dest": "commands/start.md",
@@ -3746,6 +3762,22 @@
       }
     },
     {
+      "id": "start-critique-phase",
+      "template": "regions/start-critique-phase.md",
+      "dest": "core/skills/start/SKILL.md",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "substitutions": {
+        "reference_path": {
+          "value": "../_shared/references/lifecycle-critique.md",
+          "context": "markdown"
+        }
+      }
+    },
+    {
       "id": "start-refine-phase",
       "template": "regions/start-refine-phase.md",
       "dest": "core/skills/start/SKILL.md",
@@ -4119,6 +4151,22 @@
       "id": "bounded-refine",
       "template": "regions/bounded-refine.md",
       "dest": "core/skills/_shared/references/bounded-refine.md",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "substitutions": {
+        "persona": {
+          "field": "name",
+          "context": "markdown"
+        }
+      }
+    },
+    {
+      "id": "lifecycle-critique",
+      "template": "regions/lifecycle-critique.md",
+      "dest": "core/skills/_shared/references/lifecycle-critique.md",
       "personas": [
         "designer",
         "engineer",

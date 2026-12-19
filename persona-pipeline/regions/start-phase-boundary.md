@@ -34,7 +34,9 @@ decide in turn) runs it once per attempt. The refine phase releases none
 here: run interactively, its passes settle and release their directories in
 `core/skills/_shared/references/bounded-refine.md`, and under an autopilot run
 its pass settle releases each earlier pass's directory, so here its last pass
-only (ADR-0059 Decision 10):
+only. Nor does the critique phase that feeds it, run interactively: its
+attempt settles and its directories are released in
+`core/skills/_shared/references/lifecycle-critique.md` (ADR-0059 Decision 10):
 
 ```bash
 # The dispatch directory of the ensemble attempt whose settle succeeded.
@@ -76,7 +78,11 @@ phase (ADR-0066 PC2b):
   phase's attempt from its run ledger with `peer-runner.mjs settle --phase
   <verb> --run-id <that attempt's run id>` (empty when no run launched) and
   its `--summary-file`, before
-  the next phase. A repeated phase dispatches under a new run id. The refine
+  the next phase. A repeated phase dispatches under a new run id. The
+  critique phase that feeds the refine phase, run interactively, settles its
+  attempt in `core/skills/_shared/references/lifecycle-critique.md`, after its
+  review ledger's close and the reconcile bound to it, and before its phase
+  note: not here. The refine
   phase settles nothing here. Run interactively it is a bounded, recorded
   refine run (ADR-0073): every pass, the last included, settles in
   `core/skills/_shared/references/bounded-refine.md` (its mode `lifecycle`),
