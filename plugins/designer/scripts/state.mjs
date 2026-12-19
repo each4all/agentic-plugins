@@ -330,6 +330,7 @@ import {
 import {
   CRITIQUE_RUN_MARKER,
   ReviewScopeError,
+  lifecycleCritiqueStage,
   artifactChanges,
   baselineCommit,
   changedPassages,
@@ -10799,6 +10800,54 @@ export function readJsonFile(path, flag) {
   }
 }
 
+/**
+ * Read-only (ADR-0073 Decision 6, amendment of 2026-12-20, S12): where the
+ * critique phase of a /<persona>:start lifecycle stands, the stage the
+ * lifecycle critique reference's next block is for (lib/review-scope.mjs
+ * lifecycleCritiqueStage). A ledger that cannot be read reads `unreadable`,
+ * never as none.
+ */
+export async function readLifecycleCritique({ workflowPath, env = process.env, host = undefined }) {
+  const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+  const paths = reviewLedgerPaths(workflowPath, frontmatter.workflow_id);
+  if (!paths) throw new Error(`lifecycle-critique-status: ${JSON.stringify(workflowPath)} is not a workflow file under the ${personaName()} state home`);
+  const writerHost = validHost(host === undefined ? (env.AGENTIC_HOST || 'claude') : host);
+  const autopilot = autopilotMode({ env, host: writerHost }).active;
+  // Under an autopilot run, and for a workflow that is no lifecycle, nothing
+  // here applies: the ledger is not read, so no fault of it stops the entry.
+  let ledger = null;
+  if (!autopilot && frontmatter.workflow_type === 'start') {
+    try {
+      ledger = await readReviewLedger(paths, frontmatter.workflow_id);
+    } catch (err) {
+      if (!(err instanceof ReviewScopeError)) throw err;
+      ledger = { unreadable: true };
+    }
+  }
+  const runs = projectRefineRuns(frontmatter[REFINE_RUNS_KEY]);
+  // A follow-up hold a refine run left, not yet taken: the owner routes it
+  // before another critique (an unreadable record is read as one).
+  const capDoc = decodeRefineCap(frontmatter[REFINE_CAP_KEY]);
+  const refineHold = capDoc.state === 'unreadable' ? true : capDoc.state === 'ok' && outstandingHold(capDoc.doc) !== null;
+  return {
+    workflow_type: frontmatter.workflow_type ?? null,
+    persona: personaName(),
+    verb: frontmatter.verb ?? null,
+    phase: frontmatter.current_phase ?? null,
+    ...lifecycleCritiqueStage({
+      frontmatter,
+      body,
+      persona: personaName(),
+      autopilot,
+      refineHold,
+      // An unreadable record is no run it can show closed: never entered over.
+      refineOpen: runs.state !== 'ok' && runs.state !== 'absent' ? true : runs.open_run !== null,
+      reentryPhase: holdLeavePhase('critique'),
+      ledger,
+    }),
+  };
+}
+
 /** Read-only: what the review ledger says, or `{ ledger: false }`. */
 export async function readReviewStatus({ workflowPath }) {
   const { frontmatter, paths, entries } = await reviewContext(workflowPath, 'review-status');
@@ -15928,6 +15977,13 @@ function cliPrintHelp() {
       '  refine-classification-check --classification-file <path>',
       '    Read-only: check a pass\'s classification as judge reads it, and print its sha256.',
       '',
+      '  lifecycle-critique-status --workflow-path <path> [--host <host>]',
+      '    Read-only (ADR-0073 Decision 6, S12). Where the critique phase of a',
+      '    start lifecycle stands, as JSON {stage, critique_phase, entries, ledger,',
+      '    generation, ...}: stage enter, scope, review, reconcile or closed, or',
+      '    not-lifecycle, autopilot, ended, owner-gate, refine-hold, refine-open,',
+      '    other-critique.',
+      '',
       '  review-status --workflow-path <path>',
       '    Read-only (C120). The review ledger as JSON {ledger, carry, recurring,',
       '    left_open, findings, ...}, or {ledger: false}.',
@@ -17041,6 +17097,13 @@ async function cliRun(subcommand, flags) {
         });
         process.stdout.write(`${JSON.stringify(out)}\n`);
         return out.outcome === 'carried' ? 0 : 2;
+      }
+
+      case 'lifecycle-critique-status': {
+        cliRequire(flags, ['workflow-path']);
+        const status = await readLifecycleCritique({ workflowPath: flags['workflow-path'], ...(flags.host === undefined ? {} : { host: flags.host }) });
+        process.stdout.write(`${JSON.stringify(status, null, 2)}\n`);
+        return 0;
       }
 
       case 'review-status': {
