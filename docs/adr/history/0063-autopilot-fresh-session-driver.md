@@ -2390,3 +2390,20 @@ heading after the critique cap's section, each section reconciled once. A
 record either reader cannot read, an engineer too old to know the command
 included, refuses `--execute` before any write; a body that does not carry
 either recorded list gets no merge command.
+
+## Amendment 2026-12-20 — the lifecycle critique phase is recorded (ADR-0073)
+
+**Why.** The Known limits paragraph said a `/<persona>:start` lifecycle ran
+critique and refine as skills, never through the command blocks that open
+and close the review ledger, so its critique stayed full, and so did every
+critique on Codex. ADR-0073's S12 wires the lifecycle's critique phase that
+feeds its refine phase to the ledger on both hosts, through a lifecycle
+critique reference (ADR-0073 Decision 6, amendment of 2026-12-20).
+
+**What changed.** The sentence now states what still holds: the engineer's
+Phase 3 plan-verify critique records no critique in the ledger, nor does the
+standalone critique skill on Codex, whose critique stays full. The rest of
+the paragraph (a verb's last write is terminal interactively; the commit does
+not check the tree the last critique reviewed) is unchanged. Autopilot's
+critique convergence is unchanged: under an autopilot run the lifecycle
+critique reference applies nothing.

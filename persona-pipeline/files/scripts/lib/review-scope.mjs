@@ -658,6 +658,125 @@ export function unrecordedCritique(ledger, entries, pending) {
   return last !== undefined && entries > last.critique_entries + pending;
 }
 
+// ---------------------------------------------------------------------------
+// The critique phase of a /<persona>:start lifecycle (ADR-0073 Decision 6,
+// amendment of 2026-12-20, S12)
+
+// The heading the lifecycle critique's last write notes (its phase note): the
+// critique run the marker before it began is over.
+export const LIFECYCLE_CRITIQUE_CLOSED = '### Lifecycle critique closed';
+// The critique phase a lifecycle enters, by persona. A follow-up hold left to
+// critique puts the lifecycle back at its last declared critique phase, and a
+// persona that declares none (designer, founder) at its first phase, with the
+// verb critique (state.mjs holdLeavePhase): that position is the critique
+// phase too, re-entered.
+export const LIFECYCLE_CRITIQUE_PHASES = Object.freeze({ engineer: 'phase-5-review', designer: 'phase-3-critique', founder: 'phase-3-critique' });
+// What the entry write records beside the phase: the engineer's Phase 5 keeps
+// parallel-review in its metadata (the review scope is the default profile's).
+// The lifecycle's commit phase (state.mjs beginCommit).
+const LIFECYCLE_COMMIT_PHASE = 'phase-7-commit';
+export const LIFECYCLE_CRITIQUE_PROFILES = Object.freeze({ engineer: 'parallel-review' });
+// A note after which an earlier critique's marker no longer marks a critique
+// in progress: its own close, a refine run's or pass's note, the owner's leave
+// of a follow-up hold to critique (state.mjs writeRefineHold).
+const PAST_CRITIQUE_RE = /^### (?:Lifecycle critique closed$|Refine run |Refine pass |Owner decision: leave the refine-cap hold \(rc-[^)]*\) to critique at )/;
+export const LIFECYCLE_CRITIQUE_STAGES = Object.freeze([
+  'not-lifecycle', 'autopilot', 'ended', 'owner-gate', 'refine-hold', 'refine-open', 'other-critique', 'enter', 'scope', 'review', 'reconcile', 'closed',
+]);
+
+/**
+ * Where the critique phase of a /<persona>:start lifecycle stands, from the
+ * workflow file and its review ledger alone (pure): the stage the reference's
+ * next block is for, and what it reads.
+ *
+ * - `enter`: no critique run of the phase is in progress, and the lifecycle
+ *   is arriving at the phase (from an earlier one, the commit phase included,
+ *   when a commit that stopped sends the change back) or is back at it: the next
+ *   step is `critique` (an owner's decision), or a refine note or a follow-up
+ *   hold left to critique follows the last critique's close (a resume clears
+ *   the next step, never a note). The entry write comes next, the one
+ *   critique-run marker.
+ * - `scope`: the entry is noted, and the ledger holds no generation of this
+ *   critique run (none yet, one abandoned, or no ledger: a critique the ledger
+ *   does not record runs to its note from here).
+ * - `review`: the generation of this run is open: the review, then its close.
+ * - `reconcile`: the generation of this run is closed: the reconcile bound to
+ *   it, then the phase note.
+ * - `closed`: the phase note follows the run's marker, and nothing since
+ *   moved the lifecycle on: the critique is over, and the lifecycle goes on
+ *   from it. An entry made here is a new critique, never this one again.
+ * - Never a write here: `not-lifecycle`, `autopilot`, `ended`, `owner-gate`
+ *   (the pending gate is answered first), `refine-hold` (a refine run's
+ *   follow-up hold the owner has not taken: the owner routes it first),
+ *   `refine-open` (a refine run is open, and only its cap gate routes it) and
+ *   `other-critique` (a critique at a phase that does not feed the refine
+ *   phase, the engineer's Phase 3 plan-verify: never entered over).
+ *
+ * `decided_since`: an owner's gate was resolved after the critique's note. A
+ * resume clears the next step that decision recorded, so at `closed` the
+ * decision's own note says whether the critique runs again.
+ *
+ * `ledger` is the ledger read from disk, `null` for none, or `{ unreadable:
+ * true }`.
+ */
+export function lifecycleCritiqueStage({ frontmatter, body, persona, autopilot = false, refineOpen = false, refineHold = false, reentryPhase = null, ledger = null }) {
+  const f = frontmatter ?? {};
+  const phase = LIFECYCLE_CRITIQUE_PHASES[persona] ?? null;
+  const positions = [...new Set([phase, reentryPhase].filter((p) => typeof p === 'string' && p !== ''))];
+  const atCritique = f.verb === 'critique' && positions.includes(f.current_phase);
+  const lines = String(body ?? '').split('\n').map((l) => l.replace(/\r$/, ''));
+  let marker = -1;
+  let past = -1;
+  let closed = -1;
+  let resolved = -1;
+  lines.forEach((line, i) => {
+    if (line === CRITIQUE_RUN_MARKER || (CRITIQUE_RESUME_RE.test(line) && lines[i - 1] !== CRITIQUE_RUN_MARKER)) marker = i;
+    if (PAST_CRITIQUE_RE.test(line)) past = i;
+    if (line === LIFECYCLE_CRITIQUE_CLOSED) closed = i;
+    if (line.startsWith('### Owner gate resolved: ')) resolved = i;
+  });
+  const entries = critiqueEntries(body);
+  const open = atCritique && marker > past;
+  const nextCritique = f.next_step_kind === 'verb' && f.next_step_verb === 'critique';
+  const last = ledger !== null && !ledger.unreadable ? ledger.generations.at(-1) ?? null : null;
+  const thisRun = open && last !== null && last.critique_entries === entries ? last : null;
+  let stage;
+  if (f.workflow_type !== 'start') stage = 'not-lifecycle';
+  else if (autopilot) stage = 'autopilot';
+  else if (f.terminal_marker === true) stage = 'ended';
+  else if (typeof f.awaiting_owner_gate === 'string' && f.awaiting_owner_gate !== '') stage = 'owner-gate';
+  else if (refineHold) stage = 'refine-hold';
+  else if (refineOpen) stage = 'refine-open';
+  // The commit phase keeps the verb the lifecycle last ran (state.mjs
+  // beginCommit moves only the phase): a commit that stopped after a critique
+  // is no other critique, and sends the change back to this one.
+  else if (!atCritique) stage = f.verb === 'critique' && f.current_phase !== LIFECYCLE_COMMIT_PHASE ? 'other-critique' : 'enter';
+  else if (!open) stage = !nextCritique && closed > marker && closed === past ? 'closed' : 'enter';
+  else if (thisRun === null || thisRun.state === 'abandoned') stage = 'scope';
+  else stage = thisRun.state === 'open' ? 'review' : 'reconcile';
+  return {
+    stage,
+    critique_phase: phase,
+    profile: LIFECYCLE_CRITIQUE_PROFILES[persona] ?? null,
+    positions,
+    at_critique: atCritique,
+    in_progress: open,
+    closed_note: closed > marker && marker >= 0,
+    decided_since: closed >= 0 && resolved > closed,
+    entries,
+    next_step: [f.next_step_kind, f.next_step_verb].filter(Boolean).join(' '),
+    owner_gate: f.awaiting_owner_gate ?? null,
+    ledger: ledger === null ? null : ledger.unreadable ? { unreadable: true } : {
+      id: ledger.ledger_id,
+      generations: ledger.generations.length,
+      last: last === null ? null : { id: last.id, state: last.state, mode: last.mode, critique_entries: last.critique_entries },
+    },
+    // The generation of this critique run, the one its close and reconcile
+    // name: null when the ledger holds none.
+    generation: thisRun === null || thisRun.state === 'abandoned' ? null : thisRun.id,
+  };
+}
+
 /** A ledger read from disk, checked for the shape this module writes. */
 export function validateLedger(ledger, workflowId) {
   const bad = (why) => new ReviewScopeError(`the review ledger of ${workflowId} is not usable (${why})`);

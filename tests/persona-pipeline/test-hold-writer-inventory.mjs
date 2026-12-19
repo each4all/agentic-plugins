@@ -513,6 +513,9 @@ const READER_SUBCOMMANDS = [
   'consensus-proposal', 'autopilot-preflight', 'critique-cap-check', 'critique-outcome-check', 'critique-outcome', 'verify-request-check', 'next-step-detail-check', 'verify-results', 'verify-capability', 'hold-capability', 'content-digest',
   'diagnose-redundancy', 'check-clean-baseline', 'state-root', 'shared-creation', 'review-attempts', 'review-gate', 'review-compare-landed',
   'refine-run-status', 'refine-cap-status', 'refine-classification-check',
+  // ADR-0073 Decision 6 (amendment of 2026-12-20) — where a lifecycle's
+  // critique phase stands; reads, and writes nothing.
+  'lifecycle-critique-status',
   // ADR-0073 Decision 5 — the known-limits record and section, and the K-3
   // evidence: each reads, and writes nothing.
   'known-limits-read', 'known-limits-evidence',

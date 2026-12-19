@@ -900,13 +900,42 @@ The lifecycle's refine phase reaches the batch confirmation, the budget and
 the ledger carry through the bounded refine reference (Decision 1 item 6), in
 its lifecycle mode; each persona's start text points there, and the refine
 phase reads the review ledger's carry (`known-limits-reconcile`,
-`review-status`) on both hosts as a standalone refine on Codex does. A
-lifecycle whose critique phase opened no review ledger has none to carry:
-its document findings cannot be deferred to Known limits there, so exit (b)
-is not open to them, until the lifecycle's critique phase opens and closes
-the ledger as the critique command does (a known limit of this wiring, to be
-closed by a later slice). *Amended 2026-12-19 (S11):
+`review-status`) on both hosts as a standalone refine on Codex does. *Amended 2026-12-19 (S11):
 [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-19--the-refine-phase-of-a-start-lifecycle-s11).*
+
+The lifecycle's critique phase that feeds its refine phase (the engineer's
+Phase 5, the designer's and founder's Phase 3) opens and closes the review
+ledger as the critique command does, on both hosts, through a lifecycle
+critique reference each persona's six start surfaces point to: its entry
+notes the critique run's one marker, `critique-scope` opens the generation
+(with the default profile's scope; the engineer's `parallel-review` stays in
+the workflow's metadata), every reviewer gets the Known limits list,
+`critique-close` records the synthesis, and one block then runs
+`known-limits-reconcile` bound to that close, settles the phase's review
+attempt and writes the phase's note, which names no verb, so a critique notes
+one marker. A refused close records nothing and the lifecycle does not go on;
+a reconcile that fails after a close stops the lifecycle, and its rerun
+retries against the same ledger and generation. A `conflict` verdict ends on
+its gate before the refine phase, which reads the carry. A read-only
+`state.mjs lifecycle-critique-status` tells each step's stage, so a re-entry
+(a follow-up hold or an owner's decision left to critique, a resume) is told
+from a critique in progress, on both hosts, with the phase representation
+kept (a designer or founder hold to critique still writes
+`phase-1-discover`). A deliverable that is no document in the checkout (a
+draft kept only in the conversation, or saved outside the checkout) stays
+`recorded: false`: its findings cannot be deferred to Known limits there, so
+exit (b) is not open to them (a known limit); a designer or founder saves the
+draft to its output location before the scope when that location is in the
+checkout and the privacy gate lets the deliverable travel as it is (a peer
+reads the checkout). The reference launches the review's peer with a block
+of its own. The finishing block keeps the run its settle accepted, refuses a
+conflict the run's record does not hold or a recorded conflict under another
+verdict, a review run of the phase still pending, and an unbound
+finish over a ledger the critique did not record. A commit that stopped after
+the critique reads as a return to it. The engineer's Phase 3 plan-verify critique opens no ledger (a
+known limit). Under autopilot the critique phase runs as before. *Amended
+2026-12-20 (S12):
+[history](history/0073-bounded-interactive-refine.md#amendment-2026-12-20--the-critique-phase-of-a-start-lifecycle-s12).*
 
 ### 7. Durability and rollout
 

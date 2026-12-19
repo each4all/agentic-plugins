@@ -17,6 +17,15 @@ and turns the marker off in the same write. Without a commit surface, a verb
 whose finish-verb selected the commit (the owner's publish) or done reads as
 the lifecycle's end, and is refused the same way (a known limit).
 
+A lifecycle resumed at the critique phase that feeds its refine phase (its
+`verb` is `critique` at that phase, or, for a lifecycle whose follow-up hold
+was left to critique, at the phase the hold wrote; outside an autopilot run;
+never the engineer's Phase 3 plan-verify) goes on through the position block of
+`core/skills/_shared/references/lifecycle-critique.md`, before any review: it
+tells a critique in progress (its review scope open, its close or its finish
+left to do) from one to enter anew, so a resume notes no second marker for
+one critique (ADR-0073 Decision 6).
+
 A lifecycle resumed at its refine phase (its `verb` is `refine`) goes on through
 the position block of `core/skills/_shared/references/bounded-refine.md`,
 before any edit: it finds the open refine run, and a batch left pending is

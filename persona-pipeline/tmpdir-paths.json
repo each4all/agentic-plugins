@@ -1238,6 +1238,62 @@
     },
     {
       "templates": [
+        "regions/lifecycle-critique.md"
+      ],
+      "blocks": {
+        "close": "state\\.mjs\" critique-close \\\\$",
+        "finish": "--phase-label 'Lifecycle critique closed' --phase-note-file "
+      },
+      "directories": [
+        {
+          "variable": "TEXT_DIR",
+          "made": "step",
+          "consumers": [
+            "finish"
+          ],
+          "release": {
+            "block": "finish",
+            "at": "end"
+          },
+          "paths": {
+            "the attempt is settled and the note written, or the note was there": "release: the note holds the synthesis",
+            "the reconcile, the settle or a check refuses": "keep: the rerun reads summary.txt and note.md"
+          }
+        },
+        {
+          "variable": "DISPATCH_TEXT_DIR",
+          "made": "elsewhere",
+          "consumers": [
+            "finish"
+          ],
+          "release": {
+            "block": "finish",
+            "at": "end"
+          },
+          "paths": {
+            "the attempt is settled and the note written, or the note was there": "release: the settle is the result's last reader",
+            "the block stops before its end": "keep: the rerun reads prompt.xml.run.json there"
+          }
+        },
+        {
+          "variable": "TEXT_DIR",
+          "made": "elsewhere",
+          "consumers": [
+            "close"
+          ],
+          "release": {
+            "block": "close",
+            "at": "end"
+          },
+          "paths": {
+            "the close recorded the findings": "release",
+            "the close refuses": "keep: the rerun reads findings.json"
+          }
+        }
+      ]
+    },
+    {
+      "templates": [
         "regions/routing-owner-gates.md"
       ],
       "blocks": {
