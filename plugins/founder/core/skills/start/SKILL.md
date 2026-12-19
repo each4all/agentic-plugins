@@ -218,8 +218,10 @@ it for the retry. A phase that dispatches more than one ensemble runs it once
 per attempt. The refine phase releases none here: run interactively, its
 passes settle and release their directories in
 `../_shared/references/bounded-refine.md`, and under an autopilot run its pass
-settle releases each earlier pass's directory, so here its last pass only
-(ADR-0059 Decision 10):
+settle releases each earlier pass's directory, so here its last pass only.
+Nor does the critique phase that feeds it, run interactively: its attempt
+settles and its directories are released in
+`../_shared/references/lifecycle-critique.md` (ADR-0059 Decision 10):
 
 ```bash
 # The dispatch directory of the ensemble attempt whose settle succeeded.
@@ -279,7 +281,11 @@ fi
 
 Each phase's
 ensemble attempt is settled from its run ledger (`peer-runner.mjs settle`) before the next phase,
-a repeated phase under a new run id. The refine phase settles nothing here.
+a repeated phase under a new run id. The critique phase that feeds the
+refine phase, run interactively, settles its attempt in
+`../_shared/references/lifecycle-critique.md`, after its review ledger's
+close and the reconcile bound to it, and before its phase note: not here.
+The refine phase settles nothing here.
 Run interactively it is a bounded, recorded refine run (ADR-0073): every pass,
 the last included, settles in `../_shared/references/bounded-refine.md` (its
 mode `lifecycle`), which also confirms each pass's batch once and records the
@@ -400,6 +406,29 @@ multi-perspective business review of the plan across market-attractiveness,
 unit-economics, willingness-to-pay, competitive-intensity, the regulatory +
 safety gates, execution, and evidence quality. An unmitigated veto gate is
 CRITICAL. The opposite-host Review ensemble runs in parallel.
+
+<!-- pipeline:begin start-critique-phase -->
+**The critique phase is recorded in the review ledger (ADR-0073 Decision 6).**
+Run interactively, on either host, the critique phase that feeds the refine
+phase follows `../_shared/references/lifecycle-critique.md` from its position block, which prints the
+stage the next step is for. Its entry notes the critique run's one marker;
+`critique-scope` then opens the review ledger's generation for a document in
+the checkout (with the default profile's scope, whatever profile the
+reviewers use), every reviewer, local and peer, gets the deliverable's Known
+limits list, and `critique-close` records the synthesis. One finishing block
+reconciles the document's Known limits section bound to that close, settles
+the phase's review attempt and writes the phase's note, which names no verb,
+so the critique notes no second marker. A close that refuses records nothing,
+and the lifecycle does not go on; a reconcile that fails stops it until a
+rerun, against the same ledger and generation, succeeds. A `conflict` verdict
+then ends on its gate before anything else; otherwise the refine phase reads
+the ledger's carry. This phase's attempt settles there, never at the phase's
+boundary. A lifecycle that comes back to the critique (a follow-up hold or an
+owner's decision left to it, or a resume) goes on through the same position
+block, which tells a critique in progress from a new one. A deliverable that
+is no document in the checkout records nothing (`recorded: false`), and its
+critique runs as it always has.
+<!-- pipeline:end start-critique-phase -->
 
 ### Phase 4 — Refine to convergence
 
