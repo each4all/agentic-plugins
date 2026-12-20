@@ -163,6 +163,14 @@ above found.
 Empty `$ACTIVE` → bootstrap with verb=decide (single-mode — no `--profile`):
 
 <!-- pipeline:begin decide-bootstrap -->
+A step entered as a continued one (a `CONTINUE_DIR` the last step's block
+printed) never bootstraps: its claim and basis are on the workflow the check
+read, which this branch no longer has active (the checkout moved, or the
+workflow was archived since). End its claim first, stopped: `state.mjs
+continue-step --op release --continue-dir <that directory> --repo-root <the
+checkout> --host <this host> --outcome stopped`. Then stop, report that, and
+leave the next command to the owner, who types it with `CONTINUE_DIR` empty.
+
 The request reaches `state.mjs` as a file, never in the block: in shell
 source a quote, `$`, backtick or line break of it would be read as code
 (ADR-0059, amendment of 2026-10-10). Before the block:
@@ -349,7 +357,22 @@ fi
 Non-empty `$ACTIVE` → append-on-resume:
 
 <!-- pipeline:begin decide-resume -->
+A step the last step's continue block started in this turn (its line
+`CONTINUE_DIR=<path>`, ADR-0074 Decision 5) is entered with that directory:
+set `CONTINUE_DIR` in the block to it; it stays empty when the owner typed
+this command. A continued step entered without it never takes its basis,
+and the next check stops on the claim it still holds. The block then checks the basis the continue block recorded
+there (this workflow, this host and checkout, the claim it took still held)
+and passes it to the append, its first write, which refuses a workflow that
+changed since (exit 11, nothing written) and must report that it compared it;
+any refusal ends the claim `stopped`, and the owner types the command. Keep
+the directory: this step's own continue block, after its last write, ends
+the claim and releases it.
+
 ```bash
+# The directory a continue block printed as CONTINUE_DIR= when it started
+# this step; empty when the owner typed this command.
+CONTINUE_DIR=''
 ROOT_OVERRIDE="$(printenv 'AGENTIC_DESIGNER_ROOT' || true)"
 CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
 [ -n "$CLAUDE_PLUGIN_ROOT" ] || CLAUDE_PLUGIN_ROOT="$(find ~/.claude/plugins/cache/agentic-plugins/'designer' -mindepth 1 -maxdepth 1 -type d 2>/dev/null | grep -E '/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$' | sort -V | tail -1)"
@@ -357,16 +380,128 @@ CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
 # earlier block.
 PERSONA='designer'
 REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
+# W1a (ADR-0074 Decision 4, item 3) — a continued step's claim, taken by the
+# last step's continue block, ends stopped on any failed exit of this block
+# until the entry settles it: refused (and released) by the basis check, or
+# passed to the first write. CLAIM_OPEN names it while it is open; a trap the
+# block sets later calls this one with its status.
+CLAIM_DIR="$CONTINUE_DIR"
+CONTINUE_HOST="${AGENTIC_HOST:-claude}"
+CLAIM_OPEN="$CLAIM_DIR"
+case "$CLAIM_OPEN" in '<'*) CLAIM_OPEN='' ;; esac
+continue_entry_failed() {
+  ENTRY_RC=$1
+  if [ "$ENTRY_RC" -ne 0 ] && [ -n "${CLAIM_OPEN:-}" ]; then
+    CLAIM_OPEN=''
+    RELEASE_OUTCOME=stopped
+    # W1a (ADR-0074 Decision 4, item 3): end the claim of the continued step
+    # whose directory CLAIM_DIR names (its basis.json), RELEASE_OUTCOME done
+    # after the step's last write, stopped on a failure after the take. Cleanup
+    # only: its answer goes to standard error, never the block's status. The
+    # host is CONTINUE_HOST, the host the step ran on. A claim
+    # an archive already ended, or one no longer held, is reported, not an error.
+    if [ -n "${CLAIM_DIR:-}" ]; then
+      if node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" continue-step --op release --continue-dir "$CLAIM_DIR" \
+        --repo-root "$REPO_ROOT" --host "$CONTINUE_HOST" --outcome "$RELEASE_OUTCOME" >&2; then
+        :
+      else
+        echo "continue: the claim in $CLAIM_DIR was not released ($RELEASE_OUTCOME); the next check reads it" >&2
+      fi
+    fi
+  fi
+  return "$ENTRY_RC"
+}
+trap 'continue_entry_failed $?' EXIT
 ACTIVE="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
 [ -n "$ACTIVE" ] || { echo "✗ No active ${PERSONA} workflow on this branch." >&2; exit 1; }
 VERB='decide'
-node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
+# W1a (ADR-0074 Decision 5, item 2) — a continued step's entry: its basis
+# checked, and passed to the append below, its first write.
+CONTINUE_TRANSITION="verb:$VERB"
+# W1a (ADR-0074 Decision 5, item 2): a continued step's entry. With CLAIM_DIR
+# set (the directory the last step's continue block printed), its basis.json
+# is checked against this workflow, host, checkout and step (the transition
+# CONTINUE_TRANSITION names) and the claim this session holds, and
+# the first write's --expect-revision and --expect-digest become the
+# positional parameters ("$@"); a basis refused stops the block with nothing
+# written and the claim released stopped. With CLAIM_DIR empty, "$@" is empty.
+# The block sets CONTINUE_HOST and CONTINUE_TRANSITION before it, and
+# CLAIM_OPEN, which a refusal here empties: it released the claim, or cannot.
+set --
+if [ -n "${CLAIM_DIR:-}" ]; then
+  case "$CLAIM_DIR" in
+    '<'*) echo "✗ CONTINUE_DIR is not filled in (empty when you typed this command); nothing was written." >&2; exit 1 ;;
+  esac
+  if ! grep -q -F -e "'continue-step'" "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" 2>/dev/null; then
+    CLAIM_OPEN=''
+    echo "✗ No continue-step in the installed state.mjs (an older release); nothing was written. Type the command yourself, with CONTINUE_DIR empty." >&2
+    exit 1
+  fi
+  BASIS_LINE="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" continue-step --op basis --continue-dir "$CLAIM_DIR" \
+    --workflow-path "$ACTIVE" --repo-root "$REPO_ROOT" --host "$CONTINUE_HOST" \
+    --transition "$CONTINUE_TRANSITION")" && BASIS_RC=0 || BASIS_RC=$?
+  if [ "$BASIS_RC" -ne 0 ]; then
+    CLAIM_OPEN=''
+    if node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" continue-step --op release --continue-dir "$CLAIM_DIR" \
+      --repo-root "$REPO_ROOT" --host "$CONTINUE_HOST" --outcome stopped >&2; then
+      :
+    else
+      echo "continue: the claim in $CLAIM_DIR was not released (stopped); the next check reads it" >&2
+    fi
+    exit 1
+  fi
+  set -- --expect-revision "${BASIS_LINE%% *}" --expect-digest "${BASIS_LINE#* }"
+fi
+APPEND_OUT="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
   --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" --verb 'decide' \
   --phase-label "Phase 0: Resume into ${VERB}" \
   --phase-note "Resumed from prior verb." \
   --current-phase phase-0-resume \
   --clear-next-step true \
-  --next-action "Run ${VERB} skill" --event resumed || exit $?
+  --next-action "Run ${VERB} skill" --event resumed "$@")" && APPEND_RC=0 || APPEND_RC=$?
+[ -z "$APPEND_OUT" ] || printf '%s\n' "$APPEND_OUT"
+if [ "$APPEND_RC" -ne 0 ]; then
+  CLAIM_OPEN=''
+  RELEASE_OUTCOME=stopped
+  # W1a (ADR-0074 Decision 4, item 3): end the claim of the continued step
+  # whose directory CLAIM_DIR names (its basis.json), RELEASE_OUTCOME done
+  # after the step's last write, stopped on a failure after the take. Cleanup
+  # only: its answer goes to standard error, never the block's status. The
+  # host is CONTINUE_HOST, the host the step ran on. A claim
+  # an archive already ended, or one no longer held, is reported, not an error.
+  if [ -n "${CLAIM_DIR:-}" ]; then
+    if node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" continue-step --op release --continue-dir "$CLAIM_DIR" \
+      --repo-root "$REPO_ROOT" --host "$CONTINUE_HOST" --outcome "$RELEASE_OUTCOME" >&2; then
+      :
+    else
+      echo "continue: the claim in $CLAIM_DIR was not released ($RELEASE_OUTCOME); the next check reads it" >&2
+    fi
+  fi
+  exit "$APPEND_RC"
+fi
+if [ -n "$CLAIM_DIR" ] && ! printf '%s' "$APPEND_OUT" | grep -q -F -e '"basis_checked":true'; then
+  echo "✗ The append did not report that it compared the continued step's basis (basis_checked); type the command yourself." >&2
+  CLAIM_OPEN=''
+  RELEASE_OUTCOME=stopped
+  # W1a (ADR-0074 Decision 4, item 3): end the claim of the continued step
+  # whose directory CLAIM_DIR names (its basis.json), RELEASE_OUTCOME done
+  # after the step's last write, stopped on a failure after the take. Cleanup
+  # only: its answer goes to standard error, never the block's status. The
+  # host is CONTINUE_HOST, the host the step ran on. A claim
+  # an archive already ended, or one no longer held, is reported, not an error.
+  if [ -n "${CLAIM_DIR:-}" ]; then
+    if node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" continue-step --op release --continue-dir "$CLAIM_DIR" \
+      --repo-root "$REPO_ROOT" --host "$CONTINUE_HOST" --outcome "$RELEASE_OUTCOME" >&2; then
+      :
+    else
+      echo "continue: the claim in $CLAIM_DIR was not released ($RELEASE_OUTCOME); the next check reads it" >&2
+    fi
+  fi
+  exit 1
+fi
+# The first write passed the basis: the step holds the claim now, and its own
+# continue block ends it after its last write.
+CLAIM_OPEN=''
 ```
 <!-- pipeline:end decide-resume -->
 
@@ -776,6 +911,26 @@ conflict (the recorded verdict and `VERDICT` disagree, a conflict gate is
 pending, or an earlier conflict of this phase has no ruling), its message says
 what to set, and the reference's § A conflict says why.
 
+In a critique with interactive continuation on (`interactive_continue`
+`local` or `land`; not under an autopilot run), the settle counts the round
+in the workflow's interactive critique count, and the block then judges it
+at the interactive cap with `state.mjs critique-cap-dispose` (ADR-0074
+Decision 4, item 1), after the settle and before the phase note, on the
+findings file `critique-findings.json` in the text directory (the shape
+above; for a document, none: the review ledger generation `critique-close`
+closed, which at the cap has already deferred every open MAJOR it may, the
+round taken as counted). Below the cap it goes on.
+At the cap, with no CRITICAL, recurring, peer-contested or veto finding
+open, the open MAJOR findings are recorded as known limits (each `deferred`
+with its `limit` in the file) and it goes on; with one of them open it sets
+the owner gate `critique-cap`, and the last write records that gate. An open
+MAJOR not deferred at the cap, or findings it cannot judge, stop the block
+with the settle its only write: defer them, or set `OWNER_GATE` to
+`critique-cap` with the findings under `### Critique cap reached` in the
+note, and run it again (the same text directory while the findings file
+there is unchanged, else a fresh one). With continuation off it writes
+nothing.
+
 An owner gate named in `OWNER_GATE`, where the block has one, beside `VERDICT`
 `conflict` stops the block before any write: the conflict ends on its own
 gate. A conflict records no next step's
@@ -812,6 +967,9 @@ CONFIDENCE='<HIGH|MEDIUM|LOW>'
 NO_RUN_REASON=''
 # The ensemble type the dispatch ran with, or would have (its ENSEMBLE_TYPE).
 ATTEMPT_TYPE='brainstorm'
+# No owner gate is named in this block: only the interactive cap's dispose
+# below sets one, never a value the shell inherited.
+OWNER_GATE=''
 ROOT_OVERRIDE="$(printenv 'AGENTIC_DESIGNER_ROOT' || true)"
 CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
 [ -n "$CLAUDE_PLUGIN_ROOT" ] || CLAUDE_PLUGIN_ROOT="$(find ~/.claude/plugins/cache/agentic-plugins/'designer' -mindepth 1 -maxdepth 1 -type d 2>/dev/null | grep -E '/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$' | sort -V | tail -1)"
@@ -1013,6 +1171,52 @@ elif [ "$VERDICT" = conflict ]; then
   exit 1
 fi
 
+# ADR-0074 Decision 4, item 1 (W1a) — interactively, ADR-0072 Decision 2 at
+# the interactive critique cap: after the settle that counted the round,
+# critique-cap-dispose judges the attempt it closed (the run, or the no-run
+# attempt by its key and type) on the findings file, or with none on the
+# review ledger generation the critique closed. off, below-cap and deferred go
+# on; gate set critique-cap, so the last write is the owner-decision form; a
+# refusal (an open MAJOR at the cap, findings it cannot judge) stops the block
+# before the phase note. Not under an autopilot run, whose cap decides there,
+# nor after a conflict or with an owner gate the step already ends on.
+if [ 'decide' = critique ] && [ -z "${OWNER_GATE:-}" ] && [ "$RECORDED" != conflict ] \
+  && grep -q -e "'attempt-type' in flags" "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" 2>/dev/null; then
+  DISPOSE_FINDINGS=''
+  if [ -e "$TEXT_DIR/critique-findings.json" ] || [ -L "$TEXT_DIR/critique-findings.json" ]; then
+    DISPOSE_FINDINGS="$TEXT_DIR/critique-findings.json"
+  fi
+  if [ -n "$RUN_ID" ]; then
+    set -- --settled-run-id "$RUN_ID"
+  else
+    set -- --attempt-key "$TEXT_DIR" --attempt-type "$ATTEMPT_TYPE"
+  fi
+  DISPOSED="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" critique-cap-dispose \
+    --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" --repo-root "$REPO_ROOT" \
+    --findings-file "$DISPOSE_FINDINGS" "$@")" \
+    || { echo "✗ The settle is recorded, but the critique's interactive cap refused this round, for the reason above; the phase note and the last write were not recorded. At the cap, defer every open MAJOR as a known limit (state deferred with its limit in critique-findings.json, and under ### Known limits (deferred) in note.md; for a document, the review ledger's close defers them), or, when a CRITICAL, recurring, peer-contested or veto finding is open, set OWNER_GATE to critique-cap with the open findings under ### Critique cap reached in note.md. Then run this block again: its settle records nothing more for the run. Use the same TEXT_DIR when critique-findings.json there is unchanged, else a fresh one." >&2; exit 1; }
+  DISPOSITION="$(node -e 'let r;try{r=JSON.parse(process.argv[1])}catch{process.exit(1)}if(!r||typeof r.disposition!=="string"||!/^(off|below-cap|deferred|gate|conflict)$/.test(r.disposition))process.exit(1);process.stdout.write(r.disposition)' "$DISPOSED")" \
+    || { echo "✗ critique-cap-dispose printed no disposition it names; the phase note and the last write were not recorded. Run this block again." >&2; exit 1; }
+  # A gate this attempt set that the owner has since cleared (a rerun after
+  # the owner decided): the owner's decision stands, its next step with it,
+  # so the block writes nothing more (critique of W1a: the verb form below
+  # would put refine over the owner's commit or done).
+  GATE_RESOLVED="$(node -e 'let r;try{r=JSON.parse(process.argv[1])}catch{process.exit(1)}process.stdout.write(r&&r.resolved===true?"yes":"no")' "$DISPOSED")" \
+    || { echo "✗ critique-cap-dispose printed no disposition it names; the phase note and the last write were not recorded. Run this block again." >&2; exit 1; }
+  if [ "$DISPOSITION" = gate ] && [ "$GATE_RESOLVED" = yes ]; then
+    # A rerun's stop: its directories are kept, the owner's to list and
+    # remove (tmpdir-list).
+    echo "critique cap: the owner already resolved this attempt's gate critique-cap; the owner's decision and next step stand, and this block writes nothing more (its directories are kept)." >&2
+    exit 0
+  elif [ "$DISPOSITION" = gate ]; then
+    # The gate stands (the dispose wrote it, with its note): the last write
+    # records it with the next step owner-decision.
+    echo "critique cap: the interactive cap is reached with a finding that is never deferred open; the owner gate critique-cap is set, and the owner decides (grant rounds, or accept the findings as known limits)." >&2
+    OWNER_GATE=critique-cap
+    OWNER_GATE_ANCHOR=critique-cap
+  fi
+fi
+
 node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
   --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
   --phase-label 'Phase 1: Decide (synthesized)' \
@@ -1027,6 +1231,22 @@ set --
 [ -z "$DETAIL_SHA" ] || set -- --next-step-detail-file "$DETAIL_FILE" --next-step-detail-sha256 "$DETAIL_SHA"
 
 if [ "$RECORDED" != conflict ]; then
+  # W1a — the owner gate critique-cap a critique's cap dispose set (the
+  # consensus finalize's critique-cap-dispose; no other verb sets it): the
+  # owner-decision form records it with the next step, and the workflow stays
+  # open until the owner resolves it.
+  if [ "${OWNER_GATE:-}" = critique-cap ]; then
+    # ARCHIVE TIMING — with an owner gate this write is never terminal, so the
+    # Stop hook, which fires at EVERY turn end on Claude, leaves the workflow
+    # active (it refuses to archive while a gate is pending); the
+    # `--terminal-marker false` escape is not needed. On Codex the Stop hook runs
+    # only once the plugin hooks are trusted (`/hooks`).
+    node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" finish-verb \
+      --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
+      --next-action-file "$TEXT_DIR/next-action.txt" \
+      --next-step-kind owner-decision --next-step-confidence "$CONFIDENCE" \
+      --owner-gate critique-cap --owner-gate-anchor critique-cap || exit $?
+  else
   # ADR-0029 §1 / completion-output contract §2 — next-action.txt, which the
   # append above and this terminal write record, holds the COMPACT form of the
   # proposal above. Step 2 shows the typical-case default; write
@@ -1047,6 +1267,7 @@ if [ "$RECORDED" != conflict ]; then
     --next-action-file "$TEXT_DIR/next-action.txt" \
     --next-step-kind verb --next-step-verb 'compose' \
     --next-step-confidence "$CONFIDENCE" "$@" || exit $?
+  fi
 else
   # The gate, bound to its run, and the next step owner-decision in one
   # write: the workflow stays open until the owner rules.

@@ -35,7 +35,9 @@
 // spellings of an edge (a verb boundary whose next step is the commit, the
 // commit boundary) meet the same rules.
 
-import { localizeCommand, sessionAdvice } from './session-advice.mjs';
+import { isAbsolute } from 'node:path';
+
+import { localizeCommand, sessionAdvice, sessionAdviceLines } from './session-advice.mjs';
 
 export const CONTINUE_CHECK_VERSION = 1;
 
@@ -264,14 +266,29 @@ const CONTROL_RE = /[\u0000-\u001f\u007f]/;
  * as `<plugin>:<verb>`, the arguments as data), or null where the transition
  * is no command (a lifecycle phase, the archive, none).
  */
-export function invocationOf({ persona, transition, args = {}, subtask = null }) {
+export function invocationOf({ persona, transition, args = {}, subtask = null, closeResult = null, basis = null, parentWorkflow = null }) {
   if (!isTransition(transition)) throw new ContinueCheckError(`not a transition: ${JSON.stringify(transition)}`);
   const [kind, name] = transition.split(':');
   if (kind === 'verb') return { command: `${persona}:${name}`, args: { ...args } };
   if (kind === 'commit' || kind === 'close') return { command: `${persona}:commit`, args: {} };
-  if (kind === 'done' && typeof subtask === 'string' && subtask !== '') return { command: 'orchestrator:done', args: { subtask, no_commit: true } };
+  if (kind === 'done' && typeof subtask === 'string' && subtask !== '') {
+    // W1a — the macro's done for a no-change close: the close result it
+    // takes the reason from, and the macro's basis its write compares.
+    const out = { subtask, no_commit: true };
+    // The macro by id: a done run while another macro is active names this one.
+    if (typeof parentWorkflow === 'string' && parentWorkflow !== '') out.workflow = parentWorkflow;
+    if (typeof closeResult === 'string' && closeResult !== '') out.close_result = closeResult;
+    if (out.close_result && basis && Number.isSafeInteger(basis.revision) && typeof basis.digest === 'string') {
+      out.expect_revision = basis.revision;
+      out.expect_digest = basis.digest;
+    }
+    return { command: 'orchestrator:done', args: out };
+  }
   return null;
 }
+
+/** The orchestrator's subtask id grammar (agentic-dir.mjs SUBTASK_ID_RE). */
+const DONE_SUBTASK_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 /**
  * The invocation as one line in the host's syntax, or null when it is no
@@ -284,6 +301,10 @@ export function displayCommand(invocation, host) {
   const parts = [`/${invocation.command}`];
   if (typeof a.subtask === 'string') parts.push(a.subtask);
   if (a.no_commit === true) parts.push('--no-commit');
+  if (typeof a.workflow === 'string') parts.push(`--workflow=${a.workflow}`);
+  if (typeof a.close_result === 'string') parts.push(`--close-result=${a.close_result}`);
+  if (Number.isSafeInteger(a.expect_revision)) parts.push(`--expect-revision=${a.expect_revision}`);
+  if (typeof a.expect_digest === 'string') parts.push(`--expect-digest=${a.expect_digest}`);
   if (typeof a.profile === 'string') parts.push(`--profile=${a.profile}`);
   if (typeof a.decision_size === 'string') parts.push(`--size=${a.decision_size}`);
   if (typeof a.target === 'string') parts.push(a.target);
@@ -332,19 +353,26 @@ export function continueCheckAnswer(facts, ctx) {
       : capped && EXPLICIT_JUDGMENTS.has(past[1]?.reason) ? past[1] : null;
   const decision = hit === null ? 'continue' : 'stop';
   const reason = hit === null ? 'admitted' : hit.reason;
-  const invocation = transition === 'none' ? null : invocationOf({ persona: ctx.persona, transition, args: ctx.args ?? {}, subtask: ctx.subtask ?? null });
+  const invocation = transition === 'none' ? null : invocationOf({ persona: ctx.persona, transition, args: ctx.args ?? {}, subtask: ctx.subtask ?? null, closeResult: ctx.closeResult ?? null, basis: { revision: ctx.revision, digest: ctx.digest }, parentWorkflow: ctx.parentWorkflow ?? null });
   const nextCommand = displayCommand(invocation, ctx.host);
   const resumeCommand = resumeCommandOf({ persona: ctx.persona, workflowId: ctx.workflowId, macro: ctx.macro === true, host: ctx.host });
-  const needs = owned === null ? null : NEEDS_CONVERSATION[owned.reason](facts);
+  const hints = ctx.adviceHints ?? null;
+  const needs = owned === null ? (hints?.needsConversation ?? null) : NEEDS_CONVERSATION[owned.reason](facts);
   let advice = null;
   let adviceError = null;
   try {
     advice = sessionAdvice({
       host: ctx.host,
-      checkout: ctx.checkout,
-      command: decision === 'continue' && nextCommand !== null ? nextCommand : resumeCommand,
+      checkout: hints?.checkout ?? ctx.checkout,
+      // W1a — the step's own command wherever no stop about the workflow
+      // stands: on a continue, and at a stop that says only whether a
+      // continuation can run here (the level off, the host, the budget, the
+      // executor, the context), where the owner types that same step, as the
+      // proposal names it today. A stop about the workflow resumes it.
+      command: nextCommand !== null && (decision === 'continue' || advised === null) ? nextCommand : resumeCommand,
       resumes: typeof ctx.workflowId === 'string' && ctx.workflowId !== '' ? ctx.workflowId : null,
       needsConversation: needs,
+      backgroundTask: hints?.backgroundTask ?? null,
       measuredContext: facts?.context ?? null,
       chainContinues: decision === 'continue',
       // A seam the boundary reports (the archive ready) stands only where no
@@ -380,3 +408,176 @@ export function continueCheckAnswer(facts, ctx) {
 
 /** The CLI's exit for an answer: 0 to continue, 2 at a stop. */
 export const continueCheckExit = (answer) => (answer?.decision === 'continue' ? 0 : 2);
+
+// --- what only the session knows (W2, O2 of 2026-12-11; W1a) ----------------
+
+// From --advice-file: a background task the session launched and the step
+// waits on, what the resolution needs from this conversation, and the
+// checkout the step runs in when it is another. The command, what it
+// resumes, a seam, a context reading and chainContinues are the check's,
+// and refused here. Every check's CLI (each persona's, the orchestrator's)
+// takes the same keys and the same refusals.
+export const ADVICE_HINT_KEYS = Object.freeze(['backgroundTask', 'needsConversation', 'checkout']);
+export function checkAdviceHints(hints) {
+  if (hints === null || typeof hints !== 'object' || Array.isArray(hints)) throw new Error('continue-check: the advice file holds a JSON object');
+  for (const k of Object.keys(hints)) {
+    if (!ADVICE_HINT_KEYS.includes(k)) {
+      throw new Error(`continue-check: the advice file may name only ${ADVICE_HINT_KEYS.join(', ')} (got ${JSON.stringify(k)}); the command, what it resumes, a seam and the context are the check's`);
+    }
+  }
+  const out = {};
+  for (const k of ADVICE_HINT_KEYS) {
+    if (!Object.hasOwn(hints, k) || hints[k] === null) continue;
+    const v = hints[k];
+    // eslint-disable-next-line no-control-regex
+    if (typeof v !== 'string' || v.trim() === '' || v.length > 512 || /[\u0000-\u001f\u007f\u2028\u2029]/.test(v)) {
+      throw new Error(`continue-check: ${k} in the advice file is one non-blank line of at most 512 characters`);
+    }
+    if (k === 'checkout' && !isAbsolute(v)) throw new Error('continue-check: checkout in the advice file is an absolute path');
+    out[k] = v;
+  }
+  return out;
+}
+
+// W2 — the answer as a proposal prints it (--format text): its next_command
+// and session fields, aligned as the seven-field template, and the stop with
+// its reason, the owner gate beside it, and why.
+export function continueCheckText(answer) {
+  const pad = (label) => `- ${label}:`.padEnd(25);
+  const lines = [`${pad('next_command')}${answer.resume_command ?? 'none'}`];
+  const a = answer.session_advice;
+  if (a) {
+    lines.push(`${pad('session')}${a.session} — ${a.reason}`, `${' '.repeat(25)}new session: ${a.new_session}`);
+  } else {
+    lines.push(`${pad('session')}none — no advice: ${answer.detail?.advice_error ?? 'the check computed none'}`);
+  }
+  const gate = answer.detail?.gate ? `, owner gate ${answer.detail.gate}` : '';
+  lines.push(`${answer.decision}: ${answer.reason}${gate}${answer.detail?.message ? ` — ${answer.detail.message}` : ''}`);
+  if (answer.detail?.unreadable) lines.push(`unreadable: ${answer.detail.unreadable}`);
+  if (Array.isArray(answer.detail?.archive_blocked)) lines.push(`archive blocked: ${answer.detail.archive_blocked.join(', ')} (the Stop hook's gates)`);
+  return lines.join('\n');
+}
+
+// --- the step an answer leads to (W1a, ADR-0074 Decision 5, items 2 and 3) ---
+//
+// What a runbook does with a persona's answer, as data, so that no runbook
+// dispatches from text: `stop` (show the proposal and end), `dispatch` (run
+// the verb its typed invocation names, with these arguments), `close` (the
+// persona's commit close), `archive` (the persona's checked archive) or
+// `done-parent` (the macro's done for the archived child's subtask). A
+// continue whose invocation cannot be told (no command, or one the display
+// grammar refuses: over 512 characters, a control character) stops before
+// any dispatch: the resume command never stands in for an admitted step.
+
+export const STEP_KINDS = Object.freeze(['stop', 'dispatch', 'close', 'archive', 'done-parent']);
+// The planner's own stops, beside the check's reasons.
+export const STEP_STOPS = Object.freeze(['invocation-unrepresentable', 'transition-unsupported']);
+const ARG_KEYS = Object.freeze(['profile', 'request', 'target', 'decision_size']);
+const HEX64 = /^[0-9a-f]{64}$/;
+const VERB_NAME = /^[a-z][a-z0-9-]{0,62}$/;
+
+const shapeError = (why) => new ContinueCheckError(`continue-step: the answer is not a continue-check answer (${why})`);
+
+/** The answer's shape, checked before anything is planned from it. */
+function checkAnswerShape(answer) {
+  if (answer === null || typeof answer !== 'object' || Array.isArray(answer)) throw shapeError('not an object');
+  if (answer.v !== CONTINUE_CHECK_VERSION) throw shapeError(`version ${JSON.stringify(answer.v)}, not ${CONTINUE_CHECK_VERSION}`);
+  if (!DECISIONS.includes(answer.decision)) throw shapeError(`decision ${JSON.stringify(answer.decision)}`);
+  if (!REASONS.includes(answer.reason)) throw shapeError(`reason ${JSON.stringify(answer.reason)}`);
+  if ((answer.decision === 'continue') !== (answer.reason === 'admitted')) throw shapeError(`decision ${answer.decision} with reason ${answer.reason}`);
+  if (!isTransition(answer.transition)) throw shapeError(`transition ${JSON.stringify(answer.transition)}`);
+  if (!BOUNDARIES.includes(answer.boundary)) throw shapeError(`boundary ${JSON.stringify(answer.boundary)}`);
+}
+
+/**
+ * The step `answer` (a continue-check answer, as printed) leads to, for the
+ * persona `persona`: `{ kind, transition, boundary, reason, ... }`. A stop
+ * carries the check's reason and message; a step that goes on carries the
+ * claim's basis (`claim`: the transition, the revision and digest the check
+ * read) and what it runs. Throws ContinueCheckError on an answer of another
+ * shape, persona or version: a malformed answer is never a stop to show.
+ */
+export function continueStepPlan(answer, { persona }) {
+  checkAnswerShape(answer);
+  const base = { kind: 'stop', transition: answer.transition, boundary: answer.boundary, reason: answer.reason };
+  const stopWith = (reason, message, extra = {}) => ({ ...base, reason, message, ...extra });
+  if (answer.decision === 'stop') {
+    return stopWith(answer.reason, answer.detail?.message ?? null, typeof answer.detail?.gate === 'string' ? { gate: answer.detail.gate } : {});
+  }
+  if (!Number.isSafeInteger(answer.revision) || answer.revision < 0) throw shapeError('a continue with no revision');
+  if (typeof answer.digest !== 'string' || !HEX64.test(answer.digest)) throw shapeError('a continue with no publication digest');
+  const claim = { transition: answer.transition, expect_revision: answer.revision, expect_digest: answer.digest };
+  const go = (kind, extra) => ({ ...base, kind, reason: 'admitted', claim, ...extra });
+  const [tkind, tname] = answer.transition.split(':');
+  const inv = answer.invocation ?? null;
+  const unrepresentable = (why) => stopWith('invocation-unrepresentable', `${why}: the step cannot be run from the answer, and the owner types it`);
+  // The command a step runs is the one its validated invocation renders, on
+  // either host: an answer whose command says something else is not run.
+  const rendersAs = (command) => typeof command === 'string' && ['claude', 'codex'].some((h) => displayCommand(inv, h) === command);
+  if (tkind === 'verb') {
+    if (inv === null || typeof inv !== 'object' || inv.command !== `${persona}:${tname}`) return unrepresentable(`the invocation is not ${persona}:${tname}`);
+    if (!VERB_NAME.test(tname)) return unrepresentable(`the verb ${JSON.stringify(tname)} is not one`);
+    if (typeof answer.next_command !== 'string') return unrepresentable('the invocation does not fit one command line (512 characters, no control character)');
+    const raw = inv.args ?? {};
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return unrepresentable('the invocation\'s arguments are not an object');
+    const args = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (!ARG_KEYS.includes(k)) return unrepresentable(`the invocation's argument ${JSON.stringify(k)} is not one a verb takes`);
+      // eslint-disable-next-line no-control-regex
+      if (typeof v !== 'string' || v.trim() === '' || v.length > 512 || /[\u0000-\u001f\u007f\u2028\u2029]/.test(v)) return unrepresentable(`the invocation's ${k} is not one line`);
+      // Free text joins the command line after the flags: a word of it that
+      // opens with '-' would be read as a flag (--size=minor overriding the
+      // decision size), so such a step is the owner's to type.
+      if (/(^|\s)-/.test(v)) return unrepresentable(`the invocation's ${k} holds a word opening with '-', which the command line would read as a flag`);
+      args[k] = v;
+    }
+    if (!rendersAs(answer.next_command)) return unrepresentable('the answer\'s command is not the one its invocation renders');
+    return go('dispatch', { persona, verb: tname, args, command: answer.next_command });
+  }
+  if (tkind === 'close') {
+    if (inv === null || inv?.command !== `${persona}:commit` || typeof answer.next_command !== 'string') return unrepresentable(`the close's invocation is not ${persona}:commit`);
+    if (!rendersAs(answer.next_command)) return unrepresentable('the answer\'s command is not the one its invocation renders');
+    return go('close', { persona, command: answer.next_command });
+  }
+  if (tkind === 'archive') return go('archive', { persona });
+  if (tkind === 'done') {
+    const subtask = inv?.args?.subtask;
+    if (inv?.command !== 'orchestrator:done' || typeof subtask !== 'string' || subtask === '' || typeof answer.next_command !== 'string') return unrepresentable('the macro\'s done names no subtask');
+    // The command is one line the owner's host parses into words: a subtask
+    // id outside the orchestrator's grammar, or a close-result path with a
+    // blank or a quote, would parse as other arguments (another subtask, or
+    // the basis flags taken into a reason).
+    if (!DONE_SUBTASK_RE.test(subtask)) return unrepresentable(`the macro's subtask id ${JSON.stringify(subtask)} is not one word of the orchestrator's id grammar`);
+    const closeResult = inv.args.close_result;
+    if (typeof closeResult !== 'string' || !/^\/[^\s'"\\`$;&|<>()]*$/.test(closeResult)) return unrepresentable('the close result\'s path is missing, or not one word the command line carries');
+    // The macro's basis rides in the command, and nothing else checks it: a
+    // done without it would write the macro unchecked.
+    if (!Number.isSafeInteger(inv.args.expect_revision) || inv.args.expect_revision < 0 || typeof inv.args.expect_digest !== 'string' || !HEX64.test(inv.args.expect_digest)) return unrepresentable('the macro\'s done carries no basis (its revision and digest)');
+    if (inv.args.no_commit !== true) return unrepresentable('the macro\'s done is not a --no-commit one');
+    if (inv.args.workflow !== undefined && (typeof inv.args.workflow !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(inv.args.workflow))) return unrepresentable('the macro\'s workflow id is not one word');
+    if (!rendersAs(answer.next_command)) return unrepresentable('the answer\'s command is not the one its invocation renders');
+    return go('done-parent', { subtask, command: answer.next_command, parent: answer.evidence?.parent ?? null });
+  }
+  return stopWith('transition-unsupported', `a ${tkind} transition is not continued from a verb's boundary: its own runbook takes it`);
+}
+
+/**
+ * The lines a step's plan prints: for a stop, the proposal's session field
+ * (`adviceLines`, the two lines the session advice prints, the very ones
+ * `state.mjs session-advice` prints for the proposal) and, where the
+ * continuation is on, the stop with its reason; for a step that goes on, the
+ * answer's own session field and what runs.
+ */
+export function continueStepLines(plan, { answer, adviceLines = null }) {
+  if (plan.kind === 'stop') {
+    const lines = adviceLines ?? (answer.session_advice ? sessionAdviceLines(answer.session_advice) : []);
+    // The level off (and an autopilot run, which reads as off) is no stop to
+    // report: the proposal reads as it does without the continuation.
+    if (plan.reason === 'level-off' || plan.reason === 'autopilot') return [...lines];
+    const gate = plan.gate ? `, owner gate ${plan.gate}` : '';
+    return [...lines, `stop: ${plan.reason}${gate}${plan.message ? ` — ${plan.message}` : ''}`];
+  }
+  const lines = answer.session_advice ? sessionAdviceLines(answer.session_advice) : [];
+  const what = plan.kind === 'dispatch' || plan.kind === 'close' || plan.kind === 'done-parent' ? plan.command : `the ${plan.persona}'s checked archive`;
+  return [...lines, `continue: ${plan.transition} — ${what}`];
+}
