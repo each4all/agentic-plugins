@@ -404,7 +404,6 @@ CONTINUE_HOST=<claude|codex>
 CLAIM_OPEN="$CLAIM_DIR"
 case "$CLAIM_OPEN" in '<'*) CLAIM_OPEN='' ;; esac
 continue_entry_failed() {
-  ENTRY_RC=$1
   if [ "$ENTRY_RC" -ne 0 ] && [ -n "${CLAIM_OPEN:-}" ]; then
     CLAIM_OPEN=''
     RELEASE_OUTCOME=stopped
@@ -425,7 +424,7 @@ continue_entry_failed() {
   fi
   return "$ENTRY_RC"
 }
-trap 'continue_entry_failed $?' EXIT
+trap 'ENTRY_RC=$?; continue_entry_failed' EXIT
 ACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
 [ -n "$ACTIVE" ] || { echo "✗ No active ${PERSONA} workflow on this branch." >&2; exit 1; }
 # Re-checks everything: git status clean (index, working tree, untracked),
@@ -495,7 +494,8 @@ release_close_failed() {
       fi
     fi
   fi
-  continue_entry_failed "$OWN_RC"
+  ENTRY_RC="$OWN_RC"
+  continue_entry_failed
 }
 trap release_close_failed EXIT
 MAKE_KIND='text'
