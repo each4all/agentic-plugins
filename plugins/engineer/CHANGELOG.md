@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.48.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.47.0...plugin-engineer-v0.48.0) (2026-12-20)
+
+
+### Features
+
+* **engineer:** bound and record an interactive refine at two passes plus one the owner grants ([5227f9f](https://github.com/each4all/agentic-plugins/commit/5227f9f2ff16871b0b120799d0a74d6e78f87457))
+* **engineer:** give critique and refine-verify prompts the Known limits list with stable qualified ids ([5c711de](https://github.com/each4all/agentic-plugins/commit/5c711de01ada0f2a4a26c441cee25d2f903cb2c6))
+* **engineer:** record the start lifecycle's critique phase in the review ledger ([d211518](https://github.com/each4all/agentic-plugins/commit/d2115180fd16943bcb76b1e845130858b55fa9d0))
+* **engineer:** resolve the refine cap through its own gate writer, proving each deferred limit before the commit ([45f6778](https://github.com/each4all/agentic-plugins/commit/45f67782699bb2d4a1f5931585bd40dc9bdf11df))
+* **engineer:** run the start lifecycle's refine phase as a bounded refine run, one batch per pass ([f30b5e1](https://github.com/each4all/agentic-plugins/commit/f30b5e1564ab2eca4197e4ee90418ee0fbb94f32))
+
+
+### Bug Fixes
+
+* **engineer:** keep the Known limits read's fallback on a line of its own ([6e17c81](https://github.com/each4all/agentic-plugins/commit/6e17c81e159e6d144bfbf5ad2ddee585cfef8ce8))
+* take document exit (b) on the feeding critique after two batches rejected entirely ([#1158](https://github.com/each4all/agentic-plugins/issues/1158)) ([12febcb](https://github.com/each4all/agentic-plugins/commit/12febcb8c6da65772bfcabe4bdf40a0b67a67da3))
+
 ## [0.47.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.46.0...plugin-engineer-v0.47.0) (2026-12-14)
 
 
