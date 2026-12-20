@@ -382,9 +382,50 @@ workflow itself. Full contract:
 ## Phase 3 — Close without a commit
 
 <!-- pipeline:begin commit-close -->
+Codex takes no continued step (ADR-0074 Decision 4, item 3): `CONTINUE_DIR`
+stays empty there. The block keeps the close's result in a directory of its
+own and prints it as `CLOSE_DIR=<path>`: give that path to § Session advice's
+block, with `BOUNDARY` `close-done`, which stops on Codex with the macro's
+done as the proposal and releases the directory.
+
 ```bash
+# The directory a continue block printed as CONTINUE_DIR= when it started
+# this close; empty when the owner typed the command.
+CONTINUE_DIR=''
 PERSONA='engineer'
 REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
+# W1a (ADR-0074 Decision 4, item 3) — a continued step's claim, taken by the
+# last step's continue block, ends stopped on any failed exit of this block
+# until the entry settles it: refused (and released) by the basis check, or
+# passed to the close, whose first write compares it. CLAIM_OPEN names it
+# while it is open; a trap the block sets later calls this one with its status.
+CLAIM_DIR="$CONTINUE_DIR"
+CONTINUE_HOST=<claude|codex>
+CLAIM_OPEN="$CLAIM_DIR"
+case "$CLAIM_OPEN" in '<'*) CLAIM_OPEN='' ;; esac
+continue_entry_failed() {
+  ENTRY_RC=$1
+  if [ "$ENTRY_RC" -ne 0 ] && [ -n "${CLAIM_OPEN:-}" ]; then
+    CLAIM_OPEN=''
+    RELEASE_OUTCOME=stopped
+    # W1a (ADR-0074 Decision 4, item 3): end the claim of the continued step
+    # whose directory CLAIM_DIR names (its basis.json), RELEASE_OUTCOME done
+    # after the step's last write, stopped on a failure after the take. Cleanup
+    # only: its answer goes to standard error, never the block's status. The
+    # host is CONTINUE_HOST, the host the step ran on. A claim
+    # an archive already ended, or one no longer held, is reported, not an error.
+    if [ -n "${CLAIM_DIR:-}" ]; then
+      if node "<plugin-root>/scripts/state.mjs" continue-step --op release --continue-dir "$CLAIM_DIR" \
+        --repo-root "$REPO_ROOT" --host "$CONTINUE_HOST" --outcome "$RELEASE_OUTCOME" >&2; then
+        :
+      else
+        echo "continue: the claim in $CLAIM_DIR was not released ($RELEASE_OUTCOME); the next check reads it" >&2
+      fi
+    fi
+  fi
+  return "$ENTRY_RC"
+}
+trap 'continue_entry_failed $?' EXIT
 ACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
 [ -n "$ACTIVE" ] || { echo "✗ No active ${PERSONA} workflow on this branch." >&2; exit 1; }
 # Re-checks everything: git status clean (index, working tree, untracked),
@@ -393,8 +434,141 @@ ACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active --repo-root "$REPO_
 # with the terminal marker, then archives the workflow (its HEAD never moved,
 # so the Stop hook would not). A close stopped between the two is finished by
 # running it again.
+# W1a (ADR-0074 Decision 5, item 2) — a continued close's entry: its basis
+# checked, and passed to the close, whose first write compares it.
+CONTINUE_TRANSITION=close
+# W1a (ADR-0074 Decision 5, item 2): a continued step's entry. With CLAIM_DIR
+# set (the directory the last step's continue block printed), its basis.json
+# is checked against this workflow, host, checkout and step (the transition
+# CONTINUE_TRANSITION names) and the claim this session holds, and
+# the first write's --expect-revision and --expect-digest become the
+# positional parameters ("$@"); a basis refused stops the block with nothing
+# written and the claim released stopped. With CLAIM_DIR empty, "$@" is empty.
+# The block sets CONTINUE_HOST and CONTINUE_TRANSITION before it, and
+# CLAIM_OPEN, which a refusal here empties: it released the claim, or cannot.
+set --
+if [ -n "${CLAIM_DIR:-}" ]; then
+  case "$CLAIM_DIR" in
+    '<'*) echo "✗ CONTINUE_DIR is not filled in (empty when you typed this command); nothing was written." >&2; exit 1 ;;
+  esac
+  if ! grep -q -F -e "'continue-step'" "<plugin-root>/scripts/state.mjs" 2>/dev/null; then
+    CLAIM_OPEN=''
+    echo "✗ No continue-step in the installed state.mjs (an older release); nothing was written. Type the command yourself, with CONTINUE_DIR empty." >&2
+    exit 1
+  fi
+  BASIS_LINE="$(node "<plugin-root>/scripts/state.mjs" continue-step --op basis --continue-dir "$CLAIM_DIR" \
+    --workflow-path "$ACTIVE" --repo-root "$REPO_ROOT" --host "$CONTINUE_HOST" \
+    --transition "$CONTINUE_TRANSITION")" && BASIS_RC=0 || BASIS_RC=$?
+  if [ "$BASIS_RC" -ne 0 ]; then
+    CLAIM_OPEN=''
+    if node "<plugin-root>/scripts/state.mjs" continue-step --op release --continue-dir "$CLAIM_DIR" \
+      --repo-root "$REPO_ROOT" --host "$CONTINUE_HOST" --outcome stopped >&2; then
+      :
+    else
+      echo "continue: the claim in $CLAIM_DIR was not released (stopped); the next check reads it" >&2
+    fi
+    exit 1
+  fi
+  set -- --expect-revision "${BASIS_LINE%% *}" --expect-digest "${BASIS_LINE#* }"
+fi
+# W1a (owner decision O2 of 2026-12-20) — the close's result, kept in a
+# directory of its own: § Session advice's check reads it (close-done), and
+# the macro's done after it. Released here when the close fails.
+unset CLOSE_DIR
+release_close_failed() {
+  OWN_RC=$?
+  if [ "$OWN_RC" -ne 0 ]; then
+    RELEASE_PATH="$CLOSE_DIR"
+    # ADR-0059 Decision 10, item 4: release RELEASE_PATH (nothing when it is
+    # empty), cleanup only. On standard error the CLI's own line, or one of these
+    # when its result cannot be read; the block's standard output and exit status
+    # stay what its own work set, errexit or not.
+    if [ -n "${RELEASE_PATH:-}" ]; then
+      if grep -q -e "'tmpdir-release'" "<plugin-root>/scripts/state.mjs" 2>/dev/null; then
+        RELEASE_REPORT="$(node "<plugin-root>/scripts/state.mjs" tmpdir-release --path "$RELEASE_PATH")" || :
+        node -e 'let r=null;try{r=JSON.parse(process.argv[1])}catch{}process.exit(r!==null&&typeof r==="object"&&typeof r.outcome==="string"?0:1)' "$RELEASE_REPORT" 2>/dev/null \
+          || echo "agentic-dir release: the result is unknown; the directory may remain at $RELEASE_PATH or at its .removing- path" >&2
+      elif [ -r "<plugin-root>/scripts/state.mjs" ]; then
+        echo "agentic-dir release: no tmpdir-release in this state.mjs; the directory is kept at $RELEASE_PATH" >&2
+      else
+        echo "agentic-dir release: the result is unknown (cannot read <plugin-root>/scripts/state.mjs); the directory may remain at $RELEASE_PATH" >&2
+      fi
+    fi
+  fi
+  continue_entry_failed "$OWN_RC"
+}
+trap release_close_failed EXIT
+MAKE_KIND='text'
+MAKE_PARENT=''
+# ADR-0059 Decision 9: make and mark the directory MAKE_KIND names (text or
+# op; MAKE_PARENT, when set, for an op nested in it); its path is MADE_DIR.
+# The fallbacks of Decision 10, item 4 make it the old way: an older
+# state.mjs, lacking tmpdir-make, and a platform where the make is unsupported
+# with mktemp -d, a nested op in a parent made the old way with mkdir. A fallback's path is
+# checked for what a single-quoted shell literal cannot carry, as the make
+# checks its own. Each status is read in a condition, so errexit changes
+# nothing here.
+MADE_DIR=''
+if grep -q -e "'tmpdir-make'" "<plugin-root>/scripts/state.mjs" 2>/dev/null; then
+  if [ -n "${MAKE_PARENT:-}" ]; then
+    MADE_DIR="$(node "<plugin-root>/scripts/state.mjs" tmpdir-make --kind op --parent "$MAKE_PARENT")" && MAKE_RC=0 || MAKE_RC=$?
+  else
+    MADE_DIR="$(node "<plugin-root>/scripts/state.mjs" tmpdir-make --kind "$MAKE_KIND")" && MAKE_RC=0 || MAKE_RC=$?
+  fi
+elif [ -r "<plugin-root>/scripts/state.mjs" ]; then
+  MAKE_RC=old
+else
+  echo "✗ Cannot read <plugin-root>/scripts/state.mjs; no directory was made." >&2
+  exit 1
+fi
+case "$MAKE_RC" in
+  0) ;;
+  3|4|old)
+    if [ -n "${MAKE_PARENT:-}" ]; then
+      MADE_DIR="$MAKE_PARENT/op"
+      mkdir -m 700 "$MADE_DIR" || { echo "✗ $MADE_DIR already holds an operation directory, or cannot be made: run from a fresh directory. No directory was made." >&2; exit 1; }
+    else
+      MADE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agentic-$MAKE_KIND.XXXXXX")" || exit 1
+      [ "$MAKE_RC" != 3 ] || echo "agentic-dir make: unsupported on this platform; $MADE_DIR was made with mktemp -d and will not be released" >&2
+    fi
+    node -e 'process.exit(/[\x00-\x1f\x7f\x27]/.test(process.argv[1])?1:0)' "$MADE_DIR" \
+      || { echo "✗ The directory made holds a quote or a control character, which a single-quoted shell literal cannot carry; set TMPDIR to a path without one." >&2; exit 1; }
+    ;;
+  5) echo "✗ TMPDIR (${TMPDIR:-/tmp}) holds a quote or a control character, which a single-quoted shell literal cannot carry; set TMPDIR to a path without one. No directory was made." >&2; exit 1 ;;
+  *) exit 1 ;;
+esac
+[ -n "$MADE_DIR" ] || { echo "✗ The make printed no directory; nothing can be written." >&2; exit 1; }
+CLOSE_DIR="$MADE_DIR"
 node "<plugin-root>/scripts/phase7-commit.mjs" --mode close \
-  --workflow-path "$ACTIVE" --repo-root "$REPO_ROOT" --host <claude|codex>
+  --workflow-path "$ACTIVE" --repo-root "$REPO_ROOT" --host <claude|codex> "$@" \
+  > "$CLOSE_DIR/close-result.json" && CLOSE_RC=0 || CLOSE_RC=$?
+cat "$CLOSE_DIR/close-result.json"
+if [ "$CLOSE_RC" -ne 0 ]; then
+  CLAIM_OPEN=''
+  RELEASE_OUTCOME=stopped
+  # W1a (ADR-0074 Decision 4, item 3): end the claim of the continued step
+  # whose directory CLAIM_DIR names (its basis.json), RELEASE_OUTCOME done
+  # after the step's last write, stopped on a failure after the take. Cleanup
+  # only: its answer goes to standard error, never the block's status. The
+  # host is CONTINUE_HOST, the host the step ran on. A claim
+  # an archive already ended, or one no longer held, is reported, not an error.
+  if [ -n "${CLAIM_DIR:-}" ]; then
+    if node "<plugin-root>/scripts/state.mjs" continue-step --op release --continue-dir "$CLAIM_DIR" \
+      --repo-root "$REPO_ROOT" --host "$CONTINUE_HOST" --outcome "$RELEASE_OUTCOME" >&2; then
+      :
+    else
+      echo "continue: the claim in $CLAIM_DIR was not released ($RELEASE_OUTCOME); the next check reads it" >&2
+    fi
+  fi
+  exit "$CLOSE_RC"
+fi
+# The close ran: its own write settled the claim (an archive ends it).
+CLAIM_OPEN=''
+if [ -n "$CLAIM_DIR" ] && ! grep -q -F -e '"basis_checked": true' "$CLOSE_DIR/close-result.json"; then
+  echo "✗ The close did not report that it compared the continued step's basis (basis_checked); its result is above, and no step continues from it: run § Session advice's block with BOUNDARY empty, or the macro's done yourself." >&2
+  exit 1
+fi
+echo "CLOSE_DIR=$CLOSE_DIR"
 ```
 
 It re-checks the close (`git status` clean, nothing committed,
