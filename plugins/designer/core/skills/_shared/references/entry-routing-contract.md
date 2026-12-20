@@ -144,10 +144,9 @@ answering now) or that waits on a background task this session launched
 stays in the `same` session; a clean seam (the workflow is ready to
 archive, or the next step is a new deliverable) is `new`; anything else is
 `either`, since every input the next step reads is in files. The function's
-other two inputs do not exist here yet: no context sensor supplies a
-reading, so the advice never cites the context, and no continuation runs
-(`interactive_continue` is off), so it never says "continuing
-automatically".
+reading the context sensor gives (on Claude, measured in this session) is
+its input too; `chainContinues` is not: a continued step prints its own
+`continue:` line instead (below).
 
 The input is a JSON object, `advice.json`, with these keys:
 
@@ -230,44 +229,182 @@ printf '%s\n' "$MADE_DIR"
 ```
 
 Write `advice.json` there, then run this block with `--host` set to the
-host you run on (`claude` or `codex`). It prints the field's two lines,
-whose text the proposal carries, aligned as its template, and releases the directory. A refused
-input stops it with the directory kept: fix `advice.json` and run it again.
-Run only this block again, never a block before it whose write succeeded. A
-`state.mjs` older than the subcommand says so, and the proposal fills the
-field by the rules above.
+host you run on (`claude` or `codex`), `BOUNDARY` set to `verb` at a verb's
+end (after its finalize, and after a plan's within-direction mark),
+and empty at any other stop, and `ENTERED_DIR` set to the `CONTINUE_DIR` this
+step was entered with (empty when the owner typed its command). A question the
+step asks before its last write (a plan's confirmation, the commit plan's
+choice between commit and close) is no stop: do not run the block there, as it
+would end the claim the step's own write still needs; run it once the step
+ends.
+
+At a verb's end, with a `state.mjs` that takes it, the block runs the
+continuation check (ADR-0074 Decisions 4 and 5): it first ends the claim of
+the step it was entered with (`done`), then checks whether the next step goes
+on. At a stop it prints the field's two lines, as below, after the reason
+the chain stopped, and releases the directory. When the next step goes on
+(on Claude only, with `interactive_continue` on), it prints
+`continue: <transition> — <command>` and `CONTINUE_DIR=<path>`, having taken
+the step's claim and written the basis its first write compares, and keeps
+the directory: invoke that command now, in this turn, with its arguments
+from `args.json` in that directory, and set its Phase 0's `CONTINUE_DIR` to
+the path.
+Elsewhere, and with an older `state.mjs`, it prints the two lines
+alone, whose text the proposal carries, aligned as its template, and
+releases the directory. A refused input stops it with the directory kept:
+fix `advice.json` and run it again. Run only this block again, never a block
+before it whose write succeeded. A `state.mjs` older than `session-advice`
+says so, and the proposal fills the field by the rules above.
 
 ```bash
 TEXT_DIR='<the directory holding advice.json>'
+BOUNDARY='<verb at a verb end; close-done after a close without a commit; empty at any other stop>'
+CLOSE_DIR='<the directory a close printed as CLOSE_DIR=; empty otherwise>'
+ENTERED_DIR='<the CONTINUE_DIR this step was entered with; empty when the owner typed its command>'
+CONTINUE_HOST='<claude|codex>'
 case "$TEXT_DIR" in
   ''|'<'*) echo "✗ TEXT_DIR is empty or not filled in; nothing was computed." >&2; exit 1 ;;
 esac
-# grep exits 0 on a match, 1 on none, and 2 when it cannot read the file.
-grep -q -e "'session-advice'" "<plugin-root>/scripts/state.mjs" 2>/dev/null && SCAN_RC=0 || SCAN_RC=$?
-if [ "$SCAN_RC" -eq 0 ]; then
-  node "<plugin-root>/scripts/state.mjs" session-advice --host '<claude|codex>' --input-file "$TEXT_DIR/advice.json" || exit $?
-elif [ "$SCAN_RC" -eq 1 ]; then
-  echo "session-advice: this state.mjs has no session-advice; fill the field by the rules in § Session advice" >&2
-else
-  echo "✗ Cannot read <plugin-root>/scripts/state.mjs; no advice was computed, and the directory is kept." >&2
-  exit 1
+case "$BOUNDARY" in
+  ''|verb) ;;
+  close-done) [ -n "$CLOSE_DIR" ] || { echo "✗ BOUNDARY is close-done, but CLOSE_DIR is empty; nothing was computed." >&2; exit 1; } ;;
+  *) echo "✗ BOUNDARY is not verb, close-done or empty; nothing was computed." >&2; exit 1 ;;
+esac
+case "$CONTINUE_HOST" in
+  claude|codex) ;;
+  *) echo "✗ CONTINUE_HOST is not claude or codex; nothing was computed." >&2; exit 1 ;;
+esac
+case "$CLOSE_DIR" in
+  '<'*) echo "✗ CLOSE_DIR is not filled in (empty except after a close); nothing was computed." >&2; exit 1 ;;
+esac
+case "$ENTERED_DIR" in
+  '<'*) echo "✗ ENTERED_DIR is not filled in (empty when the owner typed this step's command); nothing was computed." >&2; exit 1 ;;
+esac
+REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
+# ADR-0074 Decision 4, item 3 (W1a) — this step's last write is done: the
+# claim it was entered with ends, and its directory has no reader left.
+# Its directory is released at the end, after the block's last exit.
+if [ -n "$ENTERED_DIR" ]; then
+  CLAIM_DIR="$ENTERED_DIR"
+  RELEASE_OUTCOME=done
+  # W1a (ADR-0074 Decision 4, item 3): end the claim of the continued step
+  # whose directory CLAIM_DIR names (its basis.json), RELEASE_OUTCOME done
+  # after the step's last write, stopped on a failure after the take. Cleanup
+  # only: its answer goes to standard error, never the block's status. The
+  # host is CONTINUE_HOST, the host the step ran on. A claim
+  # an archive already ended, or one no longer held, is reported, not an error.
+  if [ -n "${CLAIM_DIR:-}" ]; then
+    if node "<plugin-root>/scripts/state.mjs" continue-step --op release --continue-dir "$CLAIM_DIR" \
+      --repo-root "$REPO_ROOT" --host "$CONTINUE_HOST" --outcome "$RELEASE_OUTCOME" >&2; then
+      :
+    else
+      echo "continue: the claim in $CLAIM_DIR was not released ($RELEASE_OUTCOME); the next check reads it" >&2
+    fi
+  fi
 fi
-# ADR-0059 Decision 10, item 1 — the advice is printed: no block, rerun or
-# continuation reads advice.json again.
-RELEASE_PATH="$TEXT_DIR"
-# ADR-0059 Decision 10, item 4: release RELEASE_PATH (nothing when it is
-# empty), cleanup only. On standard error the CLI's own line, or one of these
-# when its result cannot be read; the block's standard output and exit status
-# stay what its own work set, errexit or not.
-if [ -n "${RELEASE_PATH:-}" ]; then
-  if grep -q -e "'tmpdir-release'" "<plugin-root>/scripts/state.mjs" 2>/dev/null; then
-    RELEASE_REPORT="$(node "<plugin-root>/scripts/state.mjs" tmpdir-release --path "$RELEASE_PATH")" || :
-    node -e 'let r=null;try{r=JSON.parse(process.argv[1])}catch{}process.exit(r!==null&&typeof r==="object"&&typeof r.outcome==="string"?0:1)' "$RELEASE_REPORT" 2>/dev/null \
-      || echo "agentic-dir release: the result is unknown; the directory may remain at $RELEASE_PATH or at its .removing- path" >&2
-  elif [ -r "<plugin-root>/scripts/state.mjs" ]; then
-    echo "agentic-dir release: no tmpdir-release in this state.mjs; the directory is kept at $RELEASE_PATH" >&2
+# grep exits 0 on a match, 1 on none, and 2 when it cannot read the file.
+grep -q -e "'continue-step'" "<plugin-root>/scripts/state.mjs" 2>/dev/null && CONT_RC=0 || CONT_RC=$?
+GOES_ON=''
+DONE_GOES_ON=''
+# The workflow the check reads: the active one at a verb's end; after a
+# close, the archived one its result names (--input-file).
+set --
+if [ -n "$BOUNDARY" ] && [ "$CONT_RC" -eq 0 ]; then
+  if [ "$BOUNDARY" = close-done ]; then
+    set -- --input-file "$CLOSE_DIR/close-result.json"
   else
-    echo "agentic-dir release: the result is unknown (cannot read <plugin-root>/scripts/state.mjs); the directory may remain at $RELEASE_PATH" >&2
+    ACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
+    [ -z "$ACTIVE" ] || set -- --workflow-path "$ACTIVE"
+  fi
+fi
+if [ "$#" -gt 0 ]; then
+  # The check, the step's plan and, when it goes on, its claim and basis
+  # (exit 0), or the macro's done with its basis in the command (exit 4);
+  # a stop prints its reason and the field's lines (exit 2).
+  node "<plugin-root>/scripts/state.mjs" continue-step --op begin --continue-dir "$TEXT_DIR" \
+    --repo-root "$REPO_ROOT" --boundary "$BOUNDARY" --host "$CONTINUE_HOST" "$@" \
+    && BEGIN_RC=0 || BEGIN_RC=$?
+  case "$BEGIN_RC" in
+    0) GOES_ON=yes ;;
+    4) DONE_GOES_ON=yes ;;
+    2) ;;
+    *) exit "$BEGIN_RC" ;;
+  esac
+else
+  grep -q -e "'session-advice'" "<plugin-root>/scripts/state.mjs" 2>/dev/null && SCAN_RC=0 || SCAN_RC=$?
+  if [ "$SCAN_RC" -eq 0 ]; then
+    node "<plugin-root>/scripts/state.mjs" session-advice --host "$CONTINUE_HOST" --input-file "$TEXT_DIR/advice.json" || exit $?
+  elif [ "$SCAN_RC" -eq 1 ]; then
+    echo "session-advice: this state.mjs has no session-advice; fill the field by the rules in § Session advice" >&2
+  else
+    echo "✗ Cannot read <plugin-root>/scripts/state.mjs; no advice was computed, and the directory is kept." >&2
+    exit 1
+  fi
+fi
+# ADR-0059 Decision 10, item 1 — the step this one was entered with has
+# ended: no block reads its directory again.
+if [ -n "$ENTERED_DIR" ]; then
+  RELEASE_PATH="$ENTERED_DIR"
+  # ADR-0059 Decision 10, item 4: release RELEASE_PATH (nothing when it is
+  # empty), cleanup only. On standard error the CLI's own line, or one of these
+  # when its result cannot be read; the block's standard output and exit status
+  # stay what its own work set, errexit or not.
+  if [ -n "${RELEASE_PATH:-}" ]; then
+    if grep -q -e "'tmpdir-release'" "<plugin-root>/scripts/state.mjs" 2>/dev/null; then
+      RELEASE_REPORT="$(node "<plugin-root>/scripts/state.mjs" tmpdir-release --path "$RELEASE_PATH")" || :
+      node -e 'let r=null;try{r=JSON.parse(process.argv[1])}catch{}process.exit(r!==null&&typeof r==="object"&&typeof r.outcome==="string"?0:1)' "$RELEASE_REPORT" 2>/dev/null \
+        || echo "agentic-dir release: the result is unknown; the directory may remain at $RELEASE_PATH or at its .removing- path" >&2
+    elif [ -r "<plugin-root>/scripts/state.mjs" ]; then
+      echo "agentic-dir release: no tmpdir-release in this state.mjs; the directory is kept at $RELEASE_PATH" >&2
+    else
+      echo "agentic-dir release: the result is unknown (cannot read <plugin-root>/scripts/state.mjs); the directory may remain at $RELEASE_PATH" >&2
+    fi
+  fi
+fi
+# The next step goes on: its Phase 0 reads the basis here, and its own
+# completion releases the directory (its ENTERED_DIR).
+if [ -n "$GOES_ON" ]; then
+  echo "CONTINUE_DIR=$TEXT_DIR"
+fi
+# The advice is printed, and no step goes on that reads this directory (the
+# macro's done carries its basis in its command): no block, rerun or
+# continuation reads advice.json again.
+if [ -z "$GOES_ON" ]; then
+  RELEASE_PATH="$TEXT_DIR"
+  # ADR-0059 Decision 10, item 4: release RELEASE_PATH (nothing when it is
+  # empty), cleanup only. On standard error the CLI's own line, or one of these
+  # when its result cannot be read; the block's standard output and exit status
+  # stay what its own work set, errexit or not.
+  if [ -n "${RELEASE_PATH:-}" ]; then
+    if grep -q -e "'tmpdir-release'" "<plugin-root>/scripts/state.mjs" 2>/dev/null; then
+      RELEASE_REPORT="$(node "<plugin-root>/scripts/state.mjs" tmpdir-release --path "$RELEASE_PATH")" || :
+      node -e 'let r=null;try{r=JSON.parse(process.argv[1])}catch{}process.exit(r!==null&&typeof r==="object"&&typeof r.outcome==="string"?0:1)' "$RELEASE_REPORT" 2>/dev/null \
+        || echo "agentic-dir release: the result is unknown; the directory may remain at $RELEASE_PATH or at its .removing- path" >&2
+    elif [ -r "<plugin-root>/scripts/state.mjs" ]; then
+      echo "agentic-dir release: no tmpdir-release in this state.mjs; the directory is kept at $RELEASE_PATH" >&2
+    else
+      echo "agentic-dir release: the result is unknown (cannot read <plugin-root>/scripts/state.mjs); the directory may remain at $RELEASE_PATH" >&2
+    fi
+  fi
+fi
+# The close's result: the macro's done reads it when it goes on; otherwise no
+# step does.
+if [ -z "$DONE_GOES_ON" ]; then
+  RELEASE_PATH="$CLOSE_DIR"
+  # ADR-0059 Decision 10, item 4: release RELEASE_PATH (nothing when it is
+  # empty), cleanup only. On standard error the CLI's own line, or one of these
+  # when its result cannot be read; the block's standard output and exit status
+  # stay what its own work set, errexit or not.
+  if [ -n "${RELEASE_PATH:-}" ]; then
+    if grep -q -e "'tmpdir-release'" "<plugin-root>/scripts/state.mjs" 2>/dev/null; then
+      RELEASE_REPORT="$(node "<plugin-root>/scripts/state.mjs" tmpdir-release --path "$RELEASE_PATH")" || :
+      node -e 'let r=null;try{r=JSON.parse(process.argv[1])}catch{}process.exit(r!==null&&typeof r==="object"&&typeof r.outcome==="string"?0:1)' "$RELEASE_REPORT" 2>/dev/null \
+        || echo "agentic-dir release: the result is unknown; the directory may remain at $RELEASE_PATH or at its .removing- path" >&2
+    elif [ -r "<plugin-root>/scripts/state.mjs" ]; then
+      echo "agentic-dir release: no tmpdir-release in this state.mjs; the directory is kept at $RELEASE_PATH" >&2
+    else
+      echo "agentic-dir release: the result is unknown (cannot read <plugin-root>/scripts/state.mjs); the directory may remain at $RELEASE_PATH" >&2
+    fi
   fi
 fi
 ```

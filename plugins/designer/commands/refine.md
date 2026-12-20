@@ -65,6 +65,14 @@ node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" autopilot-preflight \
 Empty `$ACTIVE` → bootstrap with verb=refine (single-mode — **no `--profile`**):
 
 <!-- pipeline:begin refine-bootstrap -->
+A step entered as a continued one (a `CONTINUE_DIR` the last step's block
+printed) never bootstraps: its claim and basis are on the workflow the check
+read, which this branch no longer has active (the checkout moved, or the
+workflow was archived since). End its claim first, stopped: `state.mjs
+continue-step --op release --continue-dir <that directory> --repo-root <the
+checkout> --host <this host> --outcome stopped`. Then stop, report that, and
+leave the next command to the owner, who types it with `CONTINUE_DIR` empty.
+
 The request reaches `state.mjs` as a file, never in the block: in shell
 source a quote, `$`, backtick or line break of it would be read as code
 (ADR-0059, amendment of 2026-10-10). Before the block:
@@ -269,7 +277,22 @@ and § Start the run refuses a lifecycle a resume write moved.
 Non-empty `$ACTIVE` → append-on-resume (refine is single-mode — no `--profile`):
 
 <!-- pipeline:begin refine-resume -->
+A step the last step's continue block started in this turn (its line
+`CONTINUE_DIR=<path>`, ADR-0074 Decision 5) is entered with that directory:
+set `CONTINUE_DIR` in the block to it; it stays empty when the owner typed
+this command. A continued step entered without it never takes its basis,
+and the next check stops on the claim it still holds. The block then checks the basis the continue block recorded
+there (this workflow, this host and checkout, the claim it took still held)
+and passes it to the append, its first write, which refuses a workflow that
+changed since (exit 11, nothing written) and must report that it compared it;
+any refusal ends the claim `stopped`, and the owner types the command. Keep
+the directory: this step's own continue block, after its last write, ends
+the claim and releases it.
+
 ```bash
+# The directory a continue block printed as CONTINUE_DIR= when it started
+# this step; empty when the owner typed this command.
+CONTINUE_DIR=''
 ROOT_OVERRIDE="$(printenv 'AGENTIC_DESIGNER_ROOT' || true)"
 CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
 [ -n "$CLAUDE_PLUGIN_ROOT" ] || CLAUDE_PLUGIN_ROOT="$(find ~/.claude/plugins/cache/agentic-plugins/'designer' -mindepth 1 -maxdepth 1 -type d 2>/dev/null | grep -E '/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$' | sort -V | tail -1)"
@@ -277,16 +300,128 @@ CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
 # earlier block.
 PERSONA='designer'
 REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
+# W1a (ADR-0074 Decision 4, item 3) — a continued step's claim, taken by the
+# last step's continue block, ends stopped on any failed exit of this block
+# until the entry settles it: refused (and released) by the basis check, or
+# passed to the first write. CLAIM_OPEN names it while it is open; a trap the
+# block sets later calls this one with its status.
+CLAIM_DIR="$CONTINUE_DIR"
+CONTINUE_HOST="${AGENTIC_HOST:-claude}"
+CLAIM_OPEN="$CLAIM_DIR"
+case "$CLAIM_OPEN" in '<'*) CLAIM_OPEN='' ;; esac
+continue_entry_failed() {
+  ENTRY_RC=$1
+  if [ "$ENTRY_RC" -ne 0 ] && [ -n "${CLAIM_OPEN:-}" ]; then
+    CLAIM_OPEN=''
+    RELEASE_OUTCOME=stopped
+    # W1a (ADR-0074 Decision 4, item 3): end the claim of the continued step
+    # whose directory CLAIM_DIR names (its basis.json), RELEASE_OUTCOME done
+    # after the step's last write, stopped on a failure after the take. Cleanup
+    # only: its answer goes to standard error, never the block's status. The
+    # host is CONTINUE_HOST, the host the step ran on. A claim
+    # an archive already ended, or one no longer held, is reported, not an error.
+    if [ -n "${CLAIM_DIR:-}" ]; then
+      if node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" continue-step --op release --continue-dir "$CLAIM_DIR" \
+        --repo-root "$REPO_ROOT" --host "$CONTINUE_HOST" --outcome "$RELEASE_OUTCOME" >&2; then
+        :
+      else
+        echo "continue: the claim in $CLAIM_DIR was not released ($RELEASE_OUTCOME); the next check reads it" >&2
+      fi
+    fi
+  fi
+  return "$ENTRY_RC"
+}
+trap 'continue_entry_failed $?' EXIT
 ACTIVE="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
 [ -n "$ACTIVE" ] || { echo "✗ No active ${PERSONA} workflow on this branch." >&2; exit 1; }
 VERB='refine'
-node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
+# W1a (ADR-0074 Decision 5, item 2) — a continued step's entry: its basis
+# checked, and passed to the append below, its first write.
+CONTINUE_TRANSITION="verb:$VERB"
+# W1a (ADR-0074 Decision 5, item 2): a continued step's entry. With CLAIM_DIR
+# set (the directory the last step's continue block printed), its basis.json
+# is checked against this workflow, host, checkout and step (the transition
+# CONTINUE_TRANSITION names) and the claim this session holds, and
+# the first write's --expect-revision and --expect-digest become the
+# positional parameters ("$@"); a basis refused stops the block with nothing
+# written and the claim released stopped. With CLAIM_DIR empty, "$@" is empty.
+# The block sets CONTINUE_HOST and CONTINUE_TRANSITION before it, and
+# CLAIM_OPEN, which a refusal here empties: it released the claim, or cannot.
+set --
+if [ -n "${CLAIM_DIR:-}" ]; then
+  case "$CLAIM_DIR" in
+    '<'*) echo "✗ CONTINUE_DIR is not filled in (empty when you typed this command); nothing was written." >&2; exit 1 ;;
+  esac
+  if ! grep -q -F -e "'continue-step'" "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" 2>/dev/null; then
+    CLAIM_OPEN=''
+    echo "✗ No continue-step in the installed state.mjs (an older release); nothing was written. Type the command yourself, with CONTINUE_DIR empty." >&2
+    exit 1
+  fi
+  BASIS_LINE="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" continue-step --op basis --continue-dir "$CLAIM_DIR" \
+    --workflow-path "$ACTIVE" --repo-root "$REPO_ROOT" --host "$CONTINUE_HOST" \
+    --transition "$CONTINUE_TRANSITION")" && BASIS_RC=0 || BASIS_RC=$?
+  if [ "$BASIS_RC" -ne 0 ]; then
+    CLAIM_OPEN=''
+    if node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" continue-step --op release --continue-dir "$CLAIM_DIR" \
+      --repo-root "$REPO_ROOT" --host "$CONTINUE_HOST" --outcome stopped >&2; then
+      :
+    else
+      echo "continue: the claim in $CLAIM_DIR was not released (stopped); the next check reads it" >&2
+    fi
+    exit 1
+  fi
+  set -- --expect-revision "${BASIS_LINE%% *}" --expect-digest "${BASIS_LINE#* }"
+fi
+APPEND_OUT="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
   --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" --verb 'refine' \
   --phase-label "Phase 0: Resume into ${VERB}" \
   --phase-note "Resumed from prior verb." \
   --current-phase phase-0-resume \
   --clear-next-step true \
-  --next-action "Run ${VERB} skill" --event resumed || exit $?
+  --next-action "Run ${VERB} skill" --event resumed "$@")" && APPEND_RC=0 || APPEND_RC=$?
+[ -z "$APPEND_OUT" ] || printf '%s\n' "$APPEND_OUT"
+if [ "$APPEND_RC" -ne 0 ]; then
+  CLAIM_OPEN=''
+  RELEASE_OUTCOME=stopped
+  # W1a (ADR-0074 Decision 4, item 3): end the claim of the continued step
+  # whose directory CLAIM_DIR names (its basis.json), RELEASE_OUTCOME done
+  # after the step's last write, stopped on a failure after the take. Cleanup
+  # only: its answer goes to standard error, never the block's status. The
+  # host is CONTINUE_HOST, the host the step ran on. A claim
+  # an archive already ended, or one no longer held, is reported, not an error.
+  if [ -n "${CLAIM_DIR:-}" ]; then
+    if node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" continue-step --op release --continue-dir "$CLAIM_DIR" \
+      --repo-root "$REPO_ROOT" --host "$CONTINUE_HOST" --outcome "$RELEASE_OUTCOME" >&2; then
+      :
+    else
+      echo "continue: the claim in $CLAIM_DIR was not released ($RELEASE_OUTCOME); the next check reads it" >&2
+    fi
+  fi
+  exit "$APPEND_RC"
+fi
+if [ -n "$CLAIM_DIR" ] && ! printf '%s' "$APPEND_OUT" | grep -q -F -e '"basis_checked":true'; then
+  echo "✗ The append did not report that it compared the continued step's basis (basis_checked); type the command yourself." >&2
+  CLAIM_OPEN=''
+  RELEASE_OUTCOME=stopped
+  # W1a (ADR-0074 Decision 4, item 3): end the claim of the continued step
+  # whose directory CLAIM_DIR names (its basis.json), RELEASE_OUTCOME done
+  # after the step's last write, stopped on a failure after the take. Cleanup
+  # only: its answer goes to standard error, never the block's status. The
+  # host is CONTINUE_HOST, the host the step ran on. A claim
+  # an archive already ended, or one no longer held, is reported, not an error.
+  if [ -n "${CLAIM_DIR:-}" ]; then
+    if node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" continue-step --op release --continue-dir "$CLAIM_DIR" \
+      --repo-root "$REPO_ROOT" --host "$CONTINUE_HOST" --outcome "$RELEASE_OUTCOME" >&2; then
+      :
+    else
+      echo "continue: the claim in $CLAIM_DIR was not released ($RELEASE_OUTCOME); the next check reads it" >&2
+    fi
+  fi
+  exit 1
+fi
+# The first write passed the basis: the step holds the claim now, and its own
+# continue block ends it after its last write.
+CLAIM_OPEN=''
 ```
 <!-- pipeline:end refine-resume -->
 
