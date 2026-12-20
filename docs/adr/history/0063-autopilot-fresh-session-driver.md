@@ -2407,3 +2407,16 @@ the paragraph (a verb's last write is terminal interactively; the commit does
 not check the tree the last critique reviewed) is unchanged. Autopilot's
 critique convergence is unchanged: under an autopilot run the lifecycle
 critique reference applies nothing.
+
+## Amendment 2026-12-20 — phase_done, the start phase's record (ADR-0074)
+
+**Why.** ADR-0074 Decision 5, item 2 gains `phase_done`, the record that a
+`/<persona>:start` phase's last write succeeded. As a persisted
+continuation record it is read a release before any writer emits it.
+
+**What changed.** D6's continuation-record bullet counts nine persona keys,
+adding `phase_done`. It also states where an older reader puts a key it
+does not know: its forward-compat carrier re-emits the key at the absolute
+tail, its bytes kept, past keys added after the continuation records (as
+`known_limits` and `refine_cap`). The text no longer says "last of all"
+without that qualification. The macro's keys are unchanged.

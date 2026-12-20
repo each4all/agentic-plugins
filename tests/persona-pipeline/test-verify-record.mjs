@@ -903,8 +903,12 @@ for (const persona of personasFor('scripts/state.mjs')) {
     const keys = async (wf) => Object.keys((await read(wf))).filter((k) => ['next_step_session', 'next_step_detail', 'revision'].includes(k));
     it('a verify request and the pass that answers it each drop the companions', async () => {
       await withWorkflow(async ({ wf, dir, sha }) => {
-        await put(wf, [...companions, 'revision: 3']);
+        // A workflow-scoped record (phase_done, W1b0) the two writes carry as it was.
+        const phaseDone = `phase_done: ${JSON.stringify(JSON.stringify({ v: 1, phase: 'phase-4-implement', verb: 'compose', entry_revision: 1, revision: 2, result: { no_run: 'local-only' }, digest: 'a'.repeat(64), recorded_at: '2026-12-20T10:00:00Z' }))}`;
+        const carried = async () => (await readFile(wf, 'utf8')).split('\n').filter((l) => l.startsWith('phase_done:'));
+        await put(wf, [...companions, 'revision: 3', phaseDone]);
         await finish(wf, dir, sha);
+        deepStrictEqual(await carried(), [phaseDone], 'the request carries phase_done');
         const requested = await read(wf);
         const detail = JSON.parse(requested.next_step_detail);
         strictEqual(detail.for.kind, 'verify', 'the planted detail is gone: this one is the request\'s own');
@@ -916,6 +920,7 @@ for (const persona of personasFor('scripts/state.mjs')) {
         await S.recordPass({ workflowPath: wf, host: 'claude', requestId: id, batchId: 'b1' });
         deepStrictEqual(await keys(wf), ['revision']);
         strictEqual((await read(wf)).revision, revision + 1, 'kept, and moved by the one write');
+        deepStrictEqual(await carried(), [phaseDone], 'the pass carries phase_done');
       });
     });
   });

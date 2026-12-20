@@ -17,11 +17,12 @@
 
 const T = 'tests/persona-pipeline/test-continuation-records.mjs';
 const TV = 'tests/persona-pipeline/test-verify-record.mjs';
+const TP = 'tests/persona-pipeline/test-phase-done-records.mjs';
 
 const LIB = 'plugins/engineer/scripts/lib/continuation-records.mjs';
 const STATE = 'plugins/engineer/scripts/state.mjs';
 
-export const TESTS = [T, TV];
+export const TESTS = [T, TV, TP];
 
 export const MUTATIONS = [
   {
@@ -83,5 +84,30 @@ export const MUTATIONS = [
     from: '  return at.getUTCMonth() === month && at.getUTCDate() === day && at.getUTCDay() === weekday;\n',
     to: '  return true;\n',
     why: 'a pinned macOS start time no process has (Fri Feb 31) reads current, so the identity comparer takes the live executor for another process',
+  },
+  // W1b0 — phase_done, read a release before its writer (ADR-0063 D6).
+  {
+    id: 'PD1', file: LIB, tests: [TP],
+    from: "  const form = PHASE_DONE_RESULT_FORMS.find((f) => f.length === keys.length && [...f].sort().every((k, i) => k === keys[i]));\n",
+    to: "  const form = PHASE_DONE_RESULT_FORMS.find((f) => f.every((k) => keys.includes(k)));\n",
+    why: 'a result naming two forms, or a form with extra members, reads current, so a writer\'s record is read by whichever form matches first',
+  },
+  {
+    id: 'PD2', file: LIB, tests: [TP],
+    from: "  if (typeof doc.phase !== 'string' || !PHASE_ID_RE.test(doc.phase) || bytes(doc.phase) > PHASE_ID_MAX_BYTES) return",
+    to: "  if (typeof doc.phase !== 'string') return",
+    why: 'any text reads as a phase id, so a record names a phase no lifecycle grammar admits',
+  },
+  {
+    id: 'PD3', file: LIB, tests: [TP],
+    from: "  else if (d.doc.verb !== fm.verb) why = 'the workflow runs another verb';\n",
+    to: '',
+    why: 'a record of another verb reads current at the same phase, though its own key is outside the digest that would show the change',
+  },
+  {
+    id: 'PD4', file: LIB, tests: [TP],
+    from: '  if (CANONICAL_TEXT_KEYS.has(key) && JSON.stringify(doc) !== raw) {\n',
+    to: '  if (false) {\n',
+    why: 'a record with a member given twice reads current with JSON.parse\'s last value, so a result of two forms or two verdicts hides the first',
   },
 ];
