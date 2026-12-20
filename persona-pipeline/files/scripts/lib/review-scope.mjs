@@ -56,7 +56,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 
 import { analyzeDocument } from './known-limits.mjs';
-import { isAttemptId } from './refine-runs.mjs';
+import { REJECTED_BATCHES_LIMIT, isAttemptId } from './refine-runs.mjs';
 import { scrubGitSelectors } from './peer-snapshot.mjs';
 
 export const REVIEW_LEDGER_SCHEMA = 'review-ledger-1';
@@ -896,12 +896,29 @@ export function activeLimit(f) {
 export const LIMIT_EXITS = Object.freeze(['a', 'b']);
 
 /**
+ * The critique that fed a refine run started at `startedAt`: of `critiques`
+ * (critiqueEvidence's `{ id, began, completed }` rows, the workflow's critique
+ * attempts closed with a completed synthesis), the one whose synthesis
+ * completed last by then, whatever order the record lists them in (verify
+ * #4); undefined when none had. The one rule every reader of a run with no
+ * settled pass uses: the limit evidence below, the Known limits evidence and
+ * the run status the limits proposal is built from (ADR-0073 Decision 5 item
+ * 1, implementation note of 2026-12-20).
+ */
+export function feedingCritique(critiques, startedAt) {
+  const start = Date.parse(startedAt);
+  return critiques.filter((c) => typeof c?.completed === 'string' && Date.parse(c.completed) <= start)
+    .reduce((best, c) => (best === undefined || Date.parse(c.completed) >= Date.parse(best.completed) ? c : best), undefined);
+}
+
+/**
  * Whether a decision's evidence holds against the workflow's refine-run
  * record as it stands (`runs`, lib/refine-runs.mjs decodeRefineRuns's
  * result): null when it does, else why not. The run is the record's last
  * one, not ended `incomplete`; the exit writes limits; the pass is the run's
  * latest settled pass and the evidence attempt that pass's (exit (a) only
- * after a settled final pass). With no pass, the run has settled none, and
+ * after a settled final pass). With no pass, the run has settled none, two of
+ * its batches rejected entirely (`no-settled-pass` before that), and
  * the evidence is the critique that fed it: the last of `critiques` (the
  * workflow's critique attempts that closed with a completed synthesis, `{ id,
  * began, completed }` in their record's order, null when that record cannot
@@ -929,10 +946,12 @@ export function limitEvidenceProblem(runs, { run, exit, pass = null, evidenceAtt
   if (pass === null) {
     if (latest !== undefined) return 'superseded-pass';
     if (exit === 'a') return 'bad-exit';
+    // Only the owner's rejection of every batch leaves a run with no pass
+    // to judge (Decision 3, exit (b)): a run that merely settled none yet
+    // has no evidence of its own (implementation note of 2026-12-20).
+    if ((found.rejected_batches ?? 0) < REJECTED_BATCHES_LIMIT) return 'no-settled-pass';
     if (!Array.isArray(critiques)) return 'critiques-unreadable';
-    // The one completed last, whatever order the record lists them in (#4).
-    const fed = critiques.filter((c) => typeof c?.completed === 'string' && Date.parse(c.completed) <= Date.parse(found.started_at))
-      .reduce((best, c) => (best === undefined || Date.parse(c.completed) >= Date.parse(best.completed) ? c : best), undefined);
+    const fed = feedingCritique(critiques, found.started_at);
     return fed !== undefined && fed.id === evidenceAttempt ? null : 'evidence-mismatch';
   }
   const named = found.passes.find((p) => p.state === 'settled' && p.number === pass);
@@ -1049,6 +1068,12 @@ export function proposeLimitDecision(ledger, proposal, now, hex = randomBytes(3)
       throw refusal(`${it.finding} is a refine-cap limit the critique of generation ${generation} reopened: a later critique judges it before it is deferred again`, 'reopened');
     }
     if (it.severity !== 'MAJOR') throw refusal(`${it.finding} is MAJOR in the ledger, its entry ${it.severity}: a deferral keeps the finding's severity`, 'bad-proposal');
+    // A limit is written in the document its finding was found in: one named
+    // for another would be deferred there and leave its own text as it was.
+    const at = parseLocation(f.location);
+    if (at !== null && at.path.trim() !== '' && knownPath(at.path, new Set([it.path])) === null) {
+      throw refusal(`${it.finding} lies in ${at.path}, not ${it.path}: its limit is written in the document it was found in`, 'wrong-path');
+    }
     if (path !== null && path !== it.path) throw refusal(`a decision defers limits of one document: ${path} and ${it.path}`, 'one-path-per-decision');
     path = it.path;
     out('defer', null);

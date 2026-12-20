@@ -61,6 +61,22 @@ describe('founder: the recorded refine of a document (medium)', () => {
         match(r.stderr, /not proved yet/);
         strictEqual(R.capOf(wf).gate.id, gate.id);
         const limits = { path: 'plan.md', limits: [{ finding: limit, statement: 'The context stays thin.', why: 'It changes no verdict.', revisit: 'At the next plan.' }] };
+        // Evidence the clear would refuse (here the last pass's attempt with
+        // no reviewed tree) gets no proposal: nothing is written on it.
+        strictEqual(R.runsOf(wf).open_run.evidence_problem, null);
+        const saved = readFileSync(wf, 'utf8');
+        const passAttempt = R.runsOf(wf).open_run.last_pass.attempt.id;
+        writeFileSync(wf, saved.split('\n').map((l) => {
+          if (!l.startsWith('review_attempts: ')) return l;
+          const doc = JSON.parse(JSON.parse(l.slice('review_attempts: '.length)));
+          doc.attempts = doc.attempts.map((x) => (x.id === passAttempt ? { ...x, tree: null, tree_reason: 'not-isolated' } : x));
+          return `review_attempts: ${JSON.stringify(JSON.stringify(doc))}`;
+        }).join('\n'));
+        r = D.run('documentLimits', { TEXT_DIR: await D.texts({ 'limits.json': limits }), REFINE_RUN_ID: id });
+        strictEqual(r.status, 1, r.stdout);
+        match(r.stderr, /^✗ the evidence of refine run rr-\S+ \(pass 2, \S+\) reads evidence-no-tree:not-isolated: the clear would refuse it/m);
+        strictEqual(readFileSync(join(dir, 'plan.md'), 'utf8').includes('The context stays thin.'), false);
+        writeFileSync(wf, saved);
         for (let n = 0; n < 2; n++) {
           r = D.run('documentLimits', { TEXT_DIR: await D.texts({ 'limits.json': limits }), REFINE_RUN_ID: id });
           strictEqual(r.status, 0, r.stderr);

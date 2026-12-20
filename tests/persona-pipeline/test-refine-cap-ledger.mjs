@@ -38,14 +38,28 @@ const RUN = 'rr-20261213T000000Z-abcdef';
 const sha = (t) => createHash('sha256').update(t, 'utf8').digest('hex');
 // A refine-run record whose last run, RUN, settled one pass per attempt id in
 // `attempts` (pass n's evidence the n-th id; a third pass the final one).
-const runsDoc = (attempts, { run = RUN, before = [], started = NOW } = {}) => ({
+// With no attempt, the run settled none because two of its batches were
+// rejected entirely (`rejected`, 2 by default then): the only run with no pass
+// whose evidence is the critique that fed it (ADR-0073 Decision 3, exit (b)).
+const rolledBack = (run, n, at) => ({
+  id: `${run}.p${n}`, state: 'rolled-back', opened_at: at, final: false, recritique_only: false,
+  batch: {
+    id: `${run}.p${n}.b`, state: 'rolled-back', begun_at: at, baseline: { kind: 'agent-copy' }, rows: [],
+    decision: { at, requested: [], rejected: [], abandoned: true, all: true },
+    rollback: { at, reverted: [], kept_unreviewed: [], manifest_removed: [], withdrawn_targets: [] },
+  },
+});
+const runsDoc = (attempts, { run = RUN, before = [], started = NOW, rejected = attempts.length === 0 ? 2 : 0 } = {}) => ({
   v: 1,
   runs: [...before, {
-    id: run, state: 'open', started_at: started, rejected_batches: 0, final_grant: attempts.length > 2 ? 'spent' : 'none',
-    passes: attempts.map((a, i) => ({
-      id: `${run}.p${i + 1}`, state: 'settled', opened_at: NOW, final: i >= 2, recritique_only: false,
-      number: i + 1, settled_at: NOW, attempt: { id: a, outcome: 'passed' },
-    })),
+    id: run, state: 'open', started_at: started, rejected_batches: rejected, final_grant: attempts.length > 2 ? 'spent' : 'none',
+    passes: [
+      ...Array.from({ length: rejected }, (_, i) => rolledBack(run, i + 1, started)),
+      ...attempts.map((a, i) => ({
+        id: `${run}.p${rejected + i + 1}`, state: 'settled', opened_at: NOW, final: i >= 2, recritique_only: false,
+        number: i + 1, settled_at: NOW, attempt: { id: a, outcome: 'passed' },
+      })),
+    ],
   }],
 });
 // The critique attempts that closed with a completed synthesis, as the state
@@ -278,6 +292,9 @@ for (const persona of personasFor('scripts/lib/review-scope.mjs')) {
       strictEqual(code({ evidenceAttempt: 'rv-0' }), 'evidence-mismatch');
       strictEqual(code({ pass: null, evidenceAttempt: 'critique-attempt-1' }), null, 'no pass: the run settled none, the critique that fed it its evidence');
       strictEqual(code({ pass: null, runs: runsOf(runsDoc(['rv-0'])) }), 'superseded-pass', 'no pass named while one settled');
+      // Before two batches rejected entirely, a run with no pass has no evidence of its own.
+      strictEqual(code({ pass: null, evidenceAttempt: 'critique-attempt-1', runs: runsOf(runsDoc([], { rejected: 0 })) }), 'no-settled-pass');
+      strictEqual(code({ pass: null, evidenceAttempt: 'critique-attempt-1', runs: runsOf(runsDoc([], { rejected: 1 })) }), 'no-settled-pass');
     });
 
     it('exit (b) with no pass settled takes the critique that fed the run as its evidence, recorded; never a fabricated attempt (C1-F3)', () => {
@@ -403,8 +420,13 @@ for (const persona of personasFor('scripts/lib/review-scope.mjs')) {
       throws(() => RS.applyLimitDecision(reopened, id, args('kl-20261213T000000Z-aaaaaa'), LATER), (err) => err.reason === 'superseded', 'reopened since');
     });
 
+    it('a limit named for another document than its finding was found in is refused (wrong-path)', () => {
+      throws(() => defer(closedWith([NEW('MAJOR')]), [item('G1-F1', { path: 'b.md' })]), (err) => err.reason === 'wrong-path' && /G1-F1 lies in a\.md, not b\.md/.test(err.message));
+      strictEqual(byId(defer(closedWith([NEW('MAJOR', { location: './a.md#L3' })]), [item('G1-F1')]).ledger, 'G1-F1').disposition, 'deferred');
+    });
+
     it('the reason puts the ids first and is cut at its tail to 2000 characters', () => {
-      const { ledger } = defer(closedWith([NEW('MAJOR')]), [item('G1-F1', { statement: 'x'.repeat(1000), path: `${'d/'.repeat(600)}a.md` })]);
+      const { ledger } = defer(closedWith([NEW('MAJOR', { location: `${'d/'.repeat(600)}a.md:3` })]), [item('G1-F1', { statement: 'x'.repeat(1000), path: `${'d/'.repeat(600)}a.md` })]);
       const f = byId(ledger, 'G1-F1');
       strictEqual(f.defer_reason.length, 2000);
       ok(f.defer_reason.startsWith('Known limit K-1 ('));

@@ -2879,3 +2879,134 @@ every shell on the large tier
 document's critique entered, scoped, reviewed by a stub companion's run,
 closed, reconciled, settled and noted, then the refine phase reading the
 carry and closing with a known limit by exit (b).
+
+## Implementation note 2026-12-20 — exit (b) after two batches rejected entirely (S13)
+
+The S12 plan-verify (macro-plan-20261219T182704Z-e3e26e) found that the
+bounded refine reference's limits proposal builder took its evidence from the
+refine run's last settled pass alone, and refused a run that settled none
+("not open with a settled pass"), although Decision 5 item 1 judges a run
+stopped after two batches rejected entirely (Decision 6) on the critique that
+fed it, and `limitEvidenceProblem` and `knownLimitsEvidence` already selected
+that critique (implementation note of 2026-12-15). The owner's way to close
+such a run with its deferrable findings as limits, exit (b), was closed by the
+runbook, not by the rule.
+
+The selection is now one function, `feedingCritique` in
+`scripts/lib/review-scope.mjs` (of the workflow's critique attempts closed
+with a completed synthesis, the one completed last by the run's start), which
+both evidence checks call. `refine-run-status` reports it for an open run that
+settled no pass, as `open_run.fed_by` (`{attempt, completed}`, or null; with
+`fed_by_reason: critiques-unreadable` when the review attempts cannot be
+read). The builder takes exit (b) with `pass` null and that attempt as its
+evidence, and refuses, naming what to do, a run whose batches were not
+rejected twice (settle a pass first), an unreadable review record (repair it)
+and a run no critique fed (exit (c) with a follow-up).
+
+Its review (review-20261219T235426Z-d15b07) found that the evidence checks
+themselves accepted a run with no pass settled and no batch rejected: a
+deferral could be recorded right after a run started. Both checks now require
+the run's two batches rejected entirely (`no-settled-pass` otherwise), as
+Decision 3 states exit (b) with no pass settled. The review also found two
+mutation anchors the extraction moved (Q54, Q60 of
+`scripts/mutation-specs/review-scope.mjs`, now on `feedingCritique`) and an
+assertion that matched the source line Node echoes with a crash rather than
+the builder's own message.
+
+A second review (review-20261220T034520Z-427461) reproduced three more ways
+to a wrong close or a stray limit, and each is fixed:
+
+- The clear judged the evidence by selecting the feeding critique again, not
+  by the attempt the applied decision names: with that attempt pruned from
+  the review record and another critique completed before the run, the other
+  one stood in for it and the gate cleared. The clear now passes the attempts
+  its no-pass decisions name to `knownLimitsEvidence`, which reads
+  `unavailable (evidence-not-the-decision's:<attempt>)` when the critique it
+  selects is not that one.
+- The builder proposed exit (b) at a gate that did not offer it (an open
+  blocker after the two rejected batches leaves exit (c) alone), so the limit
+  was written and deferred where the gate takes none. It now reads
+  `refine-cap-status` and proposes exit (b) only while the run's pending
+  refine-cap gate offers it, after a settled pass as well as with none.
+- A local-only feeding critique was proposed, and its limit written and
+  deferred, before the clear refused it (`evidence-local-only`); taking exit
+  (c) then left the limit deferred. Its refine-verify
+  (refine-verify-20261220T040829Z-1f0bc7) found the same for a local-only
+  settled pass and for evidence with no reviewed tree. `refine-run-status`
+  now names, for the open run, why the attempt its limits would rest on is
+  no evidence the clear accepts (`evidence_problem`: pruned, local-only, no
+  reviewed tree, or the record unreadable), and the builder refuses such a
+  run before any write, with or without a settled pass.
+
+It also found `knownLimitsEvidence` reading an unreadable review record as no
+critique (`no-settled-pass`); it now reads `not-comparable
+(critiques-unreadable)`.
+
+A third review (review-20261220T042752Z-a71d18) found that a check made piece by piece
+still let through what the clear refuses: evidence whose review was never
+dated (a registration that failed), and a checkout with `core.filemode`
+false. The builder now runs the clear's own judgment before anything is
+written, `known-limits-evidence --precheck true`, which judges the evidence
+as the clear does but neither compares the limit set each path holds (the
+limits are not written yet) nor stops at a write still pending (the writer's
+to finish); a refusal there writes nothing. This also refuses the stale
+evidence the second review left as a limit. The same review found a limit
+named for another document than the one its finding lies in written there
+and the finding deferred; `review-limits-propose` now refuses it
+(`wrong-path`).
+
+Its refine-verify (refine-verify-20261220T050426Z-a474db) found the check
+before the write judging one document only: limits in a second document were
+refused, the first document's write read as a change outside its scope. The
+check now judges, with the document about to be written, every document this
+run wrote limits in, as the clear judges them together. A write a crash
+stopped before its rename may leave its temporary file, which the check no
+longer counts as a change: the writer removes it when the block runs again.
+
+Tests (`tests/persona-pipeline/test-bounded-refine-rejected-limits.mjs`,
+medium, in bash through the reference's blocks, on S12's lifecycle ledger): a
+founder lifecycle whose critique ran on a stub companion, its refine phase
+stopped at the cap gate after two batches rejected entirely, proposes the
+limit on the feeding critique, writes and defers it, and clears the gate with
+exit (b); a local-only critique and a gate offering exit (c) alone are refused
+by the builder before any write; with the document changed after the critique
+(`plan.md:unrecorded-change`), and with the decision's critique replaced by
+another, the gate stays; with the critique's attempt gone from the record,
+and with that record unreadable, the builder refuses before any write; a run
+that settled no pass before two batches were rejected is refused.
+`test-bounded-refine-documents.mjs` refuses a settled pass whose attempt has
+no reviewed tree, and `test-refine-cap-ledger.mjs` holds the rule in process,
+`wrong-path` among it. The scenario is split over three files
+(`test-bounded-refine-rejected-limits.mjs`, `-refusals.mjs`, `-evidence.mjs`,
+sharing `_bounded-refine-rejected-fixture.mjs`), each under the suite's
+per-file bound; the first holds the close in one document and in two.
+Mutation cases B27 to B37
+(`scripts/mutation-specs/bounded-refine.mjs`) and Q70 and Q71
+(`scripts/mutation-specs/review-scope.mjs`).
+
+Known limits, on rarer paths than the ones fixed (the owner rule of
+2026-10-25):
+
+- The builder checks the gate and the evidence, and the evidence again under
+  no lock: a change between its check and the write is the clear's to find,
+  and leaves the limit deferred if the owner then takes exit (c). The writers it calls
+  (`review-limits-propose`, `known-limits-write`, `review-limits-defer`) do
+  not check the pending gate under the workflow lock, and a proposal may name
+  a finding the gate does not list as a limit, whose decision the clear then
+  does not bind. Both need a writer called outside the block or a
+  `limits.json` naming a finding outside the gate.
+- A write a crash stopped before its rename, followed by an edit of the same
+  document before the block runs again: the check before the write does not
+  compare a path with a write still pending, so the limit is deferred and the
+  clear then refuses the edit; exit (c) leaves it deferred. The temporary
+  file such a crash leaves is skipped by its exact name, with no test of its
+  own.
+- A finding recorded at an absolute location whose path ends in another
+  document's (`/checkout/sub/plan.md` for `plan.md`) may be deferred in that
+  other document; critique records artifact-relative locations, so only a
+  hand-written location reaches it.
+- The feeding critique is selected by its completion time as the review
+  record holds it; a calendar-invalid time there (a hand-edited record) is
+  read as JavaScript normalizes it.
+- Exit (b) with no pass settled still needs a critique recorded before the
+  run; a first run with none has no evidence, and the builder says so.

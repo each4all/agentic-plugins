@@ -61,7 +61,7 @@ import {
 } from 'node:fs/promises';
 import { closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname, basename, isAbsolute, resolve as resolvePath, sep as pathSep } from 'node:path';
+import { join, dirname, basename, isAbsolute, resolve as resolvePath, sep as pathSep, posix } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { hrtime, pid } from 'node:process';
 // ADR-0018 §sub-2 — `currentGitBranch` shells out to `git branch
@@ -135,6 +135,7 @@ import {
   finishRollback,
   isBatchRowId,
   isNoRunAttempt,
+  REJECTED_BATCHES_LIMIT,
   isRepoPath,
   openPass as openRefinePass,
   presentBatch,
@@ -339,6 +340,7 @@ import {
   currentBranch,
   decideScope,
   emptyLedger,
+  feedingCritique,
   limitDecisionProblem,
   limitRemovalStands,
   limitRemovals,
@@ -7711,13 +7713,50 @@ export async function writeRefineRun({
 /** Read-only: the refine-run record as a reader sees it (lib/refine-runs.mjs). */
 export async function readRefineRuns({ workflowPath }) {
   const { frontmatter } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
-  const runs = projectRefineRuns(frontmatter[REFINE_RUNS_KEY]);
+  const projected = projectRefineRuns(frontmatter[REFINE_RUNS_KEY]);
+  // ADR-0073 Decision 5 item 1 (implementation note of 2026-12-20) — an open
+  // run that settled no pass (two batches rejected entirely) is judged on the
+  // critique that fed it: its attempt, for the limits proposal to name as its
+  // evidence (feedingCritique, as the evidence checks select it); null when
+  // no critique had completed by the run's start, and then, when the review
+  // attempts cannot be read, `fed_by_reason` says so.
+  const open = projected.open_run;
+  let runs = projected;
+  if (open && open.last_pass === null) {
+    const critiques = critiqueEvidence(frontmatter);
+    const fed = fedBy(critiques, open.started_at);
+    runs = { ...projected, open_run: { ...open, fed_by: fed, ...(critiques === null ? { fed_by_reason: 'critiques-unreadable' } : {}), evidence_problem: evidenceProblem(frontmatter, fed?.attempt) } };
+  } else if (open && open.last_pass) {
+    runs = { ...projected, open_run: { ...open, evidence_problem: evidenceProblem(frontmatter, open.last_pass.attempt?.id) } };
+  }
   if (!runs.last_ended) return runs;
   // Whether a critique brought refine back since that run ended, as the start
   // reads it; null when the review attempts cannot be read.
   const review = decodeReviewAttempts(frontmatter[REVIEW_ATTEMPTS_KEY]);
   const unusable = review.state === 'later-version' || review.state === 'unreadable';
   return { ...runs, last_ended: { ...runs.last_ended, critique_since: unusable ? null : critiqueBegunAfter(review.doc?.attempts ?? [], runs.last_ended.ended_at) } };
+}
+
+function fedBy(critiques, startedAt) {
+  const fed = Array.isArray(critiques) ? feedingCritique(critiques, startedAt) : undefined;
+  return fed === undefined ? null : { attempt: fed.id, completed: fed.completed };
+}
+
+// Why the attempt an open run's limits would rest on (its last settled
+// pass's, or the critique that fed it) is no evidence the clear accepts,
+// read from the review record as knownLimitsEvidence reads it: pruned,
+// local-only, or with no reviewed tree; null when none of these holds, or
+// when there is no attempt (the builder says so on its own). The tree
+// comparison stays the clear's.
+function evidenceProblem(frontmatter, attemptId) {
+  if (typeof attemptId !== 'string') return null;
+  const review = decodeReviewAttempts(frontmatter[REVIEW_ATTEMPTS_KEY]);
+  if (review.state === 'later-version' || review.state === 'unreadable') return 'review-attempts-unreadable';
+  const attempt = (review.doc?.attempts ?? []).find((a) => a?.id === attemptId);
+  if (attempt === undefined) return 'evidence-attempt-pruned';
+  if (isNoRunAttempt(attempt)) return 'evidence-local-only';
+  if ((attempt.tree?.worktree_tree ?? null) === null) return `evidence-no-tree:${attempt.tree_reason ?? 'none'}`;
+  return null;
 }
 
 // A critique since `iso`: an attempt of the critique phase, of a critique
@@ -9793,6 +9832,7 @@ async function refineCapCoverage({ workflowPath, repoRoot, frontmatter, run, cla
   if (classification.deliverable === 'designer-post-code') return problems;
   const ledger = await reviewLedgerOrNull(workflowPath, frontmatter);
   const paths = new Map();
+  const bound = [];
   for (const key of limits) {
     const path = pathOf(key);
     if (path === null) {
@@ -9812,6 +9852,7 @@ async function refineCapCoverage({ workflowPath, repoRoot, frontmatter, run, cla
       continue;
     }
     paths.get(path).push({ key, finding: f });
+    if (decision.pass === null) bound.push(decision.evidence_attempt);
   }
   const expected = {};
   for (const [path, wanted] of paths) {
@@ -9852,7 +9893,7 @@ async function refineCapCoverage({ workflowPath, repoRoot, frontmatter, run, cla
     expected[path] = entries.map((e) => e.id);
   }
   if (Object.keys(expected).length > 0) {
-    const evidence = await knownLimitsEvidence({ workflowPath, repoRoot, runId: run.id, expected: { limits: expected } });
+    const evidence = await knownLimitsEvidence({ workflowPath, repoRoot, runId: run.id, expected: { limits: expected }, boundAttempts: bound });
     if (evidence.outcome !== 'carried') problems.push(`the evidence reads ${evidence.outcome} (${[...evidence.reasons, ...evidence.paths.map((p) => `${p.path}:${p.reason}`)].join(', ') || 'no reason'})`);
   }
   return problems;
@@ -10526,7 +10567,12 @@ export const KNOWN_LIMITS_EVIDENCE_OUTCOMES = Object.freeze(['carried', 'left', 
  * is the evidence the refine-cap clear (S8) reads before exit (b), and a
  * commit surface for documents, when one exists, must apply the same carry.
  */
-export async function knownLimitsEvidence({ workflowPath, repoRoot, runId, expected, hooks = {} }) {
+// `precheck`: the same judgment before the limits are written, so a limit
+// is never written on evidence the clear will refuse. The limit set each
+// path holds is not compared (the limits are not written yet), and a write
+// still pending is the writer's to finish; everything else is judged as the
+// clear judges it.
+export async function knownLimitsEvidence({ workflowPath, repoRoot, runId, expected, boundAttempts = [], precheck = false, hooks = {} }) {
   if (expected === null || typeof expected !== 'object' || Array.isArray(expected) || Object.keys(expected).some((k) => k !== 'limits')
     || expected.limits === null || typeof expected.limits !== 'object' || Array.isArray(expected.limits) || Object.keys(expected.limits).length === 0) {
     throw new Error('known-limits-evidence: the expected file is not {"limits": {"<path>": ["K-<n>", ...]}} naming at least one path');
@@ -10567,10 +10613,20 @@ export async function knownLimitsEvidence({ workflowPath, repoRoot, runId, expec
     // run that stopped before any pass settled (two batches rejected
     // entirely) is judged on the critique that fed it: the one completed
     // last before the run started, as limitEvidenceProblem selects it.
-    const fed = (critiqueEvidence(frontmatter) ?? []).filter((c) => Date.parse(c.completed) <= Date.parse(run.started_at))
-      .reduce((best, c) => (best === undefined || Date.parse(c.completed) >= Date.parse(best.completed) ? c : best), undefined);
+    if ((run.rejected_batches ?? 0) < REJECTED_BATCHES_LIMIT) return end('unavailable', 'no-settled-pass');
+    const critiques = critiqueEvidence(frontmatter);
+    if (critiques === null) return end('not-comparable', 'critiques-unreadable');
+    const fed = feedingCritique(critiques, run.started_at);
     if (fed === undefined) return end('unavailable', 'no-settled-pass');
     out.attempt = fed.id;
+    // The decisions the clear reads name the attempt they were proposed on:
+    // a critique selected again in its place (the bound one pruned since)
+    // is no evidence of theirs.
+    const bound = [...new Set(boundAttempts)];
+    if (bound.length > 0 && (bound.length > 1 || bound[0] !== fed.id)) {
+      out.attempt = bound.length === 1 ? bound[0] : null;
+      return end('unavailable', `evidence-not-the-decision's:${bound.join('|')}`);
+    }
   }
   const attempts = decodeReviewAttempts(frontmatter[REVIEW_ATTEMPTS_KEY]);
   if (attempts.state === 'later-version' || attempts.state === 'unreadable') return end('not-comparable', `review-attempts-unreadable:${attempts.diagnostic}`);
@@ -10657,6 +10713,14 @@ export async function knownLimitsEvidence({ workflowPath, repoRoot, runId, expec
     changes.push({ oldMode: m[1], newMode: m[2], oldBlob: m[3], newBlob: m[4], status: m[5], path: line.slice(tab + 1) });
   }
   const scope = new Set(Object.keys(expected.limits));
+  // Before a write, the documents this run already wrote limits in are judged
+  // with the one about to be written, as the clear judges them all together.
+  const runOps = (record.doc?.ops ?? []).filter((o) => o.run === runId);
+  if (precheck) for (const o of runOps) scope.add(o.path);
+  // A write a crash stopped before its rename may leave its temporary file:
+  // the writer removes it when the block runs again, so it is no change.
+  const pendingTmp = new Set(precheck ? runOps.filter((o) => o.state === 'pending' && typeof o.id === 'string')
+    .map((o) => posix.join(posix.dirname(o.path), `.${posix.basename(o.path)}.${o.id}.tmp`)) : []);
   let worst = 'carried';
   const note = (entry) => {
     out.paths.push(entry);
@@ -10665,7 +10729,7 @@ export async function knownLimitsEvidence({ workflowPath, repoRoot, runId, expec
   // The full limit set each scope path holds in the captured tree, and the
   // owner resolution of each accepted entry there.
   for (const p of scope) {
-    const want = [...expected.limits[p]].sort();
+    const want = [...(expected.limits[p] ?? [])].sort();
     const fail = (outcome, reason) => {
       out.limits[p] = { expected: want, found: null, match: false };
       note({ path: p, outcome, reason });
@@ -10692,7 +10756,7 @@ export async function knownLimitsEvidence({ workflowPath, repoRoot, runId, expec
       continue;
     }
     const found = entries.map((e) => e.id).sort();
-    const match = found.length === want.length && found.every((id, i) => id === want[i]);
+    const match = precheck || (found.length === want.length && found.every((id, i) => id === want[i]));
     out.limits[p] = { expected: want, found, match };
     if (!match) note({ path: p, outcome: 'left', reason: 'limit-set-mismatch' });
     const unresolved = unresolvedAccepted(entries, body);
@@ -10701,10 +10765,11 @@ export async function knownLimitsEvidence({ workflowPath, repoRoot, runId, expec
   const ops = record.doc.ops;
   // A write still pending on an artifact may or may not have reached it,
   // whether or not the file differs from the tree reviewed.
-  for (const p of scope) {
+  for (const p of precheck ? [] : scope) {
     if (ops.some((o) => o.path === p && o.state === 'pending')) note({ path: p, outcome: 'not-comparable', reason: 'operation-pending' });
   }
   for (const c of changes) {
+    if (c.status === 'A' && pendingTmp.has(c.path)) continue;
     const entry = { path: c.path, outcome: 'left', reason: null, operations: [] };
     if (!scope.has(c.path)) entry.reason = 'outside-scope';
     else if (c.status !== 'M') entry.reason = { A: 'added', D: 'deleted', T: 'type-changed' }[c.status] ?? `status-${c.status}`;
@@ -15926,7 +15991,7 @@ function cliPrintHelp() {
       '    a source cannot be read or a limit awaits the reconcile.',
       '',
       '  known-limits-evidence --workflow-path <path> --repo-root <checkout> --run-id <id>',
-      '                        --expected-file <path>',
+      '                        --expected-file <path> [--precheck true|false]',
       '    Read-only (K-3). Whether the only change since the refine run\'s last',
       '    settled pass was reviewed is its recorded Known limits writes, proved',
       '    byte for byte, with {"limits": {"<path>": ["K-<n>", ...]}} the whole',
@@ -17084,13 +17149,15 @@ async function cliRun(subcommand, flags) {
       }
 
       case 'known-limits-evidence': {
-        cliTmpdirOnly(flags, ['workflow-path', 'repo-root', 'run-id', 'expected-file']);
+        cliTmpdirOnly(flags, ['workflow-path', 'repo-root', 'run-id', 'expected-file', 'precheck']);
         cliRequire(flags, ['workflow-path', 'repo-root', 'run-id', 'expected-file']);
+        if (flags.precheck !== undefined && flags.precheck !== 'true' && flags.precheck !== 'false') throw new Error('known-limits-evidence: --precheck is true or false');
         const out = await knownLimitsEvidence({
           workflowPath: flags['workflow-path'],
           repoRoot: flags['repo-root'],
           runId: flags['run-id'],
           expected: readJsonFile(flags['expected-file'], '--expected-file'),
+          precheck: flags.precheck === 'true',
         });
         process.stdout.write(`${JSON.stringify(out)}\n`);
         return out.outcome === 'carried' ? 0 : 2;
