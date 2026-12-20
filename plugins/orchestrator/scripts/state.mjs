@@ -123,7 +123,7 @@ import {
 import { moveCutover, moveRollback, planCutover, planRollback, verifyCutover } from './lib/cutover.mjs';
 import { laneAdvice, laneAdviceLine } from './lib/lane-advice.mjs';
 import { localizeCommand, sessionAdvice, sessionAdviceFromInput } from './lib/session-advice.mjs';
-import { MACRO_BOUNDARIES, allStops, callerEnvironment, continueCheckAnswer, continueCheckExit } from './lib/continue-check.mjs';
+import { MACRO_BOUNDARIES, allStops, callerEnvironment, checkAdviceHints, continueCheckAnswer, continueCheckExit, continueCheckText } from './lib/continue-check.mjs';
 import { readContextReading } from './lib/context-reading.mjs';
 import { parseCommandArguments, readCommandArguments } from './lib/command-args.mjs';
 import { macroInDefaultRoot, nextWorktreeProposal, worktreeProposalText } from './lib/worktree-proposal.mjs';
@@ -2329,6 +2329,42 @@ export async function checkMacroBasis({ workflowPath, basis }) {
     assertFirstWriteBasis(frontmatter, body, expected, workflowPath);
     return { basis_checked: true, revision: projectRevision(frontmatter) };
   });
+}
+
+/**
+ * W1a (ADR-0074 Decision 5, item 3) — what a persona's close-done check reads
+ * of the macro its archived child belongs to, read-only and in one parse: the
+ * revision and publication digest the macro's done compares under its lock
+ * (`--expect-revision --expect-digest`), the owner gate, whether the macro is
+ * terminal, its pending peer runs, and the subtask as the macro records it
+ * (status and owner). Throws when the file is not a macro this version reads
+ * or holds no such subtask.
+ */
+export async function subtaskBasis({ workflowPath, subtaskId }) {
+  if (typeof workflowPath !== 'string' || workflowPath === '') throw new Error('subtask-basis: --workflow-path is required');
+  if (typeof subtaskId !== 'string' || subtaskId === '') throw new Error('subtask-basis: --subtask-id is required');
+  const st = lstatSync(workflowPath);
+  if (!st.isFile()) throw new Error(`subtask-basis: ${workflowPath} is not a regular file`);
+  const { frontmatter: fm, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+  if (fm.workflow_type !== 'macro') throw new Error(`subtask-basis: ${workflowPath} is not a macro`);
+  const subtasks = Array.isArray(fm.plan?.subtasks) ? fm.plan.subtasks : [];
+  const sub = subtasks.find((x) => x?.id === subtaskId) ?? null;
+  if (sub === null) throw new Error(`subtask-basis: the macro has no subtask ${JSON.stringify(subtaskId)}`);
+  const gate = typeof fm.awaiting_owner_gate === 'string' && fm.awaiting_owner_gate !== '' ? fm.awaiting_owner_gate : null;
+  return {
+    workflow_path: workflowPath,
+    workflow_id: fm.workflow_id ?? null,
+    revision: projectRevision(fm),
+    digest: publicationDigest(fm, body),
+    owner_gate: gate,
+    terminal: fm.terminal_marker === true,
+    pending_runs: Array.isArray(fm.pending_ensemble) ? fm.pending_ensemble.length : 0,
+    subtask: {
+      id: sub.id,
+      status: sub.status ?? null,
+      engineer_workflow_id: typeof sub.engineer_workflow_id === 'string' && sub.engineer_workflow_id !== '' ? sub.engineer_workflow_id : null,
+    },
+  };
 }
 
 export function assembleWorkflowFile(frontmatter, body) {
@@ -7716,51 +7752,10 @@ export function macroProposal({ fm, subtaskId = null, workflowId = null, consens
   return out('/orchestrator:resume', 'nothing-ready');
 }
 
-// W2 — the answer as a proposal prints it (--format text): its next_command
-// and session fields, aligned as the seven-field template, and the stop with
-// its reason, the owner gate beside it, and why.
-export function continueCheckText(answer) {
-  const pad = (label) => `- ${label}:`.padEnd(25);
-  const lines = [`${pad('next_command')}${answer.resume_command ?? 'none'}`];
-  const a = answer.session_advice;
-  if (a) {
-    lines.push(`${pad('session')}${a.session} — ${a.reason}`, `${' '.repeat(25)}new session: ${a.new_session}`);
-  } else {
-    lines.push(`${pad('session')}none — no advice: ${answer.detail?.advice_error ?? 'the check computed none'}`);
-  }
-  const gate = answer.detail?.gate ? `, owner gate ${answer.detail.gate}` : '';
-  lines.push(`${answer.decision}: ${answer.reason}${gate}${answer.detail?.message ? ` — ${answer.detail.message}` : ''}`);
-  if (answer.detail?.unreadable) lines.push(`unreadable: ${answer.detail.unreadable}`);
-  if (Array.isArray(answer.detail?.archive_blocked)) lines.push(`archive blocked: ${answer.detail.archive_blocked.join(', ')} (the Stop hook's gates)`);
-  return lines.join('\n');
-}
-
-// W2 (O2 of 2026-12-11) — what only the session knows, from --advice-file:
-// a background task it launched and the step waits on, what the resolution
-// needs from this conversation, and the checkout the step runs in when it is
-// another. The command, what it resumes, a seam, a context reading and
-// chainContinues are the check's, and refused here.
-const ADVICE_HINT_KEYS = Object.freeze(['backgroundTask', 'needsConversation', 'checkout']);
-export function checkAdviceHints(hints) {
-  if (hints === null || typeof hints !== 'object' || Array.isArray(hints)) throw new Error('continue-check: the advice file holds a JSON object');
-  for (const k of Object.keys(hints)) {
-    if (!ADVICE_HINT_KEYS.includes(k)) {
-      throw new Error(`continue-check: the advice file may name only ${ADVICE_HINT_KEYS.join(', ')} (got ${JSON.stringify(k)}); the command, what it resumes, a seam and the context are the check's`);
-    }
-  }
-  const out = {};
-  for (const k of ADVICE_HINT_KEYS) {
-    if (!Object.hasOwn(hints, k) || hints[k] === null) continue;
-    const v = hints[k];
-    // eslint-disable-next-line no-control-regex
-    if (typeof v !== 'string' || v.trim() === '' || v.length > 512 || /[\u0000-\u001f\u007f\u2028\u2029]/.test(v)) {
-      throw new Error(`continue-check: ${k} in the advice file is one non-blank line of at most 512 characters`);
-    }
-    if (k === 'checkout' && !isAbsolute(v)) throw new Error('continue-check: checkout in the advice file is an absolute path');
-    out[k] = v;
-  }
-  return out;
-}
+// W2 — the answer as a proposal prints it (--format text), and what only
+// the session knows (--advice-file): the shared reducer's, as every
+// persona's check uses them (W1a).
+export { checkAdviceHints, continueCheckText };
 
 export async function continueClaim({
   op, workflowPath, repoRoot, host = 'claude', transition, claimId, outcome, expectRevision, expectDigest,
@@ -8319,6 +8314,10 @@ function cliPrintHelp() {
       '    owner and the rationale that file records. Writes the reason to --reason-out;',
       '    exit 3 refused (the reason on stderr), 1 an error.',
       '',
+      '  subtask-basis --workflow-path <path> --subtask-id <id>',
+      '    W1a — read-only: the macro\'s revision and publication digest, owner gate,',
+      '    terminal marker, pending runs and the subtask\'s status and owner, as a',
+      '    persona\'s close-done check reads them before the macro\'s done.',
       '  basis-check --workflow-path <path> --expect-revision <n> --expect-digest <sha256>',
       "    ADR-0074 Decision 5, item 2 — a continued transition's first write",
       '    (subtask-update, set-terminal; basis-check, read-only, for next after its',
@@ -9580,6 +9579,15 @@ async function cliRun(subcommand, flags) {
         } else {
           process.stdout.write(`${flags['workflow-path']}\n`);
         }
+        return 0;
+      }
+
+      // W1a — a persona's close-done check reads the macro's basis and its
+      // subtask here, writing nothing.
+      case 'subtask-basis': {
+        cliTmpdirOnly(flags, ['workflow-path', 'subtask-id']);
+        cliRequire(flags, ['workflow-path', 'subtask-id']);
+        process.stdout.write(`${JSON.stringify(await subtaskBasis({ workflowPath: flags['workflow-path'], subtaskId: flags['subtask-id'] }))}\n`);
         return 0;
       }
 

@@ -59,7 +59,8 @@ export const COMMAND_GRAMMARS = Object.freeze({
   },
   done: {
     usage:
-      '/orchestrator:done <subtask-id> [--pr=<n>] [--commit=<sha>] [--correct] [--no-commit [--close-result=<path>]] ' +
+      '/orchestrator:done <subtask-id> [--pr=<n>] [--commit=<sha>] [--correct] ' +
+      '[--no-commit [--close-result=<path> [--expect-revision=<n> --expect-digest=<sha256>]]] ' +
       '[--waive-dispatch] [--accept-landed-change] [--workflow=<id>] [--integration-branch=<branch>] [<reason>]',
     subtask: 'required',
     reason: true,
@@ -72,6 +73,11 @@ export const COMMAND_GRAMMARS = Object.freeze({
       // no-change close printed, as a file; done --no-commit takes its reason
       // when no reason is typed (state.mjs close-result-check judges it).
       { name: 'close-result', field: 'close_result', kind: 'value' },
+      // W1a (ADR-0074 Decision 5, items 2 and 3) — the macro's revision and
+      // publication digest a persona's close-done check read: the write
+      // compares them under the macro's lock (subtask-update).
+      { name: 'expect-revision', field: 'expect_revision', kind: 'value' },
+      { name: 'expect-digest', field: 'expect_digest', kind: 'value' },
       { name: 'waive-dispatch', field: 'waive_dispatch', kind: 'switch' },
       { name: 'accept-landed-change', field: 'accept_landed_change', kind: 'switch' },
       WORKFLOW,
@@ -211,6 +217,12 @@ export function parseCommandArguments(command, text) {
   // done: --close-result carries a no-change close's reason, so it belongs to
   // --no-commit alone.
   if (given.has('close-result') && fields.no_commit !== true) refuse('--close-result is given only with --no-commit');
+  // done: the basis a continued close-done read goes with that close's
+  // result, and its two halves together, each as the write takes it.
+  if ((given.has('expect-revision') || given.has('expect-digest')) && !given.has('close-result')) refuse('--expect-revision and --expect-digest are given only with --close-result');
+  if (given.has('expect-revision') !== given.has('expect-digest')) refuse('--expect-revision and --expect-digest go together');
+  if (given.has('expect-revision') && !/^(0|[1-9]\d{0,15})$/.test(fields.expect_revision)) refuse(`--expect-revision is a whole number of zero or more (got ${shown(fields.expect_revision)})`);
+  if (given.has('expect-digest') && !/^[0-9a-f]{64}$/.test(fields.expect_digest)) refuse('--expect-digest is a sha256 digest (64 lowercase hex characters)');
   // A value is one word, so a path holding a space would leave its rest as a
   // reason, which wins over the close result: with --close-result, a typed
   // reason follows a lone '--' only.
