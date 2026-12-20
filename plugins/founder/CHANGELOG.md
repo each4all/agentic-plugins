@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.29.0](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.28.0...plugin-founder-v0.29.0) (2026-12-20)
+
+
+### Features
+
+* **founder:** continue a verb chain interactively from the session advice ([16b96ab](https://github.com/each4all/agentic-plugins/commit/16b96ab27da8ac29b1ebee1d66c24f6b91d509e0))
+* **founder:** read the start phase record phase_done ([d9d067b](https://github.com/each4all/agentic-plugins/commit/d9d067b4cf7bc4bf165fd165dfe304f041379e6e))
+
+
+### Bug Fixes
+
+* **founder:** keep the entry guard free of positional parameters ([c34364f](https://github.com/each4all/agentic-plugins/commit/c34364f76d7b338c4735fe59f0a6925328c43cae))
+
 ## [0.28.0](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.27.0...plugin-founder-v0.28.0) (2026-12-20)
 
 

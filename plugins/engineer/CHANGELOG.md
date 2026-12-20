@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.49.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.48.0...plugin-engineer-v0.49.0) (2026-12-20)
+
+
+### Features
+
+* **engineer:** continue a verb chain interactively from the session advice ([76d9ed1](https://github.com/each4all/agentic-plugins/commit/76d9ed1e44cd04bcacd76a97444f68a43a81c093))
+* **engineer:** read the start phase record phase_done ([9e27346](https://github.com/each4all/agentic-plugins/commit/9e2734665d205b7d5cfb26b5b9564727d650555e))
+
+
+### Bug Fixes
+
+* **engineer:** keep the entry guard free of positional parameters ([88b6390](https://github.com/each4all/agentic-plugins/commit/88b6390598f3ffcb9207e8b928757415a8474035))
+
 ## [0.48.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.47.0...plugin-engineer-v0.48.0) (2026-12-20)
 
 
