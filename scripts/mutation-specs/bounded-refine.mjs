@@ -2,12 +2,14 @@
 // (ADR-0073 Decisions 1 to 3, amendment of 2026-12-16: the reference
 // core/skills/_shared/references/bounded-refine.md and finish-verb's refusal)
 //
-// Run (five checks of at most 6 ids):
+// Run (seven checks of at most 6 ids):
 //      npm run mutate -- scripts/mutation-specs/bounded-refine.mjs --only B1,B2,B3,B4,B5,B6
 //      npm run mutate -- scripts/mutation-specs/bounded-refine.mjs --only B7,B8,B9,B10,B11,B12
 //      npm run mutate -- scripts/mutation-specs/bounded-refine.mjs --only B13,B14,B15,B16
 //      npm run mutate -- scripts/mutation-specs/bounded-refine.mjs --only B17,B18,B19,B20,B21,B22
 //      npm run mutate -- scripts/mutation-specs/bounded-refine.mjs --only B23,B24,B25,B26
+//      npm run mutate -- scripts/mutation-specs/bounded-refine.mjs --only B27,B28,B29
+//      npm run mutate -- scripts/mutation-specs/bounded-refine.mjs --only B30,B31,B32,B33,B34,B35,B36,B37
 //
 // WHY THIS NEEDS A SPEC AT ALL. The record counts passes only when the
 // runbook's blocks hold their order: a pass opened over an unjudged one, a
@@ -24,10 +26,11 @@ const FOUNDER_STATE = 'plugins/founder/scripts/state.mjs';
 
 const DOCS = 'tests/persona-pipeline/test-bounded-refine-documents.mjs';
 const LIFE = 'tests/persona-pipeline/test-bounded-refine-lifecycle.mjs';
+const REJECTED = ['limits', 'refusals', 'evidence'].map((n) => `tests/persona-pipeline/test-bounded-refine-rejected-${n}.mjs`);
 const BATCH = 'tests/persona-pipeline/test-refine-batch.mjs';
 const STATE = 'plugins/engineer/scripts/state.mjs';
 
-export const TESTS = [T, GATES, DOCS, LIFE, BATCH];
+export const TESTS = [T, GATES, DOCS, LIFE, BATCH, ...REJECTED];
 
 export const MUTATIONS = [
   {
@@ -186,5 +189,75 @@ export const MUTATIONS = [
     from: "?6:0)' -- \"$PHASE\"",
     to: "?6:0)' \"$PHASE\"",
     why: 'a PHASE that node reads as its own option (-v) ends the check with success, and an ended lifecycle is entered',
+  },
+  // ADR-0073 Decision 5 item 1 (implementation note of 2026-12-20, S13): the
+  // limits proposal of a run that settled no pass.
+  {
+    id: 'B27', file: FOUNDER_REF, tests: REJECTED,
+    from: 'if(!lp&&!(run.fed_by&&run.fed_by.attempt))no(',
+    to: 'if(!lp)no(',
+    why: 'a run stopped after two batches rejected entirely gets no proposal, so exit (b) on the critique that fed it is closed to the owner although the evidence holds',
+  },
+  {
+    id: 'B28', file: FOUNDER_REF, tests: REJECTED,
+    from: 'if(!lp&&!(run.fed_by&&run.fed_by.attempt))no(',
+    to: 'if(false)no(',
+    why: 'a run no critique fed reaches the proposal with nothing to name, and the owner is not told that exit (b) rests on no review and the way on is exit (c)',
+  },
+  {
+    id: 'B29', file: FOUNDER_REF, tests: REJECTED,
+    from: 'if(!lp&&!(run.rejected_batches>=2))no(',
+    to: 'if(false)no(',
+    why: 'a run that settled no pass before two batches were rejected reaches the proposal, and the owner is not told to settle a pass first',
+  },
+  // The second review of S13: what the clear would refuse only after the
+  // section and the ledger were written, and the decision's own evidence.
+  {
+    id: 'B30', file: FOUNDER_REF, tests: REJECTED,
+    from: 'if(run.evidence_problem)no(',
+    to: 'if(false)no(',
+    why: 'evidence the clear refuses (a local-only feeding critique here) gets a proposal: the limit is written and deferred before the clear refuses it, and stays deferred when the owner takes exit (c)',
+  },
+  {
+    id: 'B31', file: FOUNDER_REF, tests: REJECTED,
+    from: 'if(ex==="b"&&!(g&&g.kind==="refine-cap"',
+    to: 'if(false&&!(g&&g.kind==="refine-cap"',
+    why: 'a gate that offers exit (c) alone (an open blocker) still gets an exit (b) proposal, and the limit is written and deferred where the gate takes none',
+  },
+  {
+    id: 'B32', file: FOUNDER_STATE, tests: REJECTED,
+    from: "if (bound.length > 0 && (bound.length > 1 || bound[0] !== fed.id)) {",
+    to: 'if (false) {',
+    why: "the clear selects the feeding critique again: with the decision's attempt pruned, another critique stands in for it and the gate clears on evidence the decision never named",
+  },
+  {
+    id: 'B33', file: FOUNDER_STATE, tests: REJECTED,
+    from: '    if (decision.pass === null) bound.push(decision.evidence_attempt);\n',
+    to: '',
+    why: "the clear passes no decision's attempt to the evidence, so the binding never holds",
+  },
+  {
+    id: 'B34', file: FOUNDER_STATE, tests: [DOCS],
+    from: 'evidence_problem: evidenceProblem(frontmatter, open.last_pass.attempt?.id)',
+    to: 'evidence_problem: null',
+    why: 'a settled pass whose attempt the clear refuses (local-only, no reviewed tree) gets a proposal, and its limit is written and deferred before the clear refuses it',
+  },
+  {
+    id: 'B35', file: FOUNDER_STATE, tests: [DOCS],
+    from: "  if ((attempt.tree?.worktree_tree ?? null) === null) return `evidence-no-tree:${attempt.tree_reason ?? 'none'}`;\n",
+    to: '',
+    why: 'evidence with no reviewed tree reads as usable, so a limit is written on it that the clear then refuses',
+  },
+  {
+    id: 'B36', file: FOUNDER_REF, tests: REJECTED,
+    from: '  --expected-file "$TEXT_DIR/precheck.json" --precheck true)" \\\n',
+    to: '  --expected-file "$TEXT_DIR/precheck.json" --precheck true)" \\\n  || true \\\n',
+    why: "the clear's judgment before the write is ignored: a limit on stale evidence, or in a checkout the clear cannot compare, is written and deferred before the clear refuses it",
+  },
+  {
+    id: 'B37', file: FOUNDER_STATE, tests: REJECTED,
+    from: '  if (precheck) for (const o of runOps) scope.add(o.path);\n',
+    to: '',
+    why: "the check before a second document's limits judges the first document's write as a change outside its scope, so limits in two documents can never be written",
   },
 ];

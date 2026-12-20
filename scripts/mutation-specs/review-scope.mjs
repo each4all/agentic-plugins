@@ -1006,7 +1006,7 @@ export const MUTATIONS = [
   },
   {
     id: 'Q54', tests: TL,
-    prepare: every(LIB, "    const fed = critiques.filter((c) => typeof c?.completed === 'string' && Date.parse(c.completed) <= Date.parse(found.started_at))\n", "    const fed = critiques.filter((c) => typeof c?.began === 'string' && Date.parse(c.began) < Date.parse(found.started_at))\n"),
+    prepare: every(LIB, "  return critiques.filter((c) => typeof c?.completed === 'string' && Date.parse(c.completed) <= start)\n", "  return critiques.filter((c) => typeof c?.began === 'string' && Date.parse(c.began) < start)\n"),
     why: 'a critique begun before the run but completed after it started is taken as its evidence (M5)',
   },
   {
@@ -1037,7 +1037,7 @@ export const MUTATIONS = [
   },
   {
     id: 'Q60', tests: TL,
-    prepare: every(LIB, '      .reduce((best, c) => (best === undefined || Date.parse(c.completed) >= Date.parse(best.completed) ? c : best), undefined);\n', '      .at(-1);\n'),
+    prepare: every(LIB, '    .reduce((best, c) => (best === undefined || Date.parse(c.completed) >= Date.parse(best.completed) ? c : best), undefined);\n', '    .at(-1);\n'),
     why: 'the critique listed last, not the one completed last, is taken as the run\'s evidence (#4)',
   },
   {
@@ -1079,5 +1079,15 @@ export const MUTATIONS = [
     id: 'Q69', tests: TL,
     prepare: every(LIB, '        delete finding.deferred_in;\n        reopenedNow.add(finding.id);\n', '        reopenedNow.add(finding.id);\n'),
     why: 'a reopened limit\'s finding keeps the generation it was deferred in (verify #11)',
+  },  // ADR-0073 Decision 3, exit (b) (implementation note of 2026-12-20, S13).
+  {
+    id: 'Q70', tests: TL,
+    prepare: every(LIB, "    if ((found.rejected_batches ?? 0) < REJECTED_BATCHES_LIMIT) return 'no-settled-pass';\n", ''),
+    why: 'a run that merely settled no pass yet, no batch rejected, defers a limit on the critique that fed it',
+  },
+  {
+    id: 'Q71', tests: TL,
+    prepare: every(LIB, "    if (at !== null && at.path.trim() !== '' && knownPath(at.path, new Set([it.path])) === null) {\n", '    if (false) {\n'),
+    why: 'a limit named for another document than its finding was found in is proposed: that document is written and the finding deferred, its own text left as it was',
   },
 ];

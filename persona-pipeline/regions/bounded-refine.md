@@ -842,8 +842,9 @@ document at a time. Write `limits.json` in a new `TEXT_DIR`: `{"path": "<the
 document>", "limits": [{"finding": "<ledger id>", "statement": "…", "why":
 "…", "revisit": "…"}]}`, each text one line. The block proposes the decision
 in the review ledger, writes the section and applies the deferral; it takes the
-ledger, the pass and the evidence from the records, and running it again
-after an interruption continues where it stopped. It builds `proposal.json` and
+ledger, the pass and the evidence from the records (after two batches
+rejected entirely, with no pass settled, the critique that fed the run), and
+running it again after an interruption continues where it stopped. It builds `proposal.json` and
 `request.json` there.
 
 ```bash
@@ -865,11 +866,25 @@ ACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active --repo-root "$REPO_
 [ -n "$ACTIVE" ] || { echo "✗ No active workflow on this branch; nothing was written." >&2; exit 1; }
 LEDGER_JSON="$(node "<plugin-root>/scripts/state.mjs" review-status --workflow-path "$ACTIVE")" || exit $?
 RUNS_JSON="$(node "<plugin-root>/scripts/state.mjs" refine-run-status --workflow-path "$ACTIVE")" || exit $?
+CAP_JSON="$(node "<plugin-root>/scripts/state.mjs" refine-cap-status --workflow-path "$ACTIVE")" || exit $?
 # The proposal, from the agent's limits and the records: the last closed
 # critique, the run's last settled pass and its attempt; exit a after the
-# final pass, else b.
-{ printf '%s\0' "$LEDGER_JSON"; printf '%s' "$RUNS_JSON"; } | node -e 'const fs=require("fs"),p=require("path");const [d,id]=process.argv.slice(1);const [l,r]=fs.readFileSync(0,"utf8").split("\0");const no=(m)=>{console.error("✗ "+m+"; nothing was written.");process.exit(1)};let q,led,run;try{q=JSON.parse(fs.readFileSync(p.join(d,"limits.json"),"utf8"))}catch{no("limits.json in TEXT_DIR is missing or not JSON")}try{led=JSON.parse(l);run=JSON.parse(r).open_run}catch{no("the records cannot be read")}if(!q||typeof q.path!=="string"||!Array.isArray(q.limits)||q.limits.length===0)no("limits.json holds no path and limits");if(!led.ledger_id||!led.last)no("this workflow has no usable review ledger ("+(led.reason??"none")+"): no document limit can be deferred here, so the way on is exit (c) with a follow-up, left to critique");if(!run||run.id!==id||!run.last_pass)no("refine run "+id+" is not open with a settled pass");fs.writeFileSync(p.join(d,"proposal.json"),JSON.stringify({ledger:led.ledger_id,generation:led.last.id,run:id,exit:run.last_pass.final?"a":"b",evidence_attempt:run.last_pass.attempt.id,pass:run.last_pass.number,items:q.limits.map((x)=>({finding:x.finding,path:q.path,severity:"MAJOR",statement:x.statement}))}))' \
+# final pass, else b. A run that settled no pass after two batches rejected
+# entirely takes exit b on the critique that fed it, the attempt its status
+# names (fed_by); none before those two batches, when the review record
+# cannot be read, or when no critique fed it. Either way none when its
+# evidence attempt is one the clear refuses (pruned, local-only, no reviewed
+# tree), or for exit b when the run's pending refine-cap gate does not offer it.
+{ printf '%s\0' "$LEDGER_JSON"; printf '%s\0' "$RUNS_JSON"; printf '%s' "$CAP_JSON"; } | node -e 'const fs=require("fs"),p=require("path");const [d,id]=process.argv.slice(1);const [l,r,c]=fs.readFileSync(0,"utf8").split("\0");const no=(m)=>{console.error("✗ "+m+"; nothing was written.");process.exit(1)};let q,led,run,cap;try{q=JSON.parse(fs.readFileSync(p.join(d,"limits.json"),"utf8"))}catch{no("limits.json in TEXT_DIR is missing or not JSON")}try{led=JSON.parse(l);run=JSON.parse(r).open_run;cap=JSON.parse(c)}catch{no("the records cannot be read")}if(!q||typeof q.path!=="string"||!Array.isArray(q.limits)||q.limits.length===0)no("limits.json holds no path and limits");if(!led.ledger_id||!led.last)no("this workflow has no usable review ledger ("+(led.reason??"none")+"): no document limit can be deferred here, so the way on is exit (c) with a follow-up, left to critique");if(!run||run.id!==id)no("refine run "+id+" is not open");const lp=run.last_pass;if(!lp&&!(run.rejected_batches>=2))no("refine run "+id+" has settled no pass and had no two batches rejected entirely: no review judges its text yet, so settle a pass first");if(!lp&&run.fed_by_reason)no("the review attempts cannot be read ("+run.fed_by_reason+"), so the critique that fed refine run "+id+" is not known: repair the record before any limit");if(!lp&&!(run.fed_by&&run.fed_by.attempt))no("refine run "+id+" settled no pass, and no critique with a completed synthesis was recorded before it started: exit (b) rests on no review here, so the way on is exit (c) with a follow-up, left to critique");if(run.evidence_problem)no("the evidence of refine run "+id+" ("+(lp?"pass "+lp.number+", "+lp.attempt.id:"the critique that fed it, "+run.fed_by.attempt)+") reads "+run.evidence_problem+": the clear would refuse it, so no limit is written on it; the way on is exit (c) with a follow-up, left to critique");const g=cap&&cap.run===id?cap.gate:null;const ex=lp&&lp.final?"a":"b";if(ex==="b"&&!(g&&g.kind==="refine-cap"&&Array.isArray(g.exits)&&g.exits.includes("b")))no("refine run "+id+" "+(lp?"proposes exit (b) on pass "+lp.number:"settled no pass")+", and "+(g&&Array.isArray(g.exits)?"its pending gate "+g.id+" offers "+g.exits.map((e)=>"("+e+")").join(", ")+", not exit (b): take one of those":"no refine-cap gate of it is pending: exit (b) is taken at the gate"));const ev=lp?{exit:lp.final?"a":"b",evidence_attempt:lp.attempt.id,pass:lp.number}:{exit:"b",evidence_attempt:run.fed_by.attempt,pass:null};fs.writeFileSync(p.join(d,"proposal.json"),JSON.stringify({ledger:led.ledger_id,generation:led.last.id,run:id,...ev,items:q.limits.map((x)=>({finding:x.finding,path:q.path,severity:"MAJOR",statement:x.statement}))}))' \
   "$TEXT_DIR" "$REFINE_RUN_ID" || exit 1
+# The clear's own judgment of the evidence, before anything is written: a
+# limit it would refuse (the review undated, the document changed since it,
+# a checkout it cannot compare) is never written and deferred.
+node -e 'const fs=require("fs"),p=require("path");const d=process.argv[1];const q=JSON.parse(fs.readFileSync(p.join(d,"limits.json"),"utf8"));fs.writeFileSync(p.join(d,"precheck.json"),JSON.stringify({limits:{[q.path]:[]}}))' "$TEXT_DIR" || exit 1
+PRECHECK_JSON="$(node "<plugin-root>/scripts/state.mjs" known-limits-evidence \
+  --workflow-path "$ACTIVE" --repo-root "$REPO_ROOT" --run-id "$REFINE_RUN_ID" \
+  --expected-file "$TEXT_DIR/precheck.json" --precheck true)" \
+  || { printf '%s\n' "$PRECHECK_JSON" >&2; echo "✗ The clear would refuse this evidence (its reasons are above), so no limit is written on it; nothing was written. The way on is exit (c) with a follow-up, left to critique." >&2; exit 1; }
 PROPOSED_JSON="$(node "<plugin-root>/scripts/state.mjs" review-limits-propose \
   --workflow-path "$ACTIVE" --host "$HOST" --proposal-file "$TEXT_DIR/proposal.json")" \
   || { echo "✗ The ledger takes no such deferral (the reason is above): a finding a refine pass raised first, or one reopened, is judged by a new critique before it can be a limit. Say so to the owner; the way there is the gate, exit (c) with a follow-up, whose hold is left to critique." >&2; exit 1; }
