@@ -250,8 +250,8 @@ export const MUTATIONS = [
   },
   {
     id: 'B36', file: FOUNDER_REF, tests: REJECTED,
-    from: '  --expected-file "$TEXT_DIR/precheck.json" --precheck true)" \\\n',
-    to: '  --expected-file "$TEXT_DIR/precheck.json" --precheck true)" \\\n  || true \\\n',
+    from: 'if [ "$PRECHECK_RC" -ne 0 ]; then\n',
+    to: 'if false; then\n',
     why: "the clear's judgment before the write is ignored: a limit on stale evidence, or in a checkout the clear cannot compare, is written and deferred before the clear refuses it",
   },
   {
