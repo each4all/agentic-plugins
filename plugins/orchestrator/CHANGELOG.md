@@ -18,6 +18,13 @@
 - `VALID_HOOK_EVENTS` extended with `archived` for the macro auto-archive host_history event and `checkpointed` for macro checkpoints.
 - `tests/orchestrator/test-stop-archive.mjs`, `test-finalize.mjs`, `test-abort.mjs` new test files; `test-state.mjs`, `test-discover-engineer.mjs`, `test-hooks.mjs`, `tests/plugin-shape/test-orchestrator-plugin.mjs` extended.
 
+## [0.51.1](https://github.com/each4all/agentic-plugins/compare/plugin-orchestrator-v0.51.0...plugin-orchestrator-v0.51.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **orchestrator:** say what really ends an autopilot run started in a session ([#1154](https://github.com/each4all/agentic-plugins/issues/1154)) ([61a2efc](https://github.com/each4all/agentic-plugins/commit/61a2efcfa9550e483ccba71e049786850c9c56d4))
+
 ## [0.51.0](https://github.com/each4all/agentic-plugins/compare/plugin-orchestrator-v0.50.0...plugin-orchestrator-v0.51.0) (2026-12-14)
 
 
