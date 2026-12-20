@@ -1780,7 +1780,7 @@ export const MUTATIONS = [
     id: 'M4', tests: [T_CONTRACT],
     prepare: (copy, tools) => {
       for (const template of ['regions/verb-resume.md', 'regions/verb-resume-profiled.md']) {
-        tools.applyEdit(copy, { file: `persona-pipeline/${template}`, from: ' --event resumed || exit $?\n', to: ' --event resumed\n' });
+        tools.applyEdit(copy, { file: `persona-pipeline/${template}`, from: '  exit "$APPEND_RC"\nfi\n', to: '  :\nfi\n' });
       }
       regenerate(copy);
     },
@@ -3527,7 +3527,7 @@ export const MUTATIONS = [
   })),
   {
     id: 'U8e', tests: ['tests/plugin-shape/test-designer-plugin.mjs'], file: 'plugins/designer/core/skills/frame/SKILL.md',
-    from: 'REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1\nACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active',
+    from: '# earlier block.\nREPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1\nACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active',
     to: 'ROOT_OVERRIDE="$(printenv \'AGENTIC_DESIGNER_ROOT\' || true)"\nCLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"\n[ -n "$CLAUDE_PLUGIN_ROOT" ] || CLAUDE_PLUGIN_ROOT="$(find ~/.claude/plugins/cache/agentic-plugins/\'designer\' -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -1)"\n'
       + 'REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1\nACTIVE="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" find-active',
     killed_by: /the frame skill dispatch block runs <plugin-root>, in a fresh shell \(K5\) > /,

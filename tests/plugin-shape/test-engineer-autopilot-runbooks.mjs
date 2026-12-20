@@ -73,7 +73,9 @@ describe('verb runbooks — Phase 0 (ADR-0063 D4, D6)', () => {
       const resume = bashBlocks(phase0).find((b) => b.includes('state.mjs" append'));
       ok(resume, 'Phase 0 has its append-on-resume block');
       ok(/--clear-next-step true \\\n/.test(resume), resume);
-      ok(/--event resumed \|\| exit \$\?\n/.test(resume), 'the resume append stops the block when it fails');
+      // W1a: the append's status is captured to end a continued step's claim,
+      // then stops the block.
+      ok(/--event resumed "\$@"\)" && APPEND_RC=0 \|\| APPEND_RC=\$\?\n[\s\S]*?if \[ "\$APPEND_RC" -ne 0 \]; then\n[\s\S]*?  exit "\$APPEND_RC"\nfi\n/.test(resume), 'the resume append stops the block when it fails');
     });
   }
 });

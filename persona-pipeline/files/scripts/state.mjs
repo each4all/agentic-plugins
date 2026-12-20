@@ -62,6 +62,7 @@ import {
 import { closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, basename, isAbsolute, resolve as resolvePath, sep as pathSep, posix } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { createHash, randomBytes } from 'node:crypto';
 import { hrtime, pid } from 'node:process';
 // ADR-0018 §sub-2 — `currentGitBranch` shells out to `git branch
@@ -219,7 +220,9 @@ import {
   CONTINUE_CLAIM_KEY,
   COUNTING_OUTCOMES,
   CRITIQUE_ROUNDS_INTERACTIVE_KEY,
+  ContinuationRecordError,
   DIRECTION_APPROVAL_KEY,
+  DOCUMENT_MAX_BYTES,
   NEXT_STEP_COMPANION_KEYS,
   NEXT_STEP_DETAIL_KEY,
   NEXT_STEP_SESSION_KEY,
@@ -227,25 +230,24 @@ import {
   REVISION_KEY,
   WITHIN_CONFIDENCES,
   WITHIN_DIRECTION_KEY,
-  DOCUMENT_MAX_BYTES,
-  ContinuationRecordError,
   abandonClaim,
   claimIdFor,
   claimState,
   countInteractiveRound,
-  openOwnerBudget,
-  releaseClaim,
-  takeClaim,
   currentNextStep,
   decodeDocument,
   documentProblem,
   encodeDocument,
   grantInteractiveRounds,
   interactiveCapState,
+  openOwnerBudget,
   projectContinuation,
   projectNextStep,
   projectRevision,
+  releaseClaim,
+  sameExecutor,
   sha256Hex,
+  takeClaim,
   validateNextStepSession,
   validateRevision,
 } from './lib/continuation-records.mjs';
@@ -261,7 +263,7 @@ import {
 import { continuationOn, resolveContinuationLevel } from './lib/continuation-level.mjs';
 import { evidenceDigest, executorLiveness, headCommit, markedCommits, reconcileFacts, resolveExecutor } from './lib/continue-claim.mjs';
 import { sessionAdvice, sessionAdviceFromInput } from './lib/session-advice.mjs';
-import { ENSEMBLE_RESULTS_CAPPED, PERSONA_BOUNDARIES, READ_ONLY_HOLDS, callerEnvironment, continueCheckAnswer, continueCheckExit } from './lib/continue-check.mjs';
+import { ADVICE_HINT_KEYS, ENSEMBLE_RESULTS_CAPPED, PERSONA_BOUNDARIES, READ_ONLY_HOLDS, callerEnvironment, checkAdviceHints, continueCheckAnswer, continueCheckExit, continueCheckText, continueStepLines, continueStepPlan } from './lib/continue-check.mjs';
 import { readContextReading } from './lib/context-reading.mjs';
 import {
   HOLD_PERSONA_CAPABILITY,
@@ -1093,7 +1095,11 @@ export async function disposeInteractiveCap({
 }) {
   validateHost(host);
   const refuse = (why) => new Error(`critique-cap-dispose: ${why} Nothing was written.`);
-  if (typeof env?.AGENTIC_AUTOPILOT === 'string' && env.AGENTIC_AUTOPILOT !== '') {
+  // Only an autopilot run this persona and host act on refuses: an inherited
+  // variable a persona or host ignores (ADR-0066 Decision 3, ADR-0063 D9)
+  // leaves the command interactive, and its interactive cap decides.
+  const underRun = autopilotMode({ env, host }).active;
+  if (underRun) {
     throw refuse('refused under an autopilot run, where the autopilot critique cap decides (ADR-0072 Decision 2).');
   }
   if (typeof repoRoot !== 'string' || repoRoot === '') throw refuse('--repo-root, the workflow\'s checkout, is required.');
@@ -7485,7 +7491,13 @@ export async function openCritiqueScope({ workflowPath, repoRoot, profile = '', 
  * or the checkout no longer holds the tree the critique reviewed: the findings
  * would be held to text nobody reviewed.
  */
-export async function closeCritiqueScope({ workflowPath, repoRoot, ledgerId, generation, input, now = isoUtc(), env = process.env, host }) {
+export async function closeCritiqueScope({ workflowPath, repoRoot, ledgerId, generation, input, now = isoUtc(), env = process.env, host, resolveLevel = resolveContinuationLevel }) {
+  // ADR-0074 Decision 4, item 1 (W1a) — the interactive_continue level of the
+  // checkout, read before the lock as critique-cap-dispose reads it: with it
+  // on, the close judges the interactive cap below.
+  const level = typeof repoRoot === 'string' && repoRoot !== ''
+    ? await resolveLevel({ repoRoot: resolvePath(repoRoot), autopilot: autopilotNamed(env), env })
+    : { level: 'off' };
   return withFileLock(workflowPath, async (ownership) => {
     const { frontmatter, paths, cap } = await reviewContext(workflowPath, 'critique-close');
     const ledger = await readReviewLedger(paths, frontmatter.workflow_id);
@@ -7519,8 +7531,19 @@ export async function closeCritiqueScope({ workflowPath, repoRoot, ledgerId, gen
     // closed, so no close runs twice); a finish-verb that counts no round (a
     // failed peer) records no recorded outcome, and the next critique of the
     // same round is at the cap again.
-    const atCap = cap.at_cap && autopilotMode({ env, host: host === undefined ? 'claude' : validHost(host) }).active
+    const autopilotAtCap = cap.at_cap && autopilotMode({ env, host: host === undefined ? 'claude' : validHost(host) }).active
       && capabilityOn('dispatch_target');
+    // ADR-0074 Decision 4, item 1 (W1a) — interactively, with continuation
+    // on, the same deferral and protection at the interactive cap
+    // (critique_rounds_interactive), in every persona: critique-cap-dispose,
+    // after the settle, judges the round on this ledger. The close runs
+    // before the settle that counts the round, so it takes the round as
+    // counted (one more than the record holds); a record past its cap is at
+    // it too. An unreadable count defers nothing: the dispose stops on it.
+    const interactive = interactiveCapState(frontmatter);
+    const interactiveAtCap = !autopilotAtCap && continuationOn(level.level) && interactive.state !== 'unreadable'
+      && interactive.rounds + 1 >= interactive.limit;
+    const atCap = autopilotAtCap || interactiveAtCap;
     const closed = closeGeneration(ledger, generation, input, now, { atCap });
     await markBeside(workflowPath, ownership);
     await writeReviewLedger(paths, closed.ledger, ownership);
@@ -14162,7 +14185,7 @@ export const continueClaimExit = (answer) => (continueClaimGoes(answer?.state, a
  * `{ op, state, ... }`; continueClaimGoes(state, outcome) tells a stop.
  */
 export async function continueClaim({
-  op, workflowPath, repoRoot, host = 'claude', transition, claimId, outcome, expectRevision, expectDigest,
+  op, workflowPath, repoRoot, host = 'claude', transition, claimId, outcome, expectRevision, expectDigest, checkExecutor = false,
   env = process.env, now = new Date(),
   resolveLevel = resolveContinuationLevel, executorOf = resolveExecutor, livenessOf = executorLiveness,
   captureTree = async (cwd) => (await captureWorkingTree({ cwd, env }))?.tree ?? null,
@@ -14194,7 +14217,7 @@ export async function continueClaim({
     if (!continuationOn(level.level)) return { op, state: 'off', level: level.level, reason: level.reason ?? null, workflowPath };
   }
   let executor = null;
-  if (op === 'take' || op === 'release') {
+  if (op === 'take' || op === 'release' || (op === 'status' && checkExecutor === true)) {
     const resolved = await executorOf({ host, env });
     if (!resolved.ok) return { op, state: resolved.reason, diagnostic: resolved.detail, workflowPath };
     executor = resolved.executor;
@@ -14231,7 +14254,12 @@ export async function continueClaim({
     const factsOf = { reconcileOpen: reconcile?.blocking ?? false, commitPending: reconcile?.facts.some((x) => x.kind === 'commit') ?? false };
     const revisionNow = projectRevision(frontmatter);
     const base = { op, workflowPath, revision: revisionNow };
-    if (op === 'status') return { ...base, ...claimState(raw, { liveness }), reconcile };
+    if (op === 'status') {
+      const answer = { ...base, ...claimState(raw, { liveness }), reconcile };
+      // On request, whether the claim held is this process's executor's.
+      if (checkExecutor === true) answer.mine = held !== null && executor !== null && sameExecutor(held.executor, executor);
+      return answer;
+    }
     const progress = () => ({ next: currentNextStep(frontmatter), tree, evidence_digest: evidenceDigest(frontmatter, { head: headCommit({ repoRoot: checkout, env }) }) });
 
     let decided;
@@ -14648,6 +14676,38 @@ const defaultContinueSeams = {
   },
   executorOf: resolveExecutor,
   livenessOf: executorLiveness,
+  // W1a — the macro an archived child belongs to: resolved as the writeback
+  // resolves it, then read by the installed orchestrator's own subtask-basis
+  // (its revision, its publication digest, its gate and the subtask), never
+  // by a pattern over its text. `{ ok: true, ...basis }` or `{ ok: false, why }`.
+  parentBasis: async ({ checkout, fm, subtask, env = process.env }) => {
+    const { resolveParentMacro, resolveOrchestratorCli } = await import('./parent-writeback.mjs');
+    let said = '';
+    const sink = { write: (t) => { said += String(t); } };
+    const parent = await resolveParentMacro({ repoRoot: checkout, parentWorkflowId: fm.parent_workflow, parentWorkflowPath: fm.parent_workflow_path ?? null, stderr: sink });
+    if (!parent.ok) return { ok: false, why: `${parent.reason}${said.trim() ? `: ${said.trim()}` : ''}` };
+    const cli = await resolveOrchestratorCli({ discoverOpts: { env }, stderr: sink });
+    if (!cli.ok) return { ok: false, why: `${cli.reason}${said.trim() ? `: ${said.trim()}` : ''}` };
+    let source;
+    try {
+      source = readFileSync(cli.cliPath, 'utf8');
+    } catch (err) {
+      return { ok: false, why: `the orchestrator's ${cli.cliPath} cannot be read (${err?.code ?? err?.message ?? err})` };
+    }
+    if (!source.includes("'subtask-basis'")) return { ok: false, why: 'the installed orchestrator has no subtask-basis (a release before W1a)' };
+    const r = spawnSync(process.execPath, [cli.cliPath, 'subtask-basis', `--workflow-path=${parent.path}`, `--subtask-id=${subtask}`], { encoding: 'utf8', env, timeout: 30000 });
+    if (r.status !== 0) return { ok: false, why: `the orchestrator's subtask-basis refused (${(r.stderr || '').trim() || `exit ${r.status}`})` };
+    let doc;
+    try {
+      doc = JSON.parse(r.stdout);
+    } catch {
+      return { ok: false, why: 'the orchestrator\'s subtask-basis printed no JSON' };
+    }
+    if (!Number.isSafeInteger(doc?.revision) || typeof doc.digest !== 'string' || !/^[0-9a-f]{64}$/.test(doc.digest) || typeof doc.subtask !== 'object' || doc.subtask === null) {
+      return { ok: false, why: 'the orchestrator\'s subtask-basis printed no basis this version reads' };
+    }
+    return { ok: true, ...doc };
+  },
 };
 
 /**
@@ -14688,6 +14748,337 @@ export async function continueCheck(args) {
 }
 const OPTIONAL_LOCKS_HOLDS = READ_ONLY_HOLDS;
 
+// W1a (ADR-0074 Decision 5, items 2 and 3) — the step an answer leads to.
+// The continuation directory is a private one the runbook made: it holds the
+// answer the check printed (answer.json) and, at a stop, the proposal's
+// session input as § Session advice writes it (advice.json). The plan is the
+// shared reducer's (lib/continue-check.mjs continueStepPlan): a step that
+// goes on runs from the answer's typed invocation, never from its text, and
+// a stop prints the very lines `session-advice` prints for that input, so a
+// proposal reads the same with the continuation off. It writes step.json,
+// and args.json for a verb's dispatch, there; it reads no workflow.
+const CONTINUE_FILE_MAX_BYTES = 256 * 1024;
+export async function continueStep({ continueDir, host, readContext = readContextReading, defaultCheckout = cliCommandToplevel }) {
+  validateHost(host);
+  if (typeof continueDir !== 'string' || continueDir === '') throw new Error('continue-step: --continue-dir is required');
+  let st;
+  try {
+    st = lstatSync(continueDir);
+  } catch (err) {
+    throw new Error(`continue-step: ${continueDir}: ${err?.code ?? err?.message ?? err}`);
+  }
+  if (!st.isDirectory()) throw new Error(`continue-step: ${continueDir} is not a directory (a link is not followed)`);
+  const readJsonFile = (name) => {
+    const p = join(continueDir, name);
+    const problem = regularFileProblem(p);
+    if (problem !== null) return { absent: true, problem };
+    if (lstatSync(p).size > CONTINUE_FILE_MAX_BYTES) throw new Error(`continue-step: ${p} is over ${CONTINUE_FILE_MAX_BYTES} bytes`);
+    return { text: readFileSync(p, 'utf8') };
+  };
+  const a = readJsonFile('answer.json');
+  if (a.absent) throw new Error(`continue-step: no answer to plan from (${a.problem})`);
+  let answer;
+  try {
+    answer = JSON.parse(a.text);
+  } catch {
+    throw new Error('continue-step: answer.json is not JSON');
+  }
+  const plan = continueStepPlan(answer, { persona: personaName() });
+  // An answer the check printed for the other host names that host's
+  // commands: it is never planned here.
+  const prefix = host === 'codex' ? '$' : '/';
+  if (typeof answer.resume_command !== 'string' || !answer.resume_command.startsWith(prefix)) {
+    throw new Error(`continue-step: the answer was printed for another host than ${host} (its resume command is ${JSON.stringify(answer.resume_command)})`);
+  }
+  let adviceLines = null;
+  if (plan.kind === 'stop') {
+    const adv = readJsonFile('advice.json');
+    if (!adv.absent) {
+      // As `state.mjs session-advice` renders it: the input checked first,
+      // then, on Claude, the reading measured in this session.
+      const args = { host, inputText: adv.text, defaultCheckout, format: 'text' };
+      let out = sessionAdviceFromInput({ ...args, measuredContext: null });
+      if (host === 'claude') {
+        const reading = await readContext({ host, checkout: (typeof defaultCheckout === 'function' ? defaultCheckout() : defaultCheckout) ?? process.cwd() });
+        if (reading.measured !== null) out = sessionAdviceFromInput({ ...args, measuredContext: reading.measured });
+      }
+      adviceLines = out.split('\n');
+    }
+  }
+  const write = async (name, doc) => {
+    const p = join(continueDir, name);
+    await atomicWrite(p, `${JSON.stringify(doc)}\n`);
+  };
+  await write('step.json', plan);
+  if (plan.kind === 'dispatch') await write('args.json', plan.args);
+  return { plan, lines: continueStepLines(plan, { answer, adviceLines }) };
+}
+
+// W1a — what the owner types after a claim's stop, by its state: the step
+// itself once the chain is reopened (a spent budget or a stopped chain take
+// `continue-claim --op open` first), or what keeps it out resolved first.
+const CLAIM_STOP_ACTIONS = Object.freeze({
+  'budget-reached': 'the continued-step budget is used up: type the step yourself, and run continue-claim --op open to open a new budget',
+  'chain-stopped': 'the chain stopped: type the step yourself, and run continue-claim --op open to open a new budget',
+  'budget-undeclared': 'the runtime declares no continued-step budget: type the step yourself',
+  held: 'another executor holds the claim: type the step yourself once it ends, or abandon its claim (continue-claim --op abandon) when its session is gone',
+  'release-first': 'this session still holds an earlier step\'s claim: release it (continue-claim --op release), then type the step yourself',
+  'reconcile-first': 'work an earlier step left is not reconciled: settle its peer run, or rerun its commit step, then type the step yourself',
+  'basis-moved': 'the workflow changed since the check read it: run the step again from its own command',
+});
+
+/** The continuation basis file of a directory: `{ doc }`, or `{ problem }`. */
+function readBasisFile(continueDir) {
+  const p = join(continueDir, 'basis.json');
+  const problem = regularFileProblem(p);
+  if (problem !== null) return { problem: `no basis file (${problem})` };
+  if (lstatSync(p).size > CONTINUE_FILE_MAX_BYTES) return { problem: `${p} is over ${CONTINUE_FILE_MAX_BYTES} bytes` };
+  let doc;
+  try {
+    doc = JSON.parse(readFileSync(p, 'utf8'));
+  } catch {
+    return { problem: `${p} is not JSON` };
+  }
+  const ok = doc !== null && typeof doc === 'object' && doc.v === 1
+    && typeof doc.workflow_path === 'string' && typeof doc.transition === 'string' && doc.transition !== ''
+    && typeof doc.host === 'string' && typeof doc.checkout === 'string'
+    && (doc.claim_id === null || (typeof doc.claim_id === 'string' && doc.claim_id !== ''))
+    && Number.isSafeInteger(doc.revision) && doc.revision >= 0
+    && typeof doc.digest === 'string' && /^[0-9a-f]{64}$/.test(doc.digest)
+    && typeof doc.invocation_digest === 'string' && /^[0-9a-f]{64}$/.test(doc.invocation_digest);
+  return ok ? { doc } : { problem: `${p} is malformed` };
+}
+
+function continueDirOf(continueDir, what) {
+  if (typeof continueDir !== 'string' || continueDir === '' || !isAbsolute(continueDir)) throw new Error(`${what}: --continue-dir is an absolute path`);
+  let st;
+  try {
+    st = lstatSync(continueDir);
+  } catch (err) {
+    throw new Error(`${what}: ${continueDir}: ${err?.code ?? err?.message ?? err}`);
+  }
+  if (!st.isDirectory()) throw new Error(`${what}: ${continueDir} is not a directory (a link is not followed)`);
+  return continueDir;
+}
+
+/**
+ * W1a (ADR-0074 Decisions 4 and 5) — a verb's continuation boundary, after its
+ * last write, in one call: the check (`continueCheck`, with the hint keys of
+ * the proposal's `advice.json` in `continueDir`), saved as `answer.json`; the
+ * plan of the step it leads to (`continueStep`: step.json, args.json, and at a
+ * stop the proposal's session lines, as `session-advice` prints them); and,
+ * when the step goes on, the claim of that step taken with the revision and
+ * digest the check read, and the basis its first write compares written as
+ * `basis.json`: the workflow as the claim's write left it. A step that
+ * continues into the macro's done (`done-parent`) takes no persona claim: the
+ * archived child holds none, and the macro's basis rides in the invocation.
+ * A claim refused is a stop, with what the owner types. Returns `{ go, plan,
+ * lines }`. Codex never continues: its check stops (host-no-claim).
+ */
+export async function continueBegin({
+  continueDir, workflowPath, repoRoot, boundary, to = null, inputFile = null, host, env = process.env,
+  check = continueCheck, plan: planStep = continueStep, claim = continueClaim,
+}) {
+  validateHost(host);
+  continueDirOf(continueDir, 'continue-step begin');
+  // A close-done boundary reads the archived workflow its close result names.
+  if (boundary !== 'close-done' && (typeof workflowPath !== 'string' || workflowPath === '')) throw new Error('continue-step begin: --workflow-path is required');
+  if (boundary === 'close-done' && (typeof inputFile !== 'string' || inputFile === '')) throw new Error('continue-step begin: a close-done boundary takes the close result (--input-file)');
+  if (typeof repoRoot !== 'string' || repoRoot === '') throw new Error('continue-step begin: --repo-root is required');
+  // The proposal's session input, the agent's (ADR-0059): its hint keys are
+  // the check's; a bad file is an error, never a hint silently dropped.
+  let adviceHints = null;
+  let adviceText = null;
+  const adviceProblem = regularFileProblem(join(continueDir, 'advice.json'));
+  if (adviceProblem === null) {
+    let advice;
+    try {
+      adviceText = readTextArgumentFile(join(continueDir, 'advice.json'), 'advice.json');
+      advice = JSON.parse(adviceText);
+    } catch (err) {
+      throw new Error(`continue-step begin: advice.json is not JSON (${err?.message ?? err})`);
+    }
+    if (advice === null || typeof advice !== 'object' || Array.isArray(advice)) throw new Error('continue-step begin: advice.json holds a JSON object');
+    // The whole file is held to session-advice's own rules before the check
+    // (a context reading and chainContinues refused): a step that goes on
+    // never prints it, so a stop is not the only place it is read.
+    try {
+      sessionAdviceFromInput({ host, inputText: JSON.stringify(advice), defaultCheckout: resolvePath(repoRoot), format: 'text', measuredContext: null });
+    } catch (err) {
+      throw new Error(`continue-step begin: advice.json: ${err?.message ?? err}`);
+    }
+    adviceHints = Object.fromEntries(ADVICE_HINT_KEYS.filter((k) => Object.hasOwn(advice, k)).map((k) => [k, advice[k]]));
+    checkAdviceHints(adviceHints);
+  }
+  const answer = await check({ workflowPath, repoRoot, host, boundary, to, inputFile, adviceHints, env });
+  await atomicWrite(join(continueDir, 'answer.json'), `${JSON.stringify(answer)}\n`);
+  const out = await planStep({ continueDir, host });
+  if (out.plan.kind === 'stop') return { go: false, plan: out.plan, lines: out.lines };
+  const stepBytes = readFileSync(join(continueDir, 'step.json'));
+  const base = {
+    v: 1, transition: out.plan.claim.transition, host, checkout: resolvePath(repoRoot),
+    invocation_digest: createHash('sha256').update(stepBytes).digest('hex'),
+  };
+  // A claim refused is a stop the check did not see: its line, then the
+  // proposal's session lines, as session-advice prints them (no context
+  // reading: the stop is the claim's, not the window's).
+  const stopWith = (reason, message) => {
+    const stop = { kind: 'stop', reason, message, gate: null };
+    const lines = [`stop: ${reason} — ${message}`];
+    if (adviceText !== null) lines.push(...sessionAdviceFromInput({ host, inputText: adviceText, defaultCheckout: resolvePath(repoRoot), format: 'text', measuredContext: null }).split('\n'));
+    return { go: false, plan: stop, lines };
+  };
+  if (out.plan.kind === 'done-parent') {
+    // The macro's basis rides in the command (--expect-revision,
+    // --expect-digest); no file of this directory is read by the step.
+    return { go: true, claimed: false, plan: out.plan, lines: out.lines };
+  }
+  const taken = await claim({
+    op: 'take', workflowPath, repoRoot, host, transition: out.plan.claim.transition,
+    expectRevision: out.plan.claim.expect_revision, expectDigest: out.plan.claim.expect_digest, env,
+  });
+  if (!continueClaimGoes(taken.state, taken.outcome)) {
+    const action = CLAIM_STOP_ACTIONS[taken.state] ?? 'type the step yourself';
+    return stopWith(`claim-${taken.state}`, `${taken.diagnostic ? `${taken.diagnostic}; ` : ''}${action} (${out.plan.command})`);
+  }
+  // The basis the step's first write compares: the workflow as the claim's
+  // write left it. A write in between (another writer, after the claim) is
+  // no basis: the claim ends stopped, and the step is the owner's.
+  // The digest too: the claim's write leaves the publication digest as the
+  // check read it (the claim is no part of it), so an edit that moved no
+  // revision (a body written by hand) is caught here.
+  const real = taken.workflowPath ?? workflowPath;
+  const claimId = taken.claim?.id ?? null;
+  // The release after a failure: a release that threw or did not end the
+  // claim is never silent, since the claim stays held with no basis naming
+  // it. Returns '' when it ended, else the line the owner acts on.
+  const endStopped = async () => {
+    if (claimId === null) return '';
+    let r;
+    try {
+      r = await claim({ op: 'release', workflowPath: real, repoRoot, host, claimId, outcome: 'stopped', env });
+    } catch (err) {
+      r = { state: 'error', diagnostic: err?.message ?? String(err) };
+    }
+    if (CONTINUE_RELEASE_ENDED.has(r?.state)) return '';
+    return `; the claim ${claimId} was NOT released (${r?.state ?? 'no answer'}${r?.diagnostic ? `: ${r.diagnostic}` : ''}): end it with continue-claim --op release --claim-id ${claimId} --outcome stopped`;
+  };
+  try {
+    const { frontmatter, body } = parseWorkflowFile(await readFile(real, 'utf8'));
+    const digest = publicationDigest(frontmatter, body);
+    if (projectRevision(frontmatter) !== taken.revision || digest !== out.plan.claim.expect_digest || claimId === null) {
+      const left = await endStopped();
+      return stopWith('claim-basis-moved', `the workflow was written right after the claim was taken; ${CLAIM_STOP_ACTIONS['basis-moved']} (${out.plan.command})${left}`);
+    }
+    await atomicWrite(join(continueDir, 'basis.json'), `${JSON.stringify({ ...base, workflow_path: real, claim_id: claimId, revision: taken.revision, digest })}\n`);
+  } catch (err) {
+    // A claim taken with no basis written is no step anyone can enter: it
+    // ends stopped, and the error stands.
+    const left = await endStopped();
+    if (left === '') throw err;
+    throw new Error(`${err?.message ?? err}${left}`, { cause: err });
+  }
+  return { go: true, claimed: true, plan: out.plan, lines: out.lines };
+}
+
+/**
+ * W1a — the continued step's entry: the basis `basis.json` in `continueDir`
+ * holds, checked against this step before its first write: the workflow
+ * (`workflowPath`, the same file), the host, the checkout (`repoRoot`) and,
+ * for a claimed step, the claim still held under the id it names. Returns
+ * `{ revision, digest, claim_id, transition }`, which the first write passes
+ * as --expect-revision and --expect-digest; throws on anything else, before
+ * any write.
+ */
+export async function continueBasis({ continueDir, workflowPath, repoRoot, host, transition, claim = continueClaim, env = process.env }) {
+  validateHost(host);
+  continueDirOf(continueDir, 'continue-step basis');
+  const refuse = (why) => new Error(`continue-step basis: ${why}; this step was not entered as the continued one, and nothing was written. Type its command yourself.`);
+  const read = readBasisFile(continueDir);
+  if (read.problem) throw refuse(read.problem);
+  const b = read.doc;
+  const real = (p) => { try { return realpathSync(p); } catch { return resolvePath(p); } };
+  if (b.claim_id === null) throw refuse('the basis is a macro\'s (done-parent), not this workflow\'s');
+  // The step the basis was taken for: step.json beside it, as the begin
+  // hashed it (an edited or replaced plan is not the claimed step).
+  let stepBytes;
+  try {
+    stepBytes = readFileSync(join(continueDir, 'step.json'));
+  } catch (err) {
+    throw refuse(`step.json cannot be read (${err?.code ?? err?.message ?? err})`);
+  }
+  if (createHash('sha256').update(stepBytes).digest('hex') !== b.invocation_digest) throw refuse('step.json is not the step the claim was taken for');
+  // The arguments the step reads (args.json, a dispatch's) are step.json's:
+  // a file replaced after the begin would run another target under the claim.
+  let step;
+  try {
+    step = JSON.parse(stepBytes.toString('utf8'));
+  } catch {
+    throw refuse('step.json is not JSON');
+  }
+  if (step?.kind === 'dispatch') {
+    let given;
+    try {
+      given = JSON.parse(readFileSync(join(continueDir, 'args.json'), 'utf8'));
+    } catch (err) {
+      throw refuse(`args.json cannot be read (${err?.code ?? err?.message ?? err})`);
+    }
+    if (!isDeepStrictEqual(given, step.args)) throw refuse('args.json is not the arguments of the step the claim was taken for');
+  }
+  if (typeof workflowPath !== 'string' || workflowPath === '' || real(workflowPath) !== real(b.workflow_path)) throw refuse(`the basis is of ${b.workflow_path}, not ${workflowPath}`);
+  if (b.host !== host) throw refuse(`the basis was taken on ${b.host}, not ${host}`);
+  if (typeof repoRoot !== 'string' || real(repoRoot) !== real(b.checkout)) throw refuse(`the basis was taken in ${b.checkout}, not ${repoRoot}`);
+  // The step entering names its own transition (verb:<verb>, close): a
+  // basis taken for another step is not this one's.
+  if (typeof transition !== 'string' || transition === '' || transition !== b.transition) throw refuse(`the basis is for ${b.transition}, not ${transition || '(no transition named)'}`);
+  const status = await claim({ op: 'status', workflowPath, repoRoot, host, env, checkExecutor: true });
+  if (status !== null && typeof status === 'object' && !('claim' in status)) throw refuse(`this session's executor cannot be told (${status.state}${status.diagnostic ? `: ${status.diagnostic}` : ''})`);
+  if (status?.claim?.id !== b.claim_id) throw refuse(`the claim ${b.claim_id} is not held (${status?.claim ? `claim ${status.claim.id} is` : 'no claim is'})`);
+  if (status.claim.transition !== b.transition) throw refuse(`the claim held is for ${status.claim.transition}, not ${b.transition}`);
+  // The claim's own record binds the basis: the revision its write gave (a
+  // basis.json edited to a later revision is not the claim's), and the
+  // executor that took it (another session holding the directory is not).
+  if (status.claim.revision !== b.revision) throw refuse(`the basis names revision ${b.revision}, not ${status.claim.revision}, the one the claim's write gave`);
+  if (status.mine !== true) throw refuse(`the claim ${b.claim_id} is not this session's (${status.executor_state ?? 'another executor holds it'})`);
+  return { revision: b.revision, digest: b.digest, claim_id: b.claim_id, transition: b.transition };
+}
+
+/** The release states after which no claim of the directory is held. */
+const CONTINUE_RELEASE_ENDED = new Set(['released', 'no-progress', 'not-held', 'no-claim', 'no-directory', 'replay']);
+
+/**
+ * W1a — the end of a continued step's claim: `outcome` done after its last
+ * write, stopped on a failure after the take. The claim id is the basis
+ * file's. A claim an archive already ended (abandoned), or that is not held
+ * under that id any more, is reported, never an error: the step's own record
+ * decides what happened. Returns the claim's answer, or `{ state: 'not-held' }`.
+ */
+export async function continueRelease({ continueDir, workflowPath, repoRoot, host, outcome, claim = continueClaim, env = process.env }) {
+  validateHost(host);
+  if (outcome !== 'done' && outcome !== 'stopped') throw new Error(`continue-step release: --outcome is done or stopped (got ${JSON.stringify(outcome)})`);
+  // A rerun of the block that released the directory finds it gone: the
+  // claim was ended then.
+  if (typeof continueDir === 'string' && isAbsolute(continueDir) && !existsSync(continueDir)) return { op: 'release', state: 'no-directory' };
+  continueDirOf(continueDir, 'continue-step release');
+  const read = readBasisFile(continueDir);
+  if (read.problem) throw new Error(`continue-step release: ${read.problem}`);
+  if (read.doc.claim_id === null) return { op: 'release', state: 'no-claim' };
+  // The basis binds the release as it binds the entry: the workflow, host
+  // and checkout it was taken for, never another one's claim read as gone.
+  const real = (p) => { try { return realpathSync(p); } catch { return resolvePath(p); } };
+  if (typeof workflowPath === 'string' && workflowPath !== '' && real(workflowPath) !== real(read.doc.workflow_path)) throw new Error(`continue-step release: the basis is of ${read.doc.workflow_path}, not ${workflowPath}`);
+  if (read.doc.host !== host) throw new Error(`continue-step release: the basis was taken on ${read.doc.host}, not ${host}`);
+  if (typeof repoRoot !== 'string' || real(repoRoot) !== real(read.doc.checkout)) throw new Error(`continue-step release: the basis was taken in ${read.doc.checkout}, not ${repoRoot}`);
+  const path = read.doc.workflow_path;
+  // A status that cannot be read (another branch checked out, the workflow
+  // gone) is no proof the claim ended: the error stands.
+  const status = await claim({ op: 'status', workflowPath: path, repoRoot, host, env });
+  // An unreadable claim record is no proof the claim ended.
+  if (status?.state === 'unreadable') return { op: 'release', state: 'unreadable', claim_id: read.doc.claim_id, diagnostic: status.diagnostic ?? null };
+  if (status?.claim?.id !== read.doc.claim_id) return { op: 'release', state: 'not-held', claim_id: read.doc.claim_id };
+  return claim({ op: 'release', workflowPath: path, repoRoot, host, claimId: read.doc.claim_id, outcome, env });
+}
+
 // The variables that keep a git read from writing, over `env`: no optional
 // lock (no index refresh), no lazy fetch of a partial clone's missing objects,
 // and no filesystem monitor hook (core.fsmonitor off, appended to
@@ -14713,7 +15104,7 @@ function regularFileProblem(p) {
 }
 
 async function gatherContinueCheck({
-  workflowPath, repoRoot, host = 'claude', boundary, to = null, inputFile = null,
+  workflowPath, repoRoot, host = 'claude', boundary, to = null, inputFile = null, adviceHints = null,
   env = process.env, now = new Date(),
   resolveLevel = resolveContinuationLevel, readContext = readContextReading, seams = {},
 }) {
@@ -14724,7 +15115,10 @@ async function gatherContinueCheck({
   const s = { ...defaultContinueSeams, ...seams };
   const persona = personaName();
   const checkout = resolvePath(repoRoot);
-  const ctx = { persona, host, boundary, transition: 'none', args: {}, checkout, workflowId: null, revision: null, digest: null, evidence: {} };
+  // W1a — what only the session knows (lib/continue-check.mjs
+  // checkAdviceHints), checked before anything is read.
+  const hints = adviceHints === null || adviceHints === undefined ? null : checkAdviceHints(adviceHints);
+  const ctx = { persona, host, boundary, transition: 'none', args: {}, checkout, workflowId: null, revision: null, digest: null, evidence: {}, adviceHints: hints };
   // Decision 5, item 1 — under an autopilot run the answer is stop, before
   // anything is read: the checkout, an input file, the sensor.
   if (autopilotNamed(env)) return continueCheckAnswer({ autopilot: true }, ctx);
@@ -14931,40 +15325,72 @@ async function gatherContinueCheck({
       }
     }
   } else if (boundary === 'close-done') {
+    // W1a (owner decision O2 of 2026-12-20) — the macro's done for a
+    // no-change close of its child: the parent read as the writeback reads it
+    // (resolveParentMacro), and the macro's basis, gate and subtask from the
+    // orchestrator's own read (subtask-basis), never by a pattern. The basis
+    // is the macro's: its done compares it under the macro's lock. No claim
+    // is taken on an archived child: the macro's admission, which its done
+    // joins, is its exclusion.
     const macro = fm.parent_workflow;
     const subtask = fm.originating_subtask;
+    facts.claim = null;
     if (typeof macro !== 'string' || typeof subtask !== 'string') {
       facts.edge = { kind: 'end-of-deliverable', why: 'the close archived a workflow outside a macro: the archive ends the chain' };
     } else if (closeResult.close_reason === null) {
       facts.edge = { kind: 'close-result-missing', why: 'no close reason survived the close: the owner supplies it to the macro\'s done' };
+    } else if (fm.terminal_marker !== true || fm.current_phase !== 'close-complete') {
+      unreadable('the archived workflow', fm.terminal_marker !== true ? 'its terminal marker is unset: the close did not finish' : `its phase is ${fm.current_phase}, not close-complete: it was not closed without a commit`);
+    } else if (!isAbsolute(inputFile) || /[\s"'\\]/.test(inputFile)) {
+      facts.edge = { kind: 'close-result-missing', why: `the close result's path ${JSON.stringify(inputFile)} is not one word the macro's done takes (absolute, with no space, quote or backslash): the owner runs the macro's done` };
     } else {
       ctx.subtask = subtask;
-      let parentRevision = null;
-      if (typeof fm.parent_workflow_path === 'string') {
-        try {
-          const notFile = regularFileProblem(fm.parent_workflow_path);
-          if (notFile !== null) throw new Error(notFile);
-          const m = /^revision: (\d+)$/m.exec(readFileSync(fm.parent_workflow_path, 'utf8').split('\n---\n')[0]);
-          parentRevision = m ? Number(m[1]) : 0;
-        } catch (err) {
-          unreadable('the parent macro', `${fm.parent_workflow_path}: ${err?.code ?? err?.message ?? err}`);
+      ctx.closeResult = inputFile;
+      // The macro the done records, by id: another macro active then is not it.
+      ctx.parentWorkflow = macro;
+      // The archived child has no active copy: an active file of its id is
+      // a resume or a stray the macro's done refuses.
+      let activeCopy = null;
+      try {
+        for (const p of await listWorkflowFiles(checkout)) {
+          if (basename(p) === `${fm.workflow_id}.md`) activeCopy = p;
         }
+      } catch (err) {
+        unreadable('the workflow homes', String(err?.message ?? err));
       }
-      ctx.evidence.parent = { workflow: macro, path: fm.parent_workflow_path ?? null, subtask, revision: parentRevision, close_reason: closeResult.close_reason };
-      if (fm.terminal_marker !== true) unreadable('the archived workflow', 'its terminal marker is unset: the close did not finish');
-      else if (parentRevision === null) unreadable('the parent macro', 'the archived workflow names no macro path');
-      // The macro's done is the orchestrator's, whose chain does not continue
-      // in this release (O3): the check verifies what it can and stops.
-      facts.edge = { kind: 'orchestrator-no-continue', why: `the macro's done (subtask ${subtask} of ${macro}) is the orchestrator's: the owner runs it` };
+      let parent = null;
+      if (!facts.unreadable && activeCopy !== null) unreadable('the archived workflow', `an active copy of ${fm.workflow_id} is at ${activeCopy}`);
+      else if (!facts.unreadable) {
+        try {
+          parent = await s.parentBasis({ checkout, fm, subtask, env });
+        } catch (err) {
+          parent = { ok: false, why: String(err?.message ?? err) };
+        }
+        if (!parent.ok) unreadable('the parent macro', parent.why);
+      }
+      if (parent?.ok) {
+        ctx.revision = parent.revision;
+        ctx.digest = parent.digest;
+        ctx.evidence.parent = { workflow: macro, path: parent.workflow_path, subtask, revision: parent.revision, digest: parent.digest, close_reason: closeResult.close_reason, close_result: inputFile };
+        if (parent.owner_gate !== null) facts.ownerGate ??= { gate: parent.owner_gate, known: true };
+        if (parent.pending_runs > 0) facts.pendingRuns = (facts.pendingRuns ?? 0) + parent.pending_runs;
+        const recorded = parent.subtask.engineer_workflow_id;
+        if (parent.terminal) facts.edge = { kind: 'end-of-deliverable', why: `the macro ${macro} is terminal: its done has nothing to record` };
+        else if (!['in_progress', 'completed'].includes(parent.subtask.status)) facts.mismatch = { why: `the macro records subtask ${subtask} as ${parent.subtask.status}: its done refuses it` };
+        else if (recorded !== null && recorded !== fm.workflow_id) facts.mismatch = { why: `the macro records ${recorded} as subtask ${subtask}'s owner, not ${fm.workflow_id}: the subtask was dispatched again` };
+      }
     }
   } else if (boundary === 'land') {
     ctx.transition = 'land';
     facts.edge = { kind: 'review-binding-inactive', why: 'the landing reads the review binding, which takes effect only once ADR-0069 Decision 3 is accepted (V1)' };
   }
-  try {
-    facts.claim = await claimFact({ fm, checkout, host, env, transition: ctx.transition, level: facts.level, now, seams: s });
-  } catch (err) {
-    facts.claim = { state: 'unreadable', why: `the claim cannot be read: ${err?.message ?? err}` };
+  // The step's claim: a close-done takes none (above).
+  if (boundary !== 'close-done') {
+    try {
+      facts.claim = await claimFact({ fm, checkout, host, env, transition: ctx.transition, level: facts.level, now, seams: s });
+    } catch (err) {
+      facts.claim = { state: 'unreadable', why: `the claim cannot be read: ${err?.message ?? err}` };
+    }
   }
   return finish();
 }
@@ -15766,7 +16192,8 @@ function cliPrintHelp() {
         : []),
       // ADR-0074 Decision 4, item 1 — every persona.
       '  critique-cap-dispose --workflow-path <p> --host <h> --repo-root <checkout>',
-      '                       (--settled-run-id <run id> | --attempt-id <id>) [--findings-file <path or empty>]',
+      '                       (--settled-run-id <run id> | --attempt-id <id> | --attempt-key <dir> --attempt-type <type>)',
+      '                       [--findings-file <path or empty>]',
       '    ADR-0074 Decision 4, item 1 — with continuation on, ADR-0072 Decision 2',
       '    on the critique attempt named, which must be the one listed last and',
       '    closed (the findings file, or with none the review ledger generation',
@@ -15793,11 +16220,34 @@ function cliPrintHelp() {
       '    reconcile first, a release that ended no step done, off ...).',
       '  continue-check --host <h> --repo-root <checkout> --boundary <b> [--workflow-path <p>]',
       '              [--to <phase-id|end>] [--input-file <close result>]',
+      '              [--advice-file <json: backgroundTask, needsConversation, checkout>] [--format json|text]',
       '    ADR-0074 Decision 5, items 1 and 2 — whether the chain continues past',
       '    the boundary (verb, start-phase, plan-approval, commit, close, archive,',
       '    close-done, land), writing nothing. Prints one JSON object (decision,',
       '    reason, transition, next command, session advice, revision, digest).',
       '    Exit 0 continue, 2 stop, 1 an error (no JSON).',
+      '  continue-step --op plan --continue-dir <d> --host <h> [--format text|json]',
+      '    W1a — the step the answer saved in <d>/answer.json leads to (stop,',
+      '    dispatch, close, archive, done-parent), from its typed invocation,',
+      '    never its text. Writes <d>/step.json (and <d>/args.json for a verb).',
+      '    At a stop it prints the proposal\'s session lines from <d>/advice.json',
+      '    when there is one, as session-advice does. Exit 0 go on, 2 stop.',
+      '  continue-step --op begin --continue-dir <d> [--workflow-path <p>] --repo-root <checkout>',
+      '                --boundary <b> [--to <t>] [--input-file <close result>] --host <h>',
+      '    W1a — the boundary after a verb\'s last write: the check (the hint keys',
+      '    of <d>/advice.json), saved as <d>/answer.json, its plan, and on a step',
+      '    that goes on its claim taken and <d>/basis.json written, the basis the',
+      '    step\'s first write compares. Prints the proposal\'s lines. Exit 0 go',
+      '    on (enter with <d>), 4 go on with the basis in the command (close-done:',
+      '    the macro\'s done; --input-file the close result, no --workflow-path),',
+      '    2 stop (a claim refused included), 1 error.',
+      '  continue-step --op basis --continue-dir <d> --workflow-path <p> --repo-root <checkout> --host <h> --transition <verb:<verb>|close>',
+      '    W1a — the continued step\'s entry: <d>/basis.json checked against this',
+      '    workflow, host, checkout and the claim held; prints "<revision> <digest>".',
+      '  continue-step --op release --continue-dir <d> --repo-root <checkout> --host <h>',
+      '                --outcome done|stopped [--workflow-path <p>]',
+      '    W1a — the end of the continued step\'s claim (the basis file\'s id);',
+      '    a claim no longer held is reported, never an error.',
       '  next-step-detail-check --next-step-kind <kind> --next-step-confidence <c>',
       '              [--next-step-verb <verb>] --next-step-detail-file <path>',
       "    ADR-0074 Decision 5, item 2 — read next-step.json (at most 16384 bytes,",
@@ -17358,9 +17808,23 @@ async function cliRun(subcommand, flags) {
       case 'critique-cap-dispose': {
         cliRequire(flags, ['workflow-path', 'host', 'repo-root']);
         const findingsBytes = 'findings-file' in flags ? readCritiqueFindingsFile(flags['findings-file'], '--findings-file') : undefined;
+        // W1a — a no-run attempt is named as its settle derives its id: by
+        // the key and type the finalize passed it (--attempt-key with
+        // --attempt-type), or by the id itself (--attempt-id).
+        let attemptId = flags['attempt-id'];
+        if ('attempt-key' in flags || 'attempt-type' in flags) {
+          if (attemptId !== undefined) throw new Error('critique-cap-dispose: --attempt-id and --attempt-key name the same attempt; give one');
+          if (typeof flags['attempt-key'] !== 'string' || flags['attempt-key'] === '' || !isReviewType(flags['attempt-type'])) {
+            throw new Error('critique-cap-dispose: --attempt-key <dir> and --attempt-type <review type> go together');
+          }
+          attemptId = noRunAttemptId(flags['workflow-path'], 'critique', flags['attempt-type'], flags['attempt-key']);
+        }
+        // An empty --settled-run-id is a no-run attempt's (the finalize's
+        // RUN_ID when none launched).
+        const settledRunId = flags['settled-run-id'] === '' ? undefined : flags['settled-run-id'];
         const disposed = await disposeInteractiveCap({
           workflowPath: flags['workflow-path'], host: flags.host, repoRoot: flags['repo-root'], findingsBytes,
-          settledRunId: flags['settled-run-id'], attemptId: flags['attempt-id'],
+          settledRunId, attemptId,
         });
         process.stdout.write(`${JSON.stringify(disposed)}\n`);
         return 0;
@@ -17649,8 +18113,23 @@ async function cliRun(subcommand, flags) {
       // 2 stop, 1 a usage error or a read that failed. It writes nothing; its
       // git reads take no optional lock.
       case 'continue-check': {
-        cliTmpdirOnly(flags, ['workflow-path', 'host', 'repo-root', 'boundary', 'to', 'input-file']);
+        cliTmpdirOnly(flags, ['workflow-path', 'host', 'repo-root', 'boundary', 'to', 'input-file', 'advice-file', 'format']);
         cliRequire(flags, ['host', 'repo-root', 'boundary']);
+        const format = flags.format ?? 'json';
+        if (format !== 'json' && format !== 'text') throw new Error(`--format is json or text (got ${JSON.stringify(format)})`);
+        // W1a — the advice file is text the agent wrote (ADR-0059), with the
+        // orchestrator's keys and refusals; a bad one is an error, never a
+        // silently dropped hint.
+        let adviceHints = null;
+        if ('advice-file' in flags) {
+          const raw = readTextArgumentFile(flags['advice-file'], '--advice-file');
+          try {
+            adviceHints = JSON.parse(raw);
+          } catch {
+            throw new Error('--advice-file: the file is not JSON');
+          }
+          checkAdviceHints(adviceHints);
+        }
         process.env.GIT_OPTIONAL_LOCKS = '0';
         const answer = await continueCheck({
           workflowPath: flags['workflow-path'] ?? null,
@@ -17659,9 +18138,60 @@ async function cliRun(subcommand, flags) {
           boundary: flags.boundary,
           to: flags.to ?? null,
           inputFile: flags['input-file'] ?? null,
+          adviceHints,
         });
-        process.stdout.write(`${JSON.stringify(answer)}\n`);
+        process.stdout.write(`${format === 'text' ? continueCheckText(answer) : JSON.stringify(answer)}\n`);
         return continueCheckExit(answer);
+      }
+
+      // W1a (ADR-0074 Decision 5, items 2 and 3) — the step a saved answer
+      // leads to, as data: it reads the continuation directory's answer.json
+      // (and advice.json, the proposal's session input, at a stop), writes
+      // step.json there (and args.json for a verb's dispatch), and prints the
+      // proposal's lines. It reads no workflow. Exit 0 when the step goes on,
+      // 2 at a stop, 1 an error.
+      case 'continue-step': {
+        cliTmpdirOnly(flags, ['op', 'continue-dir', 'host', 'format', 'workflow-path', 'repo-root', 'boundary', 'to', 'input-file', 'outcome', 'transition']);
+        cliRequire(flags, ['op', 'continue-dir', 'host']);
+        validateHost(flags.host);
+        // W1a — the boundary in one call (begin), the continued step's entry
+        // (basis) and the end of its claim (release).
+        if (flags.op === 'begin') {
+          cliRequire(flags, ['repo-root', 'boundary']);
+          process.env.GIT_OPTIONAL_LOCKS = '0';
+          const out = await continueBegin({
+            continueDir: flags['continue-dir'], workflowPath: flags['workflow-path'] ?? null, repoRoot: flags['repo-root'],
+            boundary: flags.boundary, to: flags.to ?? null, inputFile: flags['input-file'] ?? null, host: flags.host,
+          });
+          process.stdout.write(`${out.lines.join('\n')}\n`);
+          // 0: the step goes on, entered with the basis in the directory; 4:
+          // it goes on with its basis in its command (the macro's done), and
+          // no file of the directory is read again; 2: a stop.
+          return out.go ? (out.claimed ? 0 : 4) : 2;
+        }
+        if (flags.op === 'basis') {
+          cliRequire(flags, ['workflow-path', 'repo-root', 'transition']);
+          const b = await continueBasis({ continueDir: flags['continue-dir'], workflowPath: flags['workflow-path'], repoRoot: flags['repo-root'], host: flags.host, transition: flags.transition });
+          // One line, two words: the revision and the digest, which the
+          // block splits with parameter expansion (any POSIX shell).
+          process.stdout.write(`${b.revision} ${b.digest}\n`);
+          return 0;
+        }
+        if (flags.op === 'release') {
+          cliRequire(flags, ['repo-root', 'outcome']);
+          const r = await continueRelease({ continueDir: flags['continue-dir'], workflowPath: flags['workflow-path'], repoRoot: flags['repo-root'], host: flags.host, outcome: flags.outcome });
+          process.stdout.write(`${JSON.stringify(r)}\n`);
+          // The claim ended, or no claim of this directory is held: 0. A
+          // release the claim refused (another executor, a record it cannot
+          // read) left it held: 1, and the block keeps the directory.
+          return CONTINUE_RELEASE_ENDED.has(r.state) ? 0 : 1;
+        }
+        if (flags.op !== 'plan') throw new Error(`continue-step: --op is plan, begin, basis or release (got ${JSON.stringify(flags.op)})`);
+        const format = flags.format ?? 'text';
+        if (format !== 'json' && format !== 'text') throw new Error(`--format is json or text (got ${JSON.stringify(format)})`);
+        const out = await continueStep({ continueDir: flags['continue-dir'], host: flags.host });
+        process.stdout.write(`${format === 'text' ? out.lines.join('\n') : JSON.stringify(out.plan)}\n`);
+        return out.plan.kind === 'stop' ? 2 : 0;
       }
 
       // ADR-0059 Decision 10, item 6 — the listing, and the owner's --execute.

@@ -171,5 +171,105 @@ for (const persona of personasFor('scripts/lib/continue-check.mjs')) {
       // An unknown transition renders as none, never a command.
       strictEqual(C.continueCheckAnswer(admitted(), ctx({ transition: 'bogus' })).transition, 'none');
     });
+
+    it('advises the step\'s own command where no stop about the workflow stands, and the resume where one does (W1a)', () => {
+      const off = { level: { level: 'off', reason: 'not-yet-enabled' } };
+      const c = ctx({ persona, transition: 'verb:frame', args: { request: 'sample' } });
+      const a = C.continueCheckAnswer({ ...admitted(), ...off }, c);
+      deepStrictEqual([a.decision, a.reason, a.next_command, a.session_advice.command, a.resume_command], ['stop', 'level-off', `/${persona}:frame sample`, `/${persona}:frame sample`, `/${persona}:resume`]);
+      // The same with the level on but the budget spent: the owner types it.
+      strictEqual(C.continueCheckAnswer({ ...admitted(), claim: { state: 'budget-reached', why: 'b' } }, c).session_advice.command, `/${persona}:frame sample`);
+      // A stop about the workflow resumes it, the level off or not.
+      strictEqual(C.continueCheckAnswer({ ...admitted(), ...off, confidence: 'MEDIUM' }, c).session_advice.command, `/${persona}:resume`);
+      // An invocation that does not fit one line falls back to the resume.
+      strictEqual(C.continueCheckAnswer({ ...admitted(), ...off }, ctx({ persona, transition: 'verb:frame', args: { request: 'a'.repeat(600) } })).session_advice.command, `/${persona}:resume`);
+      // The session's hints reach the advice: a background task keeps it here.
+      const bg = C.continueCheckAnswer({ ...admitted(), ...off }, { ...c, adviceHints: { backgroundTask: 'peer run r-1' } });
+      deepStrictEqual([bg.session_advice.session, bg.session_advice.new_session.startsWith('none: ')], ['same', true]);
+    });
+
+    it('takes the orchestrator\'s advice keys and refuses every other (W1a)', () => {
+      deepStrictEqual(C.ADVICE_HINT_KEYS, ['backgroundTask', 'needsConversation', 'checkout']);
+      deepStrictEqual(C.checkAdviceHints({ backgroundTask: 'run r', checkout: '/w2', needsConversation: null }), { backgroundTask: 'run r', checkout: '/w2' });
+      for (const bad of [null, [], { command: '/x' }, { chainContinues: true }, { checkout: 'rel' }, { needsConversation: 'a\nb' }, { backgroundTask: '' }]) {
+        throws(() => C.checkAdviceHints(bad), /advice file/, JSON.stringify(bad));
+      }
+    });
+
+    describe('the step an answer leads to (W1a)', () => {
+      const go = (transition, args = {}, over = {}) => C.continueCheckAnswer(admitted(), ctx({ persona, transition, args, ...over }));
+      it('dispatches a verb from its typed invocation, with its arguments as data, never the resume command', () => {
+        const a = go('verb:frame', { request: 'sample' });
+        const plan = C.continueStepPlan(a, { persona });
+        deepStrictEqual(plan, { kind: 'dispatch', transition: 'verb:frame', boundary: 'verb', reason: 'admitted', claim: { transition: 'verb:frame', expect_revision: 4, expect_digest: 'a'.repeat(64) }, persona, verb: 'frame', args: { request: 'sample' }, command: `/${persona}:frame sample` });
+        deepStrictEqual(C.continueStepLines(plan, { answer: a }).at(-1), `continue: verb:frame — /${persona}:frame sample`);
+      });
+      it('stops before any dispatch on an invocation it cannot run', () => {
+        // Over the display bound: the check renders no command.
+        const long = C.continueStepPlan(go('verb:frame', { request: 'a'.repeat(600) }), { persona });
+        deepStrictEqual([long.kind, long.reason], ['stop', 'invocation-unrepresentable']);
+        // Another persona's invocation.
+        const other = C.continueStepPlan({ ...go('verb:frame'), invocation: { command: 'x:frame', args: {} } }, { persona });
+        deepStrictEqual([other.kind, other.reason], ['stop', 'invocation-unrepresentable']);
+        // An argument no verb takes.
+        const odd = C.continueStepPlan({ ...go('verb:frame'), invocation: { command: `${persona}:frame`, args: { rm: 'x' } } }, { persona });
+        deepStrictEqual([odd.kind, odd.reason], ['stop', 'invocation-unrepresentable']);
+        // A transition no verb boundary continues.
+        const phase = C.continueStepPlan(go('phase:phase-3-plan'), { persona });
+        deepStrictEqual([phase.kind, phase.reason], ['stop', 'transition-unsupported']);
+        strictEqual(C.continueStepPlan(go('commit'), { persona }).reason, 'transition-unsupported');
+      });
+      it('plans the close, the archive and the macro\'s done', () => {
+        deepStrictEqual([C.continueStepPlan(go('close'), { persona }).kind, C.continueStepPlan(go('close'), { persona }).command], ['close', `/${persona}:commit`]);
+        strictEqual(C.continueStepPlan(go('archive'), { persona }).kind, 'archive');
+        const CR = '/tmp/agentic-text.Ab12/close-result.json';
+        const done = C.continueStepPlan(go('done', {}, { subtask: 'W1a', closeResult: CR, boundary: 'close-done' }), { persona });
+        deepStrictEqual([done.kind, done.subtask, done.command], ['done-parent', 'W1a', `/orchestrator:done W1a --no-commit --close-result=${CR} --expect-revision=4 --expect-digest=${'a'.repeat(64)}`]);
+        // The macro's basis rides in the command and nothing else checks it: a
+        // done without the close result, or without the basis, is the owner's
+        // (critique of W1a).
+        strictEqual(C.continueStepPlan(go('done', {}, { subtask: 'W1a', boundary: 'close-done' }), { persona }).reason, 'invocation-unrepresentable');
+        const bare = go('done', {}, { subtask: 'W1a', closeResult: CR, boundary: 'close-done' });
+        const { expect_revision: _r, expect_digest: _d, ...noBasis } = bare.invocation.args;
+        strictEqual(C.continueStepPlan({ ...bare, invocation: { ...bare.invocation, args: noBasis } }, { persona }).reason, 'invocation-unrepresentable');
+        strictEqual(C.continueStepPlan(go('done', {}, { boundary: 'close-done' }), { persona }).reason, 'invocation-unrepresentable');
+        // The command line the owner's host parses: a subtask id outside the
+        // orchestrator's grammar, or a close result's path with a blank, would
+        // parse as other arguments (peer round W1a #1).
+        strictEqual(C.continueStepPlan(go('done', {}, { subtask: 'A --no-commit -- reason', boundary: 'close-done' }), { persona }).reason, 'invocation-unrepresentable');
+        strictEqual(C.continueStepPlan(go('done', {}, { subtask: 'W1a', closeResult: '/tmp/a b/close-result.json', boundary: 'close-done' }), { persona }).reason, 'invocation-unrepresentable');
+        strictEqual(C.continueStepPlan(go('done', {}, { subtask: 'W1a', closeResult: '/tmp/agentic-text.Ab12/close-result.json', boundary: 'close-done' }), { persona }).kind, 'done-parent');
+      });
+      it('runs only the command its validated invocation renders, and no free text that reads as a flag (critique of W1a)', () => {
+        const a = go('verb:frame', { request: 'sample' });
+        deepStrictEqual(C.continueStepPlan({ ...a, next_command: `/${persona}:frame other` }, { persona }).reason, 'invocation-unrepresentable');
+        for (const request of ['--size=minor Choose X or Y', 'choose -x']) {
+          deepStrictEqual(C.continueStepPlan(go('verb:frame', { request }), { persona }).reason, 'invocation-unrepresentable', request);
+        }
+        strictEqual(C.continueStepPlan(go('verb:frame', { request: 'a well-formed x-y request' }), { persona }).kind, 'dispatch');
+        const CR = '/tmp/agentic-text.Ab12/close-result.json';
+        const done = go('done', {}, { subtask: 'W1a', closeResult: CR, parentWorkflow: 'macro-plan-20261220T000000Z-abcdef', boundary: 'close-done' });
+        const plan = C.continueStepPlan(done, { persona });
+        deepStrictEqual([plan.kind, plan.command.includes(' --workflow=macro-plan-20261220T000000Z-abcdef ')], ['done-parent', true]);
+        strictEqual(C.continueStepPlan({ ...done, next_command: '/orchestrator:done S2 --no-commit other' }, { persona }).reason, 'invocation-unrepresentable');
+      });
+      it('refuses an answer of another shape, never planning a stop from it', () => {
+        const a = go('verb:frame');
+        for (const bad of [null, { ...a, v: 2 }, { ...a, decision: 'maybe' }, { ...a, reason: 'admitted', decision: 'stop' }, { ...a, transition: 'nope' }, { ...a, boundary: 'x' }, { ...a, revision: null }, { ...a, digest: 'abc' }]) {
+          throws(() => C.continueStepPlan(bad, { persona }), C.ContinueCheckError, JSON.stringify(bad)?.slice(0, 60));
+        }
+      });
+      it('at a stop prints the proposal\'s own session lines, and the stop only where the continuation is on', () => {
+        const off = C.continueCheckAnswer({ ...admitted(), level: { level: 'off', reason: 'not-yet-enabled' } }, ctx({ persona, transition: 'verb:frame' }));
+        const plan = C.continueStepPlan(off, { persona });
+        deepStrictEqual([plan.kind, plan.reason], ['stop', 'level-off']);
+        const given = ['- session:  either — x', '            new session: y'];
+        deepStrictEqual(C.continueStepLines(plan, { answer: off, adviceLines: given }), given, 'byte for byte, nothing added');
+        const on = C.continueCheckAnswer({ ...admitted(), confidence: 'MEDIUM' }, ctx({ persona, transition: 'verb:frame' }));
+        const lines = C.continueStepLines(C.continueStepPlan(on, { persona }), { answer: on, adviceLines: given });
+        deepStrictEqual(lines.slice(0, 2), given);
+        ok(lines[2].startsWith('stop: confidence-below-high — '), lines[2]);
+      });
+    });
   });
 }

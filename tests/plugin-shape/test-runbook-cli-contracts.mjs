@@ -94,6 +94,11 @@ const PARTIAL_REASONS = new Set([
   'arguments expand at run time: required flags not checked',
   'required under a condition: command, host',
   'required under a condition: admission',
+  // W1a: continue-step's ops each require their own flags (begin, basis,
+  // release), past the op every call names.
+  'required under a condition: repo-root, boundary',
+  'required under a condition: workflow-path, repo-root, transition',
+  'required under a condition: repo-root, outcome',
 ]);
 
 function corpus() {

@@ -758,7 +758,23 @@ describe('the consensus variant is the plain finalize plus the conflict branch, 
   const read = (rel) => readFileSync(join(REPO_ROOT, 'persona-pipeline', rel), 'utf8');
   it('verb-finalize-consensus.md: rebuilt from verb-finalize.md and the variant\'s own lines, it is byte for byte the variant', () => {
     const plain = read('regions/verb-finalize.md');
-    const variant = read('regions/verb-finalize-consensus.md');
+    let variant = read('regions/verb-finalize-consensus.md');
+    // W1a: with dispatch_target off, the critique-cap gate the dispose set
+    // takes the owner-decision form, around the plain terminal write: the
+    // variant's own lines, an opening branch and its closing `fi`.
+    const WRAP_HEAD = '  {{^capability dispatch_target}}\n  # W1a — the owner gate critique-cap a critique\'s cap dispose set (the\n';
+    const WRAP_OPEN_END = '  else\n  {{/capability}}\n';
+    const WRAP_CLOSE = '  {{^capability dispatch_target}}\n  fi\n  {{/capability}}\n';
+    const wrapAt = variant.indexOf(WRAP_HEAD);
+    const wrapEnd = variant.indexOf(WRAP_OPEN_END, wrapAt) + WRAP_OPEN_END.length;
+    ok(wrapAt > 0 && variant.slice(wrapAt, wrapEnd).includes('--owner-gate critique-cap --owner-gate-anchor critique-cap'), 'the critique-cap owner-decision branch');
+    strictEqual(variant.split(WRAP_CLOSE).length - 1, 1, 'its closing fi');
+    variant = variant.slice(0, wrapAt) + variant.slice(wrapEnd).replace(WRAP_CLOSE, '');
+    // W1a (peer round #10): with dispatch_target off, OWNER_GATE starts empty,
+    // never a value the shell inherited, so only the dispose sets it.
+    const GATE_INIT = "{{^capability dispatch_target}}\n# No owner gate is named in this block: only the interactive cap's dispose\n# below sets one, never a value the shell inherited.\nOWNER_GATE=''\n{{/capability}}\n";
+    strictEqual(variant.split(GATE_INIT).length - 1, 1, 'OWNER_GATE starts empty with dispatch_target off');
+    variant = variant.replace(GATE_INIT, '');
     const LAST = 'The last write, `finish-verb`, records';
     const opening = 'A synthesis verdict of `conflict` ends this verb on its conflict gate';
     const para = variant.slice(variant.indexOf(opening), variant.indexOf(LAST));
@@ -779,7 +795,12 @@ describe('the consensus variant is the plain finalize plus the conflict branch, 
     const APPEND = 'node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \\\n';
     strictEqual(plain.split(APPEND).length - 1, 1, 'the plain note append');
     const headAt = variant.indexOf('# ADR-0067 Decision 8 — the verdict the settle above recorded');
-    const checkEnd = variant.indexOf('\nfi\n\n', headAt) + '\nfi\n\n'.length;
+    // W1a: then the critique's interactive cap dispose, the variant's own
+    // lines too (a critique's finalize only), ending right before the note.
+    const DISPOSE = '# ADR-0074 Decision 4, item 1 (W1a) — interactively, ADR-0072 Decision 2 at\n';
+    const verdictEnd = variant.indexOf('\nfi\n\n', headAt) + '\nfi\n\n'.length;
+    ok(variant.slice(verdictEnd).startsWith(DISPOSE), 'the cap dispose, right after the recorded-verdict check');
+    const checkEnd = variant.indexOf('\nfi\n\n', verdictEnd) + '\nfi\n\n'.length;
     ok(headAt > 0 && variant.slice(checkEnd).startsWith(APPEND), 'the recorded-verdict check, right before the note');
     const check = variant.slice(headAt, checkEnd);
     const FIRST = 'if [ "$RECORDED" != conflict ]; then\n';
@@ -892,7 +913,7 @@ describe('runbook regions: the contracts hold for every enrolled persona', { con
               // (C163 A1a), and with dispatch_target on the verb form's next
               // step kind, verb unless the agent sets commit or done (C176).
               let at = 0;
-              while (/^(ARGS_DIR|TEXT_DIR|DISPATCH_DIR|DISPATCH_TEXT_DIR|READ_DIR|VERDICT|CONFIDENCE|RESOLVE_VERB|PEER|PROMPT_FILE|OP_DIR)='<[^'>]+>'$|^OWNER_GATE=''$|^NEXT_STEP_KIND='verb'$|^NO_RUN_REASON=''$|^ATTEMPT_TYPE='[a-z][a-z-]*'$|^CONVERGED="<[^">]+>"$|^ *# /.test(lines[at] ?? '')) at++;
+              while (/^(ARGS_DIR|TEXT_DIR|DISPATCH_DIR|DISPATCH_TEXT_DIR|READ_DIR|VERDICT|CONFIDENCE|RESOLVE_VERB|PEER|PROMPT_FILE|OP_DIR)='<[^'>]+>'$|^OWNER_GATE=''$|^CONTINUE_DIR=''$|^NEXT_STEP_KIND='verb'$|^NO_RUN_REASON=''$|^ATTEMPT_TYPE='[a-z][a-z-]*'$|^CONVERGED="<[^">]+>"$|^ *# /.test(lines[at] ?? '')) at++;
               // Contract: the agent running a block in a fresh shell — without the
               // persona's own override and cache path the block runs another
               // plugin's scripts, or none. A block nested in a list item is indented.
@@ -927,8 +948,11 @@ describe('runbook regions: the contracts hold for every enrolled persona', { con
               // the owner-decision form OWNER_GATE selects (C2-M1) are two more
               // finish-verbs, never terminal, each carrying the note too; so
               // does the verb form's commit or done branch (NEXT_STEP_KIND, C176).
+              // With it off, the consensus variant's owner-decision form for the
+              // critique-cap gate its cap dispose set (W1a) is one more.
               const verifyForm = declaration(persona).capabilities.dispatch_target === true ? 3 : 0;
-              deepStrictEqual([timing.sites, timing.problems], [(['commands/decide.md', 'commands/refine.md'].includes(dest) ? 2 : 1) + (Object.hasOwn(CONFLICT_GATES, verbOf(dest)) ? 1 : 0) + verifyForm, []], 'each terminal write carries its archive-timing note');
+              const capGate = declaration(persona).capabilities.dispatch_target !== true && Object.hasOwn(CONFLICT_GATES, verbOf(dest)) ? 1 : 0;
+              deepStrictEqual([timing.sites, timing.problems], [(['commands/decide.md', 'commands/refine.md'].includes(dest) ? 2 : 1) + (Object.hasOwn(CONFLICT_GATES, verbOf(dest)) ? 1 : 0) + verifyForm + capGate, []], 'each terminal write carries its archive-timing note');
             }
           });
 
@@ -1291,7 +1315,9 @@ describe('runbook regions: the contracts hold for every enrolled persona', { con
             // A region's blocks, its step's make block aside (ADR-0059 Decision 9);
             // the interactive execute block with every suggestion accepted, so
             // TEXT_DIR is empty.
-            const driverBlocks = (id) => shellBlocks(region(text, id)).map((b) => b.text).filter((b) => !b.includes('tmpdir-make --kind "$MAKE_KIND"'));
+            // A make block aside (a step's), but not a driver block that makes
+            // a directory of its own: the close keeps its result in one (W1a).
+            const driverBlocks = (id) => shellBlocks(region(text, id)).map((b) => b.text).filter((b) => !b.includes('tmpdir-make --kind "$MAKE_KIND"') || b.includes('phase7-commit.mjs"'));
             const only = (id) => {
               const found = driverBlocks(id);
               strictEqual(found.length, 1, `${persona}/commit: one block in ${id}`);
@@ -1837,7 +1863,7 @@ describe('runbook regions: the contracts hold for every enrolled persona', { con
               // Contract: the agent running the resume block — without
               // --clear-next-step the previous verb's next step survives into this
               // verb, and without || exit a failed append goes on.
-              ok(/^node "\$CLAUDE_PLUGIN_ROOT\/scripts\/state\.mjs" append --workflow-path "\$ACTIVE" [^\n]*--current-phase phase-0-resume --clear-next-step true [^\n]*--event resumed \|\| exit \$\?$/m.test(logical(blockWith(/--event resumed/).text)), logical(blockWith(/--event resumed/).text));
+              ok(/^APPEND_OUT="\$\(node "\$CLAUDE_PLUGIN_ROOT\/scripts\/state\.mjs" append --workflow-path "\$ACTIVE" [^\n]*--current-phase phase-0-resume --clear-next-step true [^\n]*--event resumed "\$@"\)" && APPEND_RC=0 \|\| APPEND_RC=\$\?$/m.test(logical(blockWith(/--event resumed/).text)), logical(blockWith(/--event resumed/).text));
             });
 
             it('Phase 0, run: $ACTIVE holds what find-active printed, and a failed find stops the block with its status', async () => {
@@ -1874,7 +1900,9 @@ describe('runbook regions: the contracts hold for every enrolled persona', { con
               const create = blockWith(/state\.mjs" create \\/);
               const resume = blockWith(/--event resumed/);
               ok(/^ACTIVE="\$\(node "\$CLAUDE_PLUGIN_ROOT\/scripts\/state\.mjs" create [^\n]*--persona '[a-z-]+' [^\n]*\)" \|\| exit \$\?$/m.test(logical(create.text)), 'create assigns ACTIVE and exits with its status');
-              ok(/^node "\$CLAUDE_PLUGIN_ROOT\/scripts\/state\.mjs" append --workflow-path "\$ACTIVE" [^\n]*--event resumed \|\| exit \$\?$/m.test(logical(resume.text)), 'the resume append writes $ACTIVE and exits with its status');
+              // W1a: the append's status, captured to end a continued step's
+              // claim, still stops the block.
+              ok(/^APPEND_OUT="\$\(node "\$CLAUDE_PLUGIN_ROOT\/scripts\/state\.mjs" append --workflow-path "\$ACTIVE" [^\n]*--event resumed "\$@"\)" && APPEND_RC=0 \|\| APPEND_RC=\$\?\n\[ -z "\$APPEND_OUT" \] \|\| printf '%s\\n' "\$APPEND_OUT"\nif \[ "\$APPEND_RC" -ne 0 \]; then\n(?:.*\n)*?  exit "\$APPEND_RC"\nfi$/m.test(logical(resume.text)), 'the resume append writes $ACTIVE and exits with its status');
               const createAt = shellSites(text, /state\.mjs" create \\/);
               const resumeAt = shellSites(text, /--event resumed/);
               deepStrictEqual([find.length, createAt.length, resumeAt.length], [1, 1, 1], 'site counts');

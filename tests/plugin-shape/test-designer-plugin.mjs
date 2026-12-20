@@ -594,7 +594,7 @@ describe('plugins/designer — what the runbooks run, with which arguments', () 
         // block. Held to the resume region and the append command itself (its
         // backslash-continued lines), so a comment elsewhere cannot carry it.
         const region = new RegExp(`<!-- pipeline:begin ${command}-resume -->([\\s\\S]*?)<!-- pipeline:end ${command}-resume -->`).exec(text)?.[1] ?? '';
-        const append = /^node "\$CLAUDE_PLUGIN_ROOT\/scripts\/state\.mjs" append(?:[^\n]*\\\r?\n)*[^\n]*$/m.exec(region)?.[0] ?? '';
+        const append = /^(?:APPEND_OUT="\$\()?node "\$CLAUDE_PLUGIN_ROOT\/scripts\/state\.mjs" append(?:[^\n]*\\\r?\n)*[^\n]*$/m.exec(region)?.[0] ?? '';
         ok(/^PROFILE="\$\{AGENTIC_PROFILE:-\}"\r?$/m.test(region) && /^  PROFILE="\$\(cat "\$TEXT_DIR\/profile\.txt"\)" \|\| exit 1\r?$/m.test(region)
           && !/^PROFILE='/m.test(region) && /^\s+--profile "\$PROFILE" \\\r?$/m.test(append),
           `commands/${command}.md append/resume path must carry --profile from PROFILE`);

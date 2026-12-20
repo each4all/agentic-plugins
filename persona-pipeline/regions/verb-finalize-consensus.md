@@ -285,6 +285,30 @@ never launched for a reason other than `local-only` (`NO_RUN_REASON`) it is
 recorded `unreviewed`: a reader takes both as unknown.
 
 {{/capability}}
+In a critique with interactive continuation on (`interactive_continue`
+`local` or `land`; not under an autopilot run), the settle counts the round
+in the workflow's interactive critique count, and the block then judges it
+at the interactive cap with `state.mjs critique-cap-dispose` (ADR-0074
+Decision 4, item 1), after the settle and before the phase note, on the
+findings file `critique-findings.json` in the text directory (the shape
+above; for a document, none: the review ledger generation `critique-close`
+closed, which at the cap has already deferred every open MAJOR it may, the
+round taken as counted). Below the cap it goes on.
+{{#capability dispatch_target}}
+It records the round's outcome there, so a flagged finding or a CRITICAL
+stays protected in the rounds after.
+{{/capability}}
+At the cap, with no CRITICAL, recurring, peer-contested or veto finding
+open, the open MAJOR findings are recorded as known limits (each `deferred`
+with its `limit` in the file) and it goes on; with one of them open it sets
+the owner gate `critique-cap`, and the last write records that gate. An open
+MAJOR not deferred at the cap, or findings it cannot judge, stop the block
+with the settle its only write: defer them, or set `OWNER_GATE` to
+`critique-cap` with the findings under `### Critique cap reached` in the
+note, and run it again (the same text directory while the findings file
+there is unchanged, else a fresh one). With continuation off it writes
+nothing.
+
 An owner gate named in `OWNER_GATE`, where the block has one, beside `VERDICT`
 `conflict` stops the block before any write: the conflict ends on its own
 gate. A conflict records no next step's
@@ -405,6 +429,11 @@ OWNER_GATE=''
 # The verb form's next step: verb (the verb its last write names), or commit
 # or done when the result selects one of them; the last write records it.
 NEXT_STEP_KIND='verb'
+{{/capability}}
+{{^capability dispatch_target}}
+# No owner gate is named in this block: only the interactive cap's dispose
+# below sets one, never a value the shell inherited.
+OWNER_GATE=''
 {{/capability}}
 ROOT_OVERRIDE="$(printenv {{root_env}} || true)"
 CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
@@ -764,6 +793,57 @@ elif [ "$VERDICT" = conflict ]; then
   exit 1
 fi
 
+# ADR-0074 Decision 4, item 1 (W1a) — interactively, ADR-0072 Decision 2 at
+# the interactive critique cap: after the settle that counted the round,
+# critique-cap-dispose judges the attempt it closed (the run, or the no-run
+# attempt by its key and type) on the findings file, or with none on the
+# review ledger generation the critique closed. off, below-cap and deferred go
+# on; gate set critique-cap, so the last write is the owner-decision form; a
+# refusal (an open MAJOR at the cap, findings it cannot judge) stops the block
+# before the phase note. Not under an autopilot run, whose cap decides there,
+# nor after a conflict or with an owner gate the step already ends on.
+{{#capability dispatch_target}}
+if [ {{verb}} = critique ] && [ -z "${OWNER_GATE:-}" ] && [ "$RECORDED" != conflict ] && [ -z "${AGENTIC_AUTOPILOT:-}" ] \
+{{/capability}}
+{{^capability dispatch_target}}
+if [ {{verb}} = critique ] && [ -z "${OWNER_GATE:-}" ] && [ "$RECORDED" != conflict ] \
+{{/capability}}
+  && grep -q -e "'attempt-type' in flags" "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" 2>/dev/null; then
+  DISPOSE_FINDINGS=''
+  if [ -e "$TEXT_DIR/critique-findings.json" ] || [ -L "$TEXT_DIR/critique-findings.json" ]; then
+    DISPOSE_FINDINGS="$TEXT_DIR/critique-findings.json"
+  fi
+  if [ -n "$RUN_ID" ]; then
+    set -- --settled-run-id "$RUN_ID"
+  else
+    set -- --attempt-key "$TEXT_DIR" --attempt-type "$ATTEMPT_TYPE"
+  fi
+  DISPOSED="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" critique-cap-dispose \
+    --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" --repo-root "$REPO_ROOT" \
+    --findings-file "$DISPOSE_FINDINGS" "$@")" \
+    || { echo "✗ The settle is recorded, but the critique's interactive cap refused this round, for the reason above; the phase note and the last write were not recorded. At the cap, defer every open MAJOR as a known limit (state deferred with its limit in critique-findings.json, and under ### Known limits (deferred) in note.md; for a document, the review ledger's close defers them), or, when a CRITICAL, recurring, peer-contested or veto finding is open, set OWNER_GATE to critique-cap with the open findings under ### Critique cap reached in note.md. Then run this block again: its settle records nothing more for the run. Use the same TEXT_DIR when critique-findings.json there is unchanged, else a fresh one." >&2; exit 1; }
+  DISPOSITION="$(node -e 'let r;try{r=JSON.parse(process.argv[1])}catch{process.exit(1)}if(!r||typeof r.disposition!=="string"||!/^(off|below-cap|deferred|gate|conflict)$/.test(r.disposition))process.exit(1);process.stdout.write(r.disposition)' "$DISPOSED")" \
+    || { echo "✗ critique-cap-dispose printed no disposition it names; the phase note and the last write were not recorded. Run this block again." >&2; exit 1; }
+  # A gate this attempt set that the owner has since cleared (a rerun after
+  # the owner decided): the owner's decision stands, its next step with it,
+  # so the block writes nothing more (critique of W1a: the verb form below
+  # would put refine over the owner's commit or done).
+  GATE_RESOLVED="$(node -e 'let r;try{r=JSON.parse(process.argv[1])}catch{process.exit(1)}process.stdout.write(r&&r.resolved===true?"yes":"no")' "$DISPOSED")" \
+    || { echo "✗ critique-cap-dispose printed no disposition it names; the phase note and the last write were not recorded. Run this block again." >&2; exit 1; }
+  if [ "$DISPOSITION" = gate ] && [ "$GATE_RESOLVED" = yes ]; then
+    # A rerun's stop: its directories are kept, the owner's to list and
+    # remove (tmpdir-list).
+    echo "critique cap: the owner already resolved this attempt's gate critique-cap; the owner's decision and next step stand, and this block writes nothing more (its directories are kept)." >&2
+    exit 0
+  elif [ "$DISPOSITION" = gate ]; then
+    # The gate stands (the dispose wrote it, with its note): the last write
+    # records it with the next step owner-decision.
+    echo "critique cap: the interactive cap is reached with a finding that is never deferred open; the owner gate critique-cap is set, and the owner decides (grant rounds, or accept the findings as known limits)." >&2
+    OWNER_GATE=critique-cap
+    OWNER_GATE_ANCHOR=critique-cap
+  fi
+fi
+
 node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
   --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
   --phase-label {{phase_label}} \
@@ -814,6 +894,24 @@ if [ "$RECORDED" != conflict ]; then
       --next-step-kind "$NEXT_STEP_KIND" --next-step-confidence "$CONFIDENCE" "$@" || exit $?
   elif [ -z "$VERIFY_FORM" ]; then
   {{/capability}}
+  {{^capability dispatch_target}}
+  # W1a — the owner gate critique-cap a critique's cap dispose set (the
+  # consensus finalize's critique-cap-dispose; no other verb sets it): the
+  # owner-decision form records it with the next step, and the workflow stays
+  # open until the owner resolves it.
+  if [ "${OWNER_GATE:-}" = critique-cap ]; then
+    # ARCHIVE TIMING — with an owner gate this write is never terminal, so the
+    # Stop hook, which fires at EVERY turn end on Claude, leaves the workflow
+    # active (it refuses to archive while a gate is pending); the
+    # `--terminal-marker false` escape is not needed. On Codex the Stop hook runs
+    # only once the plugin hooks are trusted (`/hooks`).
+    node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" finish-verb \
+      --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
+      --next-action-file "$TEXT_DIR/next-action.txt" \
+      --next-step-kind owner-decision --next-step-confidence "$CONFIDENCE" \
+      --owner-gate critique-cap --owner-gate-anchor critique-cap || exit $?
+  else
+  {{/capability}}
   # ADR-0029 §1 / completion-output contract §2 — next-action.txt, which the
   # append above and this terminal write record, holds the COMPACT form of the
   # proposal above. Step 2 shows the typical-case default; write
@@ -849,6 +947,9 @@ if [ "$RECORDED" != conflict ]; then
     --next-action-file "$TEXT_DIR/next-action.txt" \
     --next-step-kind verb --next-step-verb {{next_verb}} \
     --next-step-confidence "$CONFIDENCE" "$@" || exit $?
+  {{^capability dispatch_target}}
+  fi
+  {{/capability}}
   {{#capability dispatch_target}}
   else
     # The verify form: the request and the next step verify in one write; the

@@ -721,7 +721,7 @@ export const MUTATIONS = [
   },
   {
     id: 'K29', tests: CD,
-    prepare: every(STATE, '    const atCap = cap.at_cap && autopilotMode(', '    const atCap = false && autopilotMode('),
+    prepare: every(STATE, '    const autopilotAtCap = cap.at_cap && autopilotMode(', '    const autopilotAtCap = false && autopilotMode('),
     why: "critique-close never runs at the cap, so a document's open MAJORs are never deferred and every document subtask parks on the gate (C4-F4)",
   },
   // ── ADR-0073 Decision 5 item 1 (amendment of 2026-12-13): the refine-cap

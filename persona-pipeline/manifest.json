@@ -3277,6 +3277,26 @@
       ]
     },
     {
+      "id": "compose-gate",
+      "template": "regions/skill-verb-gate.md",
+      "dest": "core/skills/compose/SKILL.md",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "substitutions": {
+        "persona": {
+          "field": "name",
+          "context": "markdown"
+        },
+        "verb": {
+          "value": "compose",
+          "context": "markdown"
+        }
+      }
+    },
+    {
       "id": "compose-present",
       "template": "regions/skill-verb-present.md",
       "dest": "core/skills/compose/SKILL.md",
@@ -3363,6 +3383,26 @@
       }
     },
     {
+      "id": "decide-gate",
+      "template": "regions/skill-verb-gate.md",
+      "dest": "core/skills/decide/SKILL.md",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "substitutions": {
+        "persona": {
+          "field": "name",
+          "context": "markdown"
+        },
+        "verb": {
+          "value": "decide",
+          "context": "markdown"
+        }
+      }
+    },
+    {
       "id": "decide-steps",
       "template": "regions/skill-decide-steps.md",
       "dest": "core/skills/decide/SKILL.md",
@@ -3398,6 +3438,26 @@
         },
         "verb": {
           "value": "decide",
+          "context": "markdown"
+        }
+      }
+    },
+    {
+      "id": "frame-gate",
+      "template": "regions/skill-verb-gate.md",
+      "dest": "core/skills/frame/SKILL.md",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "substitutions": {
+        "persona": {
+          "field": "name",
+          "context": "markdown"
+        },
+        "verb": {
+          "value": "frame",
           "context": "markdown"
         }
       }
@@ -3452,6 +3512,26 @@
       "substitutions": {
         "persona": {
           "field": "name",
+          "context": "markdown"
+        }
+      }
+    },
+    {
+      "id": "critique-gate",
+      "template": "regions/skill-verb-gate.md",
+      "dest": "core/skills/critique/SKILL.md",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "substitutions": {
+        "persona": {
+          "field": "name",
+          "context": "markdown"
+        },
+        "verb": {
+          "value": "critique",
           "context": "markdown"
         }
       }
@@ -3561,6 +3641,34 @@
       }
     },
     {
+      "id": "refine-long-checks",
+      "template": "regions/long-checks.md",
+      "dest": "core/skills/refine/SKILL.md",
+      "personas": [
+        "engineer"
+      ]
+    },
+    {
+      "id": "refine-gate",
+      "template": "regions/skill-verb-gate.md",
+      "dest": "core/skills/refine/SKILL.md",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "substitutions": {
+        "persona": {
+          "field": "name",
+          "context": "markdown"
+        },
+        "verb": {
+          "value": "refine",
+          "context": "markdown"
+        }
+      }
+    },
+    {
       "id": "refine-privacy-gate",
       "template": "regions/verb-privacy-gate.md",
       "dest": "core/skills/refine/SKILL.md",
@@ -3595,14 +3703,6 @@
         "field": "peer.images",
         "equals": false
       }
-    },
-    {
-      "id": "refine-long-checks",
-      "template": "regions/long-checks.md",
-      "dest": "core/skills/refine/SKILL.md",
-      "personas": [
-        "engineer"
-      ]
     },
     {
       "id": "refine-pass-settle",
@@ -3701,6 +3801,26 @@
         },
         "verb": {
           "value": "refine",
+          "context": "markdown"
+        }
+      }
+    },
+    {
+      "id": "investigate-gate",
+      "template": "regions/skill-verb-gate.md",
+      "dest": "core/skills/investigate/SKILL.md",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "substitutions": {
+        "persona": {
+          "field": "name",
+          "context": "markdown"
+        },
+        "verb": {
+          "value": "investigate",
           "context": "markdown"
         }
       }

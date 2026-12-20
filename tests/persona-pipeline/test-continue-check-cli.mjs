@@ -6,9 +6,9 @@
 // CLI call covers the dispatcher's flags, output and exit codes.
 
 import { describe, it } from 'node:test';
-import { deepStrictEqual, match, notStrictEqual, ok, strictEqual } from 'node:assert/strict';
+import { deepStrictEqual, match, notStrictEqual, ok, rejects, strictEqual } from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -218,6 +218,80 @@ for (const persona of personasFor('scripts/lib/continue-check.mjs')) {
       const f = await check({ ...c, workflowPath: null }, 'close-done', { inputFile: fifo });
       strictEqual(f.reason, 'close-result-missing');
       match(f.detail.message, /not a regular file/);
+    });
+
+    // W1a (O2 of 2026-12-20) — a macro child's no-change close continues to
+    // the macro's done, read through the orchestrator's own subtask-basis
+    // (a seam here), with the macro's basis, never the child's.
+    if (engineer) it('close-done: a macro child admits the macro\'s done with its close result and the macro\'s basis, and stops on what the macro says', async (t) => {
+      const c = await finished(await checkout(t), { kind: 'done', confidence: 'HIGH' }, detail({}, 'nothing to change'));
+      const archived = join(c.repoRoot, P.archiveDirRel, `${S.parseWorkflowFile(readFileSync(c.workflowPath, 'utf8')).frontmatter.workflow_id}.md`);
+      mkdirSync(dirname(archived), { recursive: true });
+      const text = readFileSync(c.workflowPath, 'utf8').replace(/^current_phase: .*\n/m, '');
+      const end = text.indexOf('\n---\n', 4);
+      writeFileSync(archived, `${text.slice(0, end)}\ncurrent_phase: "close-complete"\nparent_workflow: "macro-plan-20261220T000000Z-abcdef"\noriginating_subtask: "W1a"${text.slice(end)}`);
+      execFileSync('rm', [c.workflowPath]);
+      const result = join(tmpDir(t, `${persona}-cd-`), 'close-result.json');
+      writeFileSync(result, JSON.stringify({ archived_to: archived, close_reason: 'nothing to change' }));
+      const D = 'd'.repeat(64);
+      const basis = (over = {}, sub = {}) => async () => ({ ok: true, workflow_path: '/m/macro.md', workflow_id: 'macro-plan-20261220T000000Z-abcdef', revision: 7, digest: D, owner_gate: null, terminal: false, pending_runs: 0, ...over, subtask: { id: 'W1a', status: 'in_progress', engineer_workflow_id: null, ...sub } });
+      const at = (parentBasis, over = {}) => check({ ...c, workflowPath: null }, 'close-done', { inputFile: result, ...over, seams: { parentBasis, ...(over.seams ?? {}) } });
+      const a = await at(basis());
+      deepStrictEqual([a.decision, a.reason, a.transition, a.revision, a.digest], ['continue', 'admitted', 'done', 7, D], JSON.stringify(a.detail));
+      strictEqual(a.next_command, `/orchestrator:done W1a --no-commit --workflow=macro-plan-20261220T000000Z-abcdef --close-result=${result} --expect-revision=7 --expect-digest=${D}`);
+      deepStrictEqual([a.evidence.parent.close_result, a.evidence.parent.path], [result, '/m/macro.md']);
+      const C = await import(pathToFileURL(join(P.root, 'scripts/lib/continue-check.mjs')).href);
+      deepStrictEqual([C.continueStepPlan(a, { persona }).kind, C.continueStepPlan(a, { persona }).subtask], ['done-parent', 'W1a']);
+      // What the macro says stops it.
+      deepStrictEqual([(await at(basis({ owner_gate: 'plan-approval' }))).reason, (await at(basis({ owner_gate: 'plan-approval' }))).detail.gate], ['owner-gate', 'plan-approval']);
+      strictEqual((await at(basis({ terminal: true }))).reason, 'end-of-deliverable');
+      strictEqual((await at(basis({ pending_runs: 1 }))).reason, 'peer-run-pending');
+      strictEqual((await at(basis({}, { status: 'deferred' }))).reason, 'boundary-mismatch');
+      match((await at(basis({}, { engineer_workflow_id: 'compose-other' }))).detail.message, /dispatched again/);
+      // The owner the macro records, when it is this child, admits it.
+      strictEqual((await at(basis({}, { engineer_workflow_id: S.parseWorkflowFile(readFileSync(archived, 'utf8')).frontmatter.workflow_id }))).reason, 'admitted');
+      const lost = await at(async () => ({ ok: false, why: 'parent-not-found' }));
+      deepStrictEqual([lost.reason, lost.detail.message.includes('parent-not-found')], ['unreadable', true]);
+      // Codex takes no continued step.
+      strictEqual((await at(basis(), { host: 'codex', readContext: undefined })).reason, 'host-no-claim');
+      // An active copy of the child is no close.
+      writeFileSync(c.workflowPath, readFileSync(archived, 'utf8'));
+      match((await at(basis())).detail.message, /an active copy/);
+      execFileSync('rm', [c.workflowPath]);
+      // A child not closed without a commit is no close-done.
+      writeFileSync(archived, readFileSync(archived, 'utf8').replace('current_phase: "close-complete"', 'current_phase: "commit-complete"'));
+      match((await at(basis())).detail.message, /not close-complete/);
+    });
+
+    // The default seam: the macro resolved as the writeback resolves it, read
+    // by the orchestrator's own subtask-basis (the repository's, named by
+    // AGENTIC_ORCHESTRATOR_ROOT), with its revision and publication digest.
+    if (engineer) it('close-done reads a real macro through the orchestrator\'s subtask-basis', async (t) => {
+      const c = await finished(await checkout(t), { kind: 'done', confidence: 'HIGH' }, detail({}, 'nothing to change'));
+      const ORCH = join(dirname(dirname(P.root)), 'plugins', 'orchestrator');
+      const O = await import(pathToFileURL(join(ORCH, 'scripts/state.mjs')).href);
+      const head = git(c.repoRoot, 'rev-parse', 'HEAD');
+      const { filePath: macroPath } = await O.createWorkflow({ repoRoot: c.repoRoot, verb: 'plan', host: 'claude', gitBaseline: { branch: 'main', head, status_digest: '' }, originalRequest: 'macro' });
+      await O.setPlan({ workflowPath: macroPath, host: 'claude', subtasks: [{ id: 'W1a', verb: 'compose', branch: 'work', blocked_by: [], status: 'in_progress' }] });
+      const macroId = O.parseWorkflowFile(readFileSync(macroPath, 'utf8')).frontmatter.workflow_id;
+      const id = S.parseWorkflowFile(readFileSync(c.workflowPath, 'utf8')).frontmatter.workflow_id;
+      const archived = join(c.repoRoot, P.archiveDirRel, `${id}.md`);
+      mkdirSync(dirname(archived), { recursive: true });
+      const text = readFileSync(c.workflowPath, 'utf8').replace(/^current_phase: .*\n/m, '');
+      const end = text.indexOf('\n---\n', 4);
+      writeFileSync(archived, `${text.slice(0, end)}\ncurrent_phase: "close-complete"\nparent_workflow: "${macroId}"\noriginating_subtask: "W1a"${text.slice(end)}`);
+      execFileSync('rm', [c.workflowPath]);
+      const result = join(tmpDir(t, `${persona}-cd-real-`), 'close-result.json');
+      writeFileSync(result, JSON.stringify({ archived_to: archived, close_reason: 'nothing to change' }));
+      const { frontmatter, body } = O.parseWorkflowFile(readFileSync(macroPath, 'utf8'));
+      const env = { ...noEnv(), AGENTIC_ORCHESTRATOR_ROOT: ORCH };
+      const a = await check({ ...c, workflowPath: null }, 'close-done', { inputFile: result, env });
+      // The macro the fixture plans carries its plan-approval gate.
+      deepStrictEqual([a.reason, a.detail.gate, a.revision, a.digest], ['owner-gate', 'plan-approval', frontmatter.revision ?? 0, O.publicationDigest(frontmatter, body)], JSON.stringify(a.detail));
+      strictEqual(a.evidence.parent.path, realpathSync(macroPath));
+      // An orchestrator that cannot be found is unreadable, never a pass.
+      const none = await check({ ...c, workflowPath: null }, 'close-done', { inputFile: result, env: { ...noEnv(), AGENTIC_ORCHESTRATOR_ROOT: '/nonexistent' } });
+      deepStrictEqual([none.reason, /orchestrator-root-not-found/.test(none.detail.message)], ['unreadable', true]);
     });
 
     if (engineer) {
@@ -530,6 +604,234 @@ for (const persona of personasFor('scripts/lib/continue-check.mjs')) {
       const bad = run('--host', 'claude', '--repo-root', c.repoRoot, '--workflow-path', c.workflowPath, '--boundary', 'nope');
       deepStrictEqual([bad.status, bad.stdout], [1, '']);
       match(bad.stderr, /--boundary is one of/);
+      // W1a — the orchestrator's advice keys, and its refusals, before any read.
+      const dir = tmpDir(t, `${persona}-cc-adv-`);
+      writeFileSync(join(dir, 'hints.json'), JSON.stringify({ command: '/x' }));
+      const refused = run('--host', 'claude', '--repo-root', c.repoRoot, '--workflow-path', c.workflowPath, '--boundary', 'verb', '--advice-file', join(dir, 'hints.json'));
+      deepStrictEqual([refused.status, refused.stdout], [1, '']);
+      match(refused.stderr, /may name only backgroundTask, needsConversation, checkout/);
+      writeFileSync(join(dir, 'hints.json'), JSON.stringify({ backgroundTask: 'peer run r-1' }));
+      const text = run('--host', 'claude', '--repo-root', c.repoRoot, '--workflow-path', c.workflowPath, '--boundary', 'verb', '--advice-file', join(dir, 'hints.json'), '--format', 'text');
+      strictEqual(text.status, 2, text.stderr);
+      match(text.stdout, /new session: none: peer run r-1 /);
+      match(text.stdout, /^stop: level-off/m);
+    });
+
+    describe('the step a saved answer leads to (W1a, continue-step)', () => {
+      const plan = (dir, over = {}) => S.continueStep({ continueDir: dir, host: 'claude', readContext: NO_READING, defaultCheckout: '/w', ...over });
+      const saved = (t, answer, advice = null) => {
+        const dir = tmpDir(t, `${persona}-cs-`);
+        writeFileSync(join(dir, 'answer.json'), `${JSON.stringify(answer)}\n`);
+        if (advice !== null) writeFileSync(join(dir, 'advice.json'), JSON.stringify(advice));
+        return dir;
+      };
+
+      // W1a — the boundary in one call: the check, the plan, the claim taken
+      // and the basis written; the continued step's entry and its release.
+      const claimSeam = (c, over = {}) => (a) => S.continueClaim({ ...a, repoRoot: c.repoRoot, env: noEnv(), now: NOW, resolveLevel: ON, ...seams, ...over });
+      const begin = (c, dir, over = {}) => S.continueBegin({
+        continueDir: dir, workflowPath: c.workflowPath, repoRoot: c.repoRoot, boundary: 'verb', host: 'claude', env: noEnv(),
+        check: (a) => check(c, a.boundary, { adviceHints: a.adviceHints }), plan: (a) => plan(a.continueDir), claim: claimSeam(c), ...over,
+      });
+      it('begin: a step that goes on takes its claim and writes the basis its first write compares; the entry checks it; the release ends it', async (t) => {
+        const c = await finished(await checkout(t), { kind: 'verb', verb: 'frame', confidence: 'HIGH' }, detail({ request: 'sample' }));
+        const dir = tmpDir(t, `${persona}-cb-`);
+        writeFileSync(join(dir, 'advice.json'), JSON.stringify({ command: `/${persona}:frame sample`, resumes: 'w-1' }));
+        const out = await begin(c, dir);
+        strictEqual(out.go, true, JSON.stringify(out));
+        strictEqual(out.lines.at(-1), `continue: verb:frame — /${persona}:frame sample`);
+        const basis = JSON.parse(readFileSync(join(dir, 'basis.json'), 'utf8'));
+        const { frontmatter, body } = S.parseWorkflowFile(readFileSync(c.workflowPath, 'utf8'));
+        deepStrictEqual([basis.revision, basis.digest, basis.transition, basis.host], [frontmatter.revision, S.publicationDigest(frontmatter, body), 'verb:frame', 'claude']);
+        strictEqual(JSON.parse(frontmatter.continue_claim).claim.id, basis.claim_id);
+        // The entry: the same workflow, host and checkout, the claim held.
+        const enter = (over = {}) => S.continueBasis({ continueDir: dir, workflowPath: c.workflowPath, repoRoot: c.repoRoot, host: 'claude', transition: 'verb:frame', claim: claimSeam(c), ...over });
+        deepStrictEqual(await enter(), { revision: basis.revision, digest: basis.digest, claim_id: basis.claim_id, transition: 'verb:frame' });
+        await rejects(enter({ host: 'codex' }), /taken on claude, not codex/);
+        await rejects(enter({ repoRoot: dir }), /was taken in/);
+        // Another workflow's step does not enter on this basis (W3).
+        const other = join(dir, 'other.md');
+        writeFileSync(other, readFileSync(c.workflowPath));
+        await rejects(enter({ workflowPath: other }), /the basis is of /);
+        // Another step's transition, another session's executor, and a
+        // basis.json edited to another revision are no entry.
+        await rejects(enter({ transition: 'verb:compose' }), /the basis is for verb:frame, not verb:compose/);
+        await rejects(enter({ transition: undefined }), /no transition named/);
+        const someoneElse = { ...ME, session: `${ME.session}-other` };
+        await rejects(enter({ claim: claimSeam(c, { executorOf: async () => ({ ok: true, executor: someoneElse }) }) }), /is not this session's/);
+        const kept = readFileSync(join(dir, 'basis.json'), 'utf8');
+        writeFileSync(join(dir, 'basis.json'), JSON.stringify({ ...basis, revision: basis.revision + 1 }));
+        await rejects(enter(), /names revision/);
+        writeFileSync(join(dir, 'basis.json'), kept);
+        // The step it was taken for: step.json or args.json replaced after the
+        // begin is no entry (critique of W1a: another target under the claim).
+        for (const f of ['step.json', 'args.json']) {
+          const held = readFileSync(join(dir, f), 'utf8');
+          const doc = JSON.parse(held);
+          writeFileSync(join(dir, f), JSON.stringify(f === 'step.json' ? { ...doc, command: `${doc.command} other` } : { ...doc, request: 'other' }));
+          await rejects(enter(), f === 'step.json' ? /step\.json is not the step/ : /args\.json is not the arguments/);
+          writeFileSync(join(dir, f), held);
+        }
+        // The first write compares it: the append passes; a moved workflow is refused (exit 11's error).
+        const appended = await S.appendPhase({ workflowPath: c.workflowPath, host: 'claude', verb: 'frame', currentPhase: 'phase-0-resume', basis: S.firstWriteBasis(basis.revision, basis.digest), env: noEnv() });
+        strictEqual(appended.basisChecked, true);
+        await rejects(S.appendPhase({ workflowPath: c.workflowPath, host: 'claude', verb: 'frame', basis: S.firstWriteBasis(basis.revision, basis.digest), env: noEnv() }), (e) => e instanceof S.BasisMovedError);
+        // The release ends it; again, it is not held, never an error.
+        const release = (outcome) => S.continueRelease({ continueDir: dir, workflowPath: c.workflowPath, repoRoot: c.repoRoot, host: 'claude', outcome, claim: claimSeam(c) });
+        // Another workflow's release is refused, never read as not held.
+        await rejects(S.continueRelease({ continueDir: dir, workflowPath: other, repoRoot: c.repoRoot, host: 'claude', outcome: 'stopped', claim: claimSeam(c) }), /the basis is of /);
+        strictEqual((await release('stopped')).outcome, 'stopped');
+        strictEqual((await release('done')).state, 'not-held');
+        await rejects(enter(), /is not held/);
+        // A missing or malformed basis is no entry.
+        writeFileSync(join(dir, 'basis.json'), '{"v":1}');
+        await rejects(enter(), /malformed/);
+      });
+
+      it('begin: a write between the take and the basis is no basis: a stop, no basis.json, and the claim ends stopped (W1)', async (t) => {
+        const c = await finished(await checkout(t), { kind: 'verb', verb: 'frame', confidence: 'HIGH' }, detail({ request: 'sample' }));
+        const dir = tmpDir(t, `${persona}-cb-race-`);
+        const real = claimSeam(c);
+        // Another writer lands right after the take, before begin re-reads.
+        const racing = async (a) => {
+          const r = await real(a);
+          if (a.op === 'take') await S.appendPhase({ workflowPath: c.workflowPath, host: 'claude', verb: 'frame', currentPhase: 'phase-0-resume', env: noEnv() });
+          return r;
+        };
+        const out = await begin(c, dir, { claim: racing });
+        strictEqual(out.go, false, JSON.stringify(out));
+        // (the body-only edit and the failed basis write are below)
+        match(out.lines[0], /^stop: claim-basis-moved — /);
+        strictEqual(existsSync(join(dir, 'basis.json')), false);
+        const { frontmatter } = S.parseWorkflowFile(readFileSync(c.workflowPath, 'utf8'));
+        const doc = JSON.parse(frontmatter.continue_claim);
+        deepStrictEqual([doc.claim, doc.last.outcome], [null, 'stopped'], frontmatter.continue_claim);
+      });
+
+      it('begin: a release after the take that does not end the claim is reported in the stop, never silent (critique of W1a)', async (t) => {
+        const c = await finished(await checkout(t), { kind: 'verb', verb: 'frame', confidence: 'HIGH' }, detail({ request: 'sample' }));
+        const dir = tmpDir(t, `${persona}-cb-left-`);
+        const real = claimSeam(c);
+        const racing = async (a) => {
+          if (a.op === 'release') throw new Error('the lock timed out');
+          const r = await real(a);
+          if (a.op === 'take') await S.appendPhase({ workflowPath: c.workflowPath, host: 'claude', verb: 'frame', currentPhase: 'phase-0-resume', env: noEnv() });
+          return r;
+        };
+        const out = await begin(c, dir, { claim: racing });
+        match(out.lines[0], /^stop: claim-basis-moved — .*the claim \S+ was NOT released \(error: the lock timed out\).*continue-claim --op release/, JSON.stringify(out));
+      });
+
+      it('begin: a body edited by hand after the take (no revision moved) is no basis; a basis that cannot be written ends the claim stopped', async (t) => {
+        for (const how of ['body', 'unwritable']) {
+          const c = await finished(await checkout(t), { kind: 'verb', verb: 'frame', confidence: 'HIGH' }, detail({ request: 'sample' }));
+          const dir = tmpDir(t, `${persona}-cb-${how}-`);
+          const real = claimSeam(c);
+          const racing = async (a) => {
+            const r = await real(a);
+            if (a.op === 'take' && how === 'body') writeFileSync(c.workflowPath, `${readFileSync(c.workflowPath, 'utf8')}\nedited by hand\n`);
+            if (a.op === 'take' && how === 'unwritable') mkdirSync(join(dir, 'basis.json'));
+            return r;
+          };
+          if (how === 'body') {
+            const out = await begin(c, dir, { claim: racing });
+            match(out.lines[0], /^stop: claim-basis-moved — /, JSON.stringify(out));
+          } else {
+            await rejects(begin(c, dir, { claim: racing }));
+          }
+          const doc = JSON.parse(S.parseWorkflowFile(readFileSync(c.workflowPath, 'utf8')).frontmatter.continue_claim);
+          deepStrictEqual([how, doc.claim, doc.last.outcome], [how, null, 'stopped']);
+        }
+      });
+
+      it('begin: a stop takes no claim and prints the proposal; a claim refused is a stop naming what the owner types; advice.json keys beyond the hints are not the check\'s', async (t) => {
+        const off = await finished(await checkout(t), { kind: 'verb', verb: 'frame', confidence: 'HIGH' }, detail({ request: 'sample' }));
+        const dir = tmpDir(t, `${persona}-cb-off-`);
+        const advice = { command: `/${persona}:frame sample`, resumes: 'w-1' };
+        writeFileSync(join(dir, 'advice.json'), JSON.stringify(advice));
+        const stopped = await begin(off, dir, { check: (a) => check(off, a.boundary, { adviceHints: a.adviceHints, resolveLevel: async () => ({ level: 'off', reason: 'not-yet-enabled', detail: null, stepBudget: null }) }) });
+        strictEqual(stopped.go, false);
+        const A = await import(pathToFileURL(join(P.root, 'scripts/lib/session-advice.mjs')).href);
+        strictEqual(stopped.lines.join('\n'), A.sessionAdviceFromInput({ host: 'claude', inputText: JSON.stringify(advice), defaultCheckout: '/w', format: 'text' }));
+        ok(!existsSync(join(dir, 'basis.json')), 'no basis at a stop');
+        strictEqual(S.parseWorkflowFile(readFileSync(off.workflowPath, 'utf8')).frontmatter.continue_claim, undefined, 'no claim at a stop');
+        // A spent budget: the claim refuses, and the stop says what to type.
+        const c = await finished(await checkout(t), { kind: 'verb', verb: 'frame', confidence: 'HIGH' }, detail({ request: 'sample' }));
+        const d2 = tmpDir(t, `${persona}-cb-spent-`);
+        const spent = await begin(c, d2, { claim: claimSeam(c, { resolveLevel: async () => ({ level: 'local', reason: null, detail: null, stepBudget: null }) }) });
+        strictEqual(spent.go, false);
+        match(spent.lines.at(-1), new RegExp(`^stop: claim-budget-undeclared — .*type the step yourself \\(/${persona}:frame sample\\)$`));
+        ok(!existsSync(join(d2, 'basis.json')));
+        // The hints are the check's: needsConversation from advice.json reaches it.
+        const d3 = tmpDir(t, `${persona}-cb-hint-`);
+        writeFileSync(join(d3, 'advice.json'), JSON.stringify({ ...advice, chainContinues: true }));
+        await rejects(begin(c, d3), /chainContinues|advice/);
+      });
+
+      it('dispatches the verb the answer admits, writing its typed arguments, never its text', async (t) => {
+        const c = await finished(await checkout(t), { kind: 'verb', verb: 'frame', confidence: 'HIGH' }, detail({ request: 'sample' }));
+        const a = await check(c, 'verb');
+        strictEqual(a.decision, 'continue');
+        const dir = saved(t, a);
+        const out = await plan(dir);
+        deepStrictEqual([out.plan.kind, out.plan.verb, out.plan.args, out.plan.claim.expect_revision], ['dispatch', 'frame', { request: 'sample' }, a.revision]);
+        deepStrictEqual(JSON.parse(readFileSync(join(dir, 'args.json'), 'utf8')), { request: 'sample' });
+        deepStrictEqual(JSON.parse(readFileSync(join(dir, 'step.json'), 'utf8')), out.plan);
+        strictEqual(out.lines.at(-1), `continue: verb:frame — /${persona}:frame sample`);
+        // Printed for the other host: refused, nothing planned.
+        await (async () => {
+          let err = null;
+          try { await plan(saved(t, a), { host: 'codex' }); } catch (e) { err = e; }
+          match(String(err?.message), /printed for another host/);
+        })();
+      });
+
+      it('at a stop prints, byte for byte, what session-advice prints for each kind of proposal, with the level off', async (t) => {
+        const c = await finished(await checkout(t), { kind: 'verb', verb: 'frame', confidence: 'HIGH' }, detail({ request: 'sample' }));
+        const off = await check(c, 'verb', { resolveLevel: async () => ({ level: 'off', reason: 'not-yet-enabled', detail: null, stepBudget: null }) });
+        strictEqual(off.reason, 'level-off');
+        const A = await import(pathToFileURL(join(P.root, 'scripts/lib/session-advice.mjs')).href);
+        const kinds = [
+          { command: `/${persona}:frame sample`, resumes: 'w-1' },
+          { command: engineer ? `/${persona}:commit` : `/${persona}:resume`, resumes: 'w-1' },
+          { command: engineer ? `/${persona}:commit` : `/${persona}:resume archive`, cleanSeam: 'ready-to-archive' },
+          { command: `/${persona}:resume`, needsConversation: 'the owner gate scope-routing' },
+          { command: '/runtime:consensus plan --task-file /t/x.json --peers claude,codex --max-rounds 2', needsConversation: 'the conflict' },
+          { command: `/${persona}:start`, cleanSeam: 'new-deliverable' },
+          { command: `/${persona}:frame`, backgroundTask: 'peer run r-1', checkout: '/other' },
+        ];
+        for (const advice of kinds) {
+          const out = await plan(saved(t, off, advice));
+          const today = A.sessionAdviceFromInput({ host: 'claude', inputText: JSON.stringify(advice), defaultCheckout: '/w', format: 'text' });
+          strictEqual(out.lines.join('\n'), today, JSON.stringify(advice));
+          strictEqual(out.plan.kind, 'stop');
+        }
+        // Where the continuation is on, the stop is added after them.
+        const on = await check(await finished(await checkout(t), { kind: 'verb', verb: 'frame', confidence: 'MEDIUM' }, detail({ request: 'sample' })), 'verb');
+        const out = await plan(saved(t, on, kinds[0]));
+        match(out.lines.at(-1), /^stop: confidence-below-high — /);
+        // An advice file the advice refuses stops the plan, as it stops session-advice.
+        let err = null;
+        try { await plan(saved(t, off, { chainContinues: true })); } catch (e) { err = e; }
+        match(String(err?.message), /chainContinues is not taken here/);
+      });
+
+      it('the CLI exits 2 at a stop, 0 on a dispatch, 1 with no answer', async (t) => {
+        const c = await finished(await checkout(t), { kind: 'verb', verb: 'frame', confidence: 'HIGH' }, detail({ request: 'sample' }));
+        const run = (...args) => spawnSync(process.execPath, [P.path('scripts/state.mjs'), 'continue-step', ...args], { cwd: c.repoRoot, encoding: 'utf8', env: noEnv() });
+        const go = run('--op', 'plan', '--host', 'claude', '--continue-dir', saved(t, await check(c, 'verb')), '--format', 'json');
+        strictEqual(go.status, 0, go.stderr);
+        strictEqual(JSON.parse(go.stdout).kind, 'dispatch');
+        const stopped = run('--op', 'plan', '--host', 'claude', '--continue-dir', saved(t, await check(c, 'verb', { host: 'codex', readContext: NO_READING })));
+        strictEqual(stopped.status, 1, 'a Codex answer is not planned on Claude');
+        const codex = run('--op', 'plan', '--host', 'codex', '--continue-dir', saved(t, await check(c, 'verb', { host: 'codex', readContext: NO_READING })));
+        strictEqual(codex.status, 2, codex.stderr);
+        match(codex.stdout, /^stop: host-no-claim/m);
+        const empty = run('--op', 'plan', '--host', 'claude', '--continue-dir', tmpDir(t, `${persona}-cs-empty-`));
+        deepStrictEqual([empty.status, empty.stdout], [1, '']);
+        match(empty.stderr, /no answer to plan from/);
+        strictEqual(run('--op', 'nope', '--host', 'claude', '--continue-dir', '/x').status, 1);
+      });
     });
   });
 }

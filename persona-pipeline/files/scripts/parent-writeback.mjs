@@ -559,106 +559,16 @@ function physicalPath(path) {
 }
 
 /**
- * Tell the orchestrator macro identified by `parentWorkflowId` that the
- * engineer workflow owning `originatingSubtaskId` reached its terminal
- * commit (ADR-0062 §Decision 2). The subtask is not completed here.
- *
- * Internally spawns `orchestrator/scripts/state.mjs
- * subtask-engineer-terminal`, so ownership, terminal-state and
- * idempotency checks stay inside orchestrator — engineer here is a thin
- * wrapper.
- *
- * Failure modes — none throw past the caller:
- *   - the recorded `parent_workflow_path` is malformed, or names a file that
- *     is not this macro → `{ok:false, skipped:true,
- *     reason:'parent-path-invalid'}`; the candidates are not searched
- *   - the recorded path or a candidate cannot be inspected (a permission,
- *     an I/O error, not a regular file) → `{ok:false, skipped:true,
- *     reason:'parent-unreadable'}`; it is never read as missing
- *   - more than one file holds the macro's id (the recorded path's, a
- *     candidate, or the other home of the recorded path's checkout) →
- *     `{ok:false, skipped:true, reason:'parent-ambiguous'}`
- *   - the one candidate found is not this macro → `{ok:false, skipped:true,
- *     reason:'parent-id-mismatch'}`
- *   - parent file missing from workflows/ but present in archive/ →
- *     `{ok:false, skipped:true, reason:'parent-archived'}`
- *   - parent file missing from BOTH workflows/ and archive/ →
- *     `{ok:false, skipped:true, reason:'parent-not-found'}`
- *   - orchestrator plugin root unresolved →
- *     `{ok:false, skipped:true, reason:'orchestrator-root-not-found'}`
- *   - the orchestrator CLI has no `subtask-engineer-terminal` (a release
- *     from before ADR-0062) → `{ok:false, reason:'orchestrator-too-old',
- *     stderr, exitCode}`
- *   - state.mjs CLI exits non-zero otherwise →
- *     `{ok:false, reason:'cli-failed', stderr, exitCode}`
- *   - the subtask no longer matches `expectDispatch` (a plan revision after
- *     the dispatch) → `{ok:false, reason:'dispatch-changed', stderr,
- *     exitCode}`; nothing is written
- *   - subtask already completed / deferred / abandoned (or blocked) →
- *     envelope `{skipped: true, skipReason}`; a repeated call for the same
- *     commit → envelope `{noop: true}`. Both return `{ok:true, envelope}`.
- *
- * @param {object}  args
- * @param {string}  args.repoRoot — absolute path to the repo whose
- *   canonical or legacy orchestrator state tree holds the parent workflow
- * @param {string}  args.parentWorkflowId
- * @param {?string} [args.parentWorkflowPath] — the child's recorded
- *   `parent_workflow_path` (ADR-0067 Decision 3), absent on a child created
- *   without one (an older orchestrator or persona). Tried first when it
- *   names a file; otherwise the candidates under `repoRoot` are searched.
- * @param {string}  args.originatingSubtaskId
- * @param {string}  args.engineerWorkflowId — owner id (must match the
- *   `engineer_workflow_id` already recorded on the subtask, if set)
- * @param {string}  args.commit — terminal commit SHA on the engineer
- *   workflow's branch (noted on the macro, never recorded as the
- *   subtask's `commit`)
- * @param {string}  args.host — 'claude' | 'codex'
- * @param {?object} [args.expectDispatch] — `dispatchExpectation` of the
- *   workflow (ADR-0067 Decision 4, item 5); the orchestrator refuses the note
- *   when the subtask no longer matches it
- * @param {?string} [args.orchestratorRoot] — explicit override; when
- *   omitted, `discoverOrchestratorPluginRoot` runs with
- *   `discoverOpts`. Tests pass this directly to avoid relying on
- *   the runtime cache layout.
- * @param {object}  [args.discoverOpts] — forwarded to
- *   `discoverOrchestratorPluginRoot` when `orchestratorRoot` is not
- *   supplied
- * @param {NodeJS.WriteStream|{write:(s:string)=>void}} [args.stderr=process.stderr]
- * @returns {Promise<{ok: boolean, skipped?: boolean, reason?: string, envelope?: object, stderr?: string, exitCode?: number}>}
+ * The macro file `parentWorkflowId` names (ADR-0067 Decision 3), as the
+ * writeback resolves it: the recorded path when it names a file (the macro
+ * or nothing), otherwise the one candidate in the orchestrator's workflows
+ * homes of the repository's read set; a second copy, an unreadable target,
+ * an archived or missing macro each refuse. `{ ok: true, path }`, the
+ * physical file, or `{ ok: false, skipped: true, reason }` with the reason
+ * written to `stderr`. W1a's close-done check resolves the parent the same
+ * way.
  */
-export async function writebackParent({
-  repoRoot,
-  parentWorkflowId,
-  parentWorkflowPath = null,
-  originatingSubtaskId,
-  engineerWorkflowId,
-  commit,
-  host,
-  expectDispatch = null,
-  orchestratorRoot = null,
-  discoverOpts = undefined,
-  stderr = process.stderr,
-}) {
-  // ---------------------------------------------------------------------------
-  // Argument validation — fail loudly on misuse from the engineer side
-  // (these are programmer-error cases, not best-effort skips).
-  function requireString(name, value) {
-    if (typeof value !== 'string' || value.length === 0) {
-      throw new Error(`writebackParent: ${name} must be a non-empty string`);
-    }
-  }
-  requireString('repoRoot', repoRoot);
-  requireString('parentWorkflowId', parentWorkflowId);
-  requireString('originatingSubtaskId', originatingSubtaskId);
-  requireString('engineerWorkflowId', engineerWorkflowId);
-  requireString('commit', commit);
-  requireString('host', host);
-  // A frontmatter key is absent or a non-empty string (the parser checks it),
-  // so anything else here is a caller's mistake.
-  if (parentWorkflowPath !== null && parentWorkflowPath !== undefined) {
-    requireString('parentWorkflowPath', parentWorkflowPath);
-  }
-
+export async function resolveParentMacro({ repoRoot, parentWorkflowId, parentWorkflowPath = null, stderr = process.stderr }) {
   // Reject any parent_workflow id that is not a basename-shaped
   // single path component. An id like `../archive/<other>` would
   // otherwise let `join()` resolve outside the orchestrator
@@ -844,7 +754,15 @@ export async function writebackParent({
     );
     return { ok: false, skipped: true, reason: 'parent-not-found' };
   }
+  return { ok: true, path: resolvedParentPath };
+}
 
+/**
+ * The orchestrator's state CLI: `orchestratorRoot` when given, otherwise the
+ * one `locateOrchestratorPluginRoot` finds. `{ ok: true, root, cliPath }`, or
+ * `{ ok: false, skipped: true, reason }` with the reason written to `stderr`.
+ */
+export async function resolveOrchestratorCli({ orchestratorRoot = null, discoverOpts = undefined, stderr = process.stderr }) {
   // ---------------------------------------------------------------------------
   // Step 2 — resolve orchestrator plugin root for the CLI spawn.
   let root = orchestratorRoot;
@@ -880,6 +798,116 @@ export async function writebackParent({
     );
     return { ok: false, skipped: true, reason: 'orchestrator-cli-missing' };
   }
+  return { ok: true, root, cliPath };
+}
+
+/**
+ * Tell the orchestrator macro identified by `parentWorkflowId` that the
+ * engineer workflow owning `originatingSubtaskId` reached its terminal
+ * commit (ADR-0062 §Decision 2). The subtask is not completed here.
+ *
+ * Internally spawns `orchestrator/scripts/state.mjs
+ * subtask-engineer-terminal`, so ownership, terminal-state and
+ * idempotency checks stay inside orchestrator — engineer here is a thin
+ * wrapper.
+ *
+ * Failure modes — none throw past the caller:
+ *   - the recorded `parent_workflow_path` is malformed, or names a file that
+ *     is not this macro → `{ok:false, skipped:true,
+ *     reason:'parent-path-invalid'}`; the candidates are not searched
+ *   - the recorded path or a candidate cannot be inspected (a permission,
+ *     an I/O error, not a regular file) → `{ok:false, skipped:true,
+ *     reason:'parent-unreadable'}`; it is never read as missing
+ *   - more than one file holds the macro's id (the recorded path's, a
+ *     candidate, or the other home of the recorded path's checkout) →
+ *     `{ok:false, skipped:true, reason:'parent-ambiguous'}`
+ *   - the one candidate found is not this macro → `{ok:false, skipped:true,
+ *     reason:'parent-id-mismatch'}`
+ *   - parent file missing from workflows/ but present in archive/ →
+ *     `{ok:false, skipped:true, reason:'parent-archived'}`
+ *   - parent file missing from BOTH workflows/ and archive/ →
+ *     `{ok:false, skipped:true, reason:'parent-not-found'}`
+ *   - orchestrator plugin root unresolved →
+ *     `{ok:false, skipped:true, reason:'orchestrator-root-not-found'}`
+ *   - the orchestrator CLI has no `subtask-engineer-terminal` (a release
+ *     from before ADR-0062) → `{ok:false, reason:'orchestrator-too-old',
+ *     stderr, exitCode}`
+ *   - state.mjs CLI exits non-zero otherwise →
+ *     `{ok:false, reason:'cli-failed', stderr, exitCode}`
+ *   - the subtask no longer matches `expectDispatch` (a plan revision after
+ *     the dispatch) → `{ok:false, reason:'dispatch-changed', stderr,
+ *     exitCode}`; nothing is written
+ *   - subtask already completed / deferred / abandoned (or blocked) →
+ *     envelope `{skipped: true, skipReason}`; a repeated call for the same
+ *     commit → envelope `{noop: true}`. Both return `{ok:true, envelope}`.
+ *
+ * @param {object}  args
+ * @param {string}  args.repoRoot — absolute path to the repo whose
+ *   canonical or legacy orchestrator state tree holds the parent workflow
+ * @param {string}  args.parentWorkflowId
+ * @param {?string} [args.parentWorkflowPath] — the child's recorded
+ *   `parent_workflow_path` (ADR-0067 Decision 3), absent on a child created
+ *   without one (an older orchestrator or persona). Tried first when it
+ *   names a file; otherwise the candidates under `repoRoot` are searched.
+ * @param {string}  args.originatingSubtaskId
+ * @param {string}  args.engineerWorkflowId — owner id (must match the
+ *   `engineer_workflow_id` already recorded on the subtask, if set)
+ * @param {string}  args.commit — terminal commit SHA on the engineer
+ *   workflow's branch (noted on the macro, never recorded as the
+ *   subtask's `commit`)
+ * @param {string}  args.host — 'claude' | 'codex'
+ * @param {?object} [args.expectDispatch] — `dispatchExpectation` of the
+ *   workflow (ADR-0067 Decision 4, item 5); the orchestrator refuses the note
+ *   when the subtask no longer matches it
+ * @param {?string} [args.orchestratorRoot] — explicit override; when
+ *   omitted, `discoverOrchestratorPluginRoot` runs with
+ *   `discoverOpts`. Tests pass this directly to avoid relying on
+ *   the runtime cache layout.
+ * @param {object}  [args.discoverOpts] — forwarded to
+ *   `discoverOrchestratorPluginRoot` when `orchestratorRoot` is not
+ *   supplied
+ * @param {NodeJS.WriteStream|{write:(s:string)=>void}} [args.stderr=process.stderr]
+ * @returns {Promise<{ok: boolean, skipped?: boolean, reason?: string, envelope?: object, stderr?: string, exitCode?: number}>}
+ */
+export async function writebackParent({
+  repoRoot,
+  parentWorkflowId,
+  parentWorkflowPath = null,
+  originatingSubtaskId,
+  engineerWorkflowId,
+  commit,
+  host,
+  expectDispatch = null,
+  orchestratorRoot = null,
+  discoverOpts = undefined,
+  stderr = process.stderr,
+}) {
+  // ---------------------------------------------------------------------------
+  // Argument validation — fail loudly on misuse from the engineer side
+  // (these are programmer-error cases, not best-effort skips).
+  function requireString(name, value) {
+    if (typeof value !== 'string' || value.length === 0) {
+      throw new Error(`writebackParent: ${name} must be a non-empty string`);
+    }
+  }
+  requireString('repoRoot', repoRoot);
+  requireString('parentWorkflowId', parentWorkflowId);
+  requireString('originatingSubtaskId', originatingSubtaskId);
+  requireString('engineerWorkflowId', engineerWorkflowId);
+  requireString('commit', commit);
+  requireString('host', host);
+  // A frontmatter key is absent or a non-empty string (the parser checks it),
+  // so anything else here is a caller's mistake.
+  if (parentWorkflowPath !== null && parentWorkflowPath !== undefined) {
+    requireString('parentWorkflowPath', parentWorkflowPath);
+  }
+
+  const parent = await resolveParentMacro({ repoRoot, parentWorkflowId, parentWorkflowPath, stderr });
+  if (!parent.ok) return parent;
+  const resolvedParentPath = parent.path;
+  const located = await resolveOrchestratorCli({ orchestratorRoot, discoverOpts, stderr });
+  if (!located.ok) return located;
+  const { root, cliPath } = located;
 
   // ---------------------------------------------------------------------------
   // Step 3 — spawn the orchestrator's engineer-terminal CLI (ADR-0062).

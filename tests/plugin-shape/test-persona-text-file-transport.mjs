@@ -208,6 +208,10 @@ const PLACEHOLDER_VARS = new Set(['TEXT_DIR', 'ARGS_DIR', 'DISPATCH_DIR', 'DISPA
   // refine phase's id the phase write records, held to one word of
   // lowercase letters, digits and '-' by a `case`.
   'BASELINE', 'DECISION', 'RESTORED', 'PHASE',
+  // The continuation boundary (ADR-0074 Decision 5, W1a): the boundary and
+  // the host, enums held by a `case`, and the directories a continue block or
+  // a close printed (ENTERED_DIR, CLOSE_DIR), refused unfilled by a `case`.
+  'BOUNDARY', 'CONTINUE_HOST', 'ENTERED_DIR', 'CLOSE_DIR',
   // The lifecycle critique's close (ADR-0073 Decision 6, amendment of
   // 2026-12-20): the ledger id and generation critique-scope printed, held to
   // lowercase hex and to digits by a `case`; and the reason no review run

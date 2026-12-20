@@ -1672,3 +1672,128 @@ fallback is a resume, with the resume selector's limit above; a schema 1.1
 empty plan written before the approval keys is proposed `plan`; finalize
 needs the engineer plugin installed, as the orchestrator's dispatch does.
 
+
+## 2026-12-20 — W1a: the verbs' continuation wiring (macro befc3c)
+
+Implementation note; no decision changed. The check (`continue-check`), the
+step plan (`continue-step --op plan`) and the claim were reachable only from
+tests and a hand-run CLI; W1a wires them into the three personas' runbooks
+(owner decisions O1–O4 of 2026-12-20: all three personas; a close-done leads
+to `/orchestrator:done --no-commit --close-result`; B1's interactive critique
+cap writer is wired; the continued step's basis travels as a directory and a
+program-written `basis.json`).
+
+- **The end of a verb, a close and any other stop** run § Session advice's
+  block in `entry-routing-contract.md` (`BOUNDARY` `verb`, `close-done` or
+  empty). `continue-step --op begin` writes the answer, the step and its
+  arguments, takes the claim at the plan's basis, re-reads the workflow and,
+  when it did not move, writes `basis.json` and the block prints
+  `CONTINUE_DIR=`. A stop prints the session-advice lines, and a claim refused
+  prints the owner's instruction for that state with the command.
+- **The continued step** is entered with that directory: the resume append
+  (`verb-resume`, `verb-resume-profiled`) and the close (`commit-close`) take
+  their first-write basis from `continue-step --op basis`, which binds
+  `basis.json` to the workflow, host, checkout and held claim, and require the
+  write to print `basis_checked`. A write that moved in between exits 11, and
+  the claim is released `stopped`; the next check ends the claim of a step
+  entered with it (`--op release`).
+- **A close without a commit** keeps its result in a directory of its own
+  (`CLOSE_DIR=`); the check reads it (`--input-file`) and, inside a macro,
+  proposes the macro's `done` with the subtask's basis in the command
+  (exit 4, no claim), keeping the directory for that `done`.
+- **Codex.** The direct verb skills run the preflight before their first
+  step and the check at their end; Codex takes no claim, so the check always
+  stops there (`host-no-claim`) and the owner types each command (C199 item 3).
+- **Founder and designer** record the next step's arguments
+  (`next-step.json`) through the same finalize; tests hold it.
+- **Plan-verify (Codex, 2026-12-20)** found 16; taken in: the macro's
+  `done` line holds only a subtask id of the orchestrator's grammar and a
+  close-result path with no blank or quote; begin compares the digest too after
+  the take, and ends the claim `stopped` on any error after it; entry binds the
+  step's transition, the claim's own revision and this session's executor; a
+  release that cannot read the claim's status fails rather than reading
+  `not-held`; founder's and designer's finalize no longer read an inherited
+  `OWNER_GATE`; the dispose's `resolved` keeps an owner's cleared gate; the
+  engineer compose and refine skills run the Codex gate under their command
+  section; a question mid-step is no stop for § Session advice; a continued
+  step never bootstraps; and four tests were tightened. Cases W1 to W5 of
+  `scripts/mutation-specs/continue-wiring.mjs` hold the entry and the take.
+
+Limits recorded:
+
+- A close killed between its archive and the print of `CLOSE_DIR` leaves no
+  result to read: the check stops (`close-result-missing`) and the owner runs
+  the macro's `done` by hand.
+- The `CLOSE_DIR` a macro's `done` goes on with is released by no block of
+  this slice; `tmpdir-list` shows it, and the owner removes it.
+- The post-commit archive (`stop-archive`) and a continuation after a commit
+  are not wired: after `/engineer:commit` commits, the owner types the next
+  step.
+- C206: with interactive continuation on, each persona's critique is judged
+  at the interactive cap (`critique-cap-dispose`), and below the cap the
+  writer records the round's `critique_outcome` for engineer (a
+  `dispatch_target` persona), so the check can read an engineer critique's
+  result. Founder's and designer's outcome stays unrecorded (owner decision
+  O3=A'): their critique leads to an owner-approved refine, which reads none.
+- A continued step entered on a refused basis, or whose first write found the
+  workflow moved, ends its claim `stopped` but keeps its `CONTINUE_DIR`: the
+  owner retypes the command with it empty, and `tmpdir-list` shows the
+  directory to remove.
+- A release the claim refuses (another executor holds it, or the checkout
+  moved to another branch between steps) is reported and exits 1, but the
+  completion block still releases the entered directory; the claim stays held
+  and the next check stops on it.
+- A dispatcher's `AGENTIC_PROFILE` overrides the profile the check's
+  invocation named: entry binds the transition (`verb:<verb>`, `close`), not
+  each argument. A commit transition that finds the tree clean when it runs
+  closes under the `close` token and is refused: the owner types it.
+- The critique cap's rerun after the owner cleared its gate keeps the owner's
+  decision (the dispose's `resolved`): the block stops there and writes
+  nothing more, keeping its directories for `tmpdir-list`; no test interrupts
+  a finalize between the dispose and its last write to show it.
+- A claim refused prints the owner's instruction without a context reading:
+  the refusal says why the chain stopped, and a session's context does not
+  change that.
+
+### Critique of the W1a change (2026-12-20)
+
+The critique (Codex review `review-20261220T100722Z-ec8d17` and two local
+reviewers) found eight MAJOR defects. All were fixed in the step, and each is
+pinned by a test and by mutation cases W10–W14 of
+`scripts/mutation-specs/continue-wiring.mjs`:
+
+- An inherited `AGENTIC_AUTOPILOT` stopped founder's and designer's critique
+  after settle. `critique-cap-dispose` now refuses only an active run.
+- An entry that stopped before its basis check left the claim held. One EXIT
+  trap, installed before any refusal, now ends it stopped.
+- A release that failed after the take was silent. The stop now names the
+  claim and the command that ends it.
+- `step.json` and `args.json` were not bound at entry.
+- The plan's command was not bound to its validated invocation.
+- Free text could be read as a flag.
+- A rerun after the owner resolved the cap gate overwrote the owner's next
+  step.
+- The macro's done carried no `--workflow`.
+
+The release now binds its workflow, host and checkout, reports an unreadable
+claim record, and counts `replay` as ended. The Codex verb gate stops without
+a branch. These rare paths remain limits:
+
+- A command typed with `CONTINUE_DIR` empty runs over a held claim without
+  checking it. The owner's own invocation supersedes the chain, and the next
+  check stops on the held claim.
+- A branch switched between a step's finalize and its § Session advice block
+  binds that branch's workflow.
+- A same-session entry replayed after another entry already wrote can
+  release that entry's claim. The release cannot tell its failed entry from
+  another writer.
+- The interactive dispose reads the findings file again without the digest
+  that engineer's finalize pinned before settle.
+- At the interactive cap, `critique-close` defers before the settle confirms
+  that the round counted. A failed or degraded review at the last round can
+  defer a MAJOR. This is the assumption the autopilot cap already makes.
+- Codex's direct critique skills count interactive rounds but run no
+  dispose. A protected finding at the cap sets no `critique-cap` gate there.
+- The orchestrator's `done` takes its fast path for an already completed
+  subtask before it compares a supplied basis. `--workflow` names the macro,
+  so another macro is not read.
