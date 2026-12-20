@@ -78,7 +78,7 @@ export const MUTATIONS = [
   // The critique of W1a (2026-12-20).
   {
     id: 'W10', file: COMPOSE, tests: [TE],
-    from: "trap 'continue_entry_failed $?' EXIT\n",
+    from: "trap 'ENTRY_RC=$?; continue_entry_failed' EXIT\n",
     to: ':\n',
     why: 'an entry that stops before its basis check leaves the claim held',
   },
