@@ -58,6 +58,10 @@ const approval = (over = {}) => ({
 const within = (over = {}) => ({
   v: 1, recorded_at: T0, confidence: 'HIGH', approval_id: 'da-20261206T100000Z-0123abcd', plan_digest: D('3'), plan_verify_attempt: null, ...over,
 });
+const phaseDone = (over = {}) => ({
+  v: 1, phase: 'phase-3-plan', verb: 'compose', entry_revision: 4, revision: 5, result: { attempt: 'plan-verify-20261206T100000Z-abcdef', outcome: 'concerns' },
+  digest: D('4'), recorded_at: T0, ...over,
+});
 
 const scalar = (doc) => JSON.stringify(JSON.stringify(doc));
 
@@ -75,6 +79,7 @@ for (const persona of personasFor('scripts/lib/continuation-records.mjs')) {
       const docs = {
         [C.NEXT_STEP_DETAIL_KEY]: detail(), [C.CONTINUE_CLAIM_KEY]: claimRecord(), [C.CRITIQUE_ROUNDS_INTERACTIVE_KEY]: rounds(),
         [C.VERIFY_ALLOWANCES_KEY]: allowances(), [C.DIRECTION_APPROVAL_KEY]: approval(), [C.WITHIN_DIRECTION_KEY]: within(),
+        [C.PHASE_DONE_KEY]: phaseDone(),
       };
       deepStrictEqual(Object.keys(docs).sort(), [...C.CONTINUATION_DOCUMENT_KEYS].sort());
       for (const [key, doc] of Object.entries(docs)) {
@@ -217,6 +222,7 @@ for (const persona of personasFor('scripts/lib/continuation-records.mjs')) {
       `verify_allowances: ${scalar(allowances())}`,
       `direction_approval: ${scalar(approval())}`,
       `compose_within_direction: ${scalar(within())}`,
+      `phase_done: ${scalar(phaseDone())}`,
     ];
     // Put `lines` at the end of the frontmatter, as a writer of these keys
     // would, in place of the lines of the same keys the file holds (every
@@ -415,7 +421,9 @@ for (const persona of personasFor('scripts/lib/continuation-records.mjs')) {
       deepStrictEqual(
         Object.fromEntries(Object.entries(out._continuation).map(([k, v]) => [k, typeof v === 'object' ? v.state : v])),
         { revision: 7, next_step_session: 'absent', next_step_detail: 'absent', continue_claim: 'current', critique_rounds_interactive: 'current',
-          verify_allowances: 'current', direction_approval: 'current', compose_within_direction: 'current' },
+          verify_allowances: 'current', direction_approval: 'current', compose_within_direction: 'current',
+          // At another phase than the workflow's: a record that does not describe it.
+          phase_done: 'stale' },
       );
     });
   });

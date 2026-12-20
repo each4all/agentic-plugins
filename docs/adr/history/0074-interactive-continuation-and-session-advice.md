@@ -1797,3 +1797,82 @@ a branch. These rare paths remain limits:
 - The orchestrator's `done` takes its fast path for an already completed
   subtask before it compares a supplied basis. `--workflow` names the macro,
   so another macro is not read.
+
+## Amendment 2026-12-20 — Decision 5, item 2: phase_done, the start phase's record (W1b0)
+
+**Why.** Decision 5, item 2 admits a `/<persona>:start` boundary once the
+phase's last write succeeded, but no record said so: continue-check reads
+every start phase as `step-incomplete`, since a settled result of the
+phase's verb can belong to an earlier run of it (W1a). W1b writes that
+record. It is a new persisted record, so ADR-0063 D6 has its reader ship a
+release before its writer (owner decision of 2026-12-20, O1=A: macro
+befc3c's subtask W1b0 before W1b).
+
+**What changed.** Decision 5, item 2 names `phase_done` and states its
+shape and when it reads current. Decision 7, item 2 lists it among the
+records read before any writer emits them, and ADR-0063 D6 counts nine
+persona continuation keys.
+
+**How it is built (W1b0).** `lib/continuation-records.mjs` (persona
+pipeline, the orchestrator's byte copy) holds the decoder, the registry
+entry and `projectPhaseDone`. Nothing writes the record, and continue-check
+does not read it: a current record still leaves a start boundary at
+`step-incomplete` (`test-continue-check-cli.mjs`).
+- The record names two revisions: the one at the phase's first write and
+  the one its last write left, the latter at least the former.
+- The result's four forms come from the settlements the code really makes
+  (Plan-verify `plan-verify-20261220T130851Z-88c72d`):
+  - a review attempt and its outcome, every outcome of the review ledger
+    accepted (a recorded no-run review included);
+  - a non-review ensemble's run and its verdict (investigate, frame,
+    decide). The run id is as the peer runner accepts it, up to 512 bytes.
+    The verdict is the text `ensemble_results` keeps, any non-blank text up
+    to 4000 bytes, or null. Only a review attempt drops a verdict that is not
+    a word. The critique of W1b0 (`review-20261220T134932Z-762861`) corrected
+    the code review's word-only verdict here;
+  - one of the four named no-run reasons, never `unspecified`;
+  - a refine run that exit (b) closed with no settled pass, with the
+    critique attempt that fed it.
+  Which of them complete a phase is W1b's rule.
+- A phase id reads by grammar alone, up to 64 bytes. A claim transition
+  `phase:<id>` holds 64 bytes with its prefix, so a phase W1b claims across
+  has at most 58.
+- The record reads only in its encoder's own text (`JSON.stringify` of the
+  decoded document), as the refine-run and code-limits records do. A
+  duplicate member, which `JSON.parse` reads as its last value, would
+  otherwise hide a second result form or verdict.
+- A record reads `stale` at another phase or verb, behind a later write
+  (its digest, with its own diagnostic when the digest cannot be computed),
+  and when the workflow is below the record's revision. A
+  claim (held in `test-continue-check-cli.mjs` through `continueClaim`), an
+  approval and a snapshot leave it current.
+- The digests: the publication digest leaves it out, as it leaves out every
+  continuation record. The continue claim's evidence digest, the verify
+  handoff digest and the review change manifest (tree paths) never see it.
+  The holds' content digest keeps it.
+
+**Known limits (mixed versions, `test-phase-done-mixed-version.mjs`
+against `plugin-engineer-v0.48.0`).**
+- The previous reader carries the key byte for byte through its writes, but
+  at the absolute tail, past `known_limits` and `refine_cap`.
+- It hashes the key into its publication digest, so a next step's detail
+  either release publishes beside a `phase_done` reads stale in the other.
+- The two releases compute another content digest for one file holding it,
+  so a hold's comparison across an upgrade or a downgrade fails closed.
+- W1b emits the record only once this release is installed on both hosts
+  (Codex through its pin).
+- Current is not monotonic. Two writes that undo each other restore the
+  digest, for example a settled run registered again and then settled
+  idempotently. W1b's check therefore also compares the record's revision
+  with the claims it can account for. This path is rare and is not fixed in
+  the reader.
+
+**For W1b (the writer), from the code review.**
+- A lifecycle re-entry's `resumed` append changes the digest, so the
+  completion is judged before that write, under the lock.
+- A non-review settle with no run keeps no reason (the peer runner returns
+  `skipped`), so the writer captures the reason itself to fill `no_run`.
+- A claimable phase id is at most 58 bytes.
+- `ensemble_results` takes any non-empty run id. A run settled by hand
+  under an id outside the peer runner's grammar, or longer than 512 bytes,
+  cannot be recorded, and the writer refuses it rather than truncating.

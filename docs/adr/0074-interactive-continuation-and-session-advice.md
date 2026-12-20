@@ -402,7 +402,8 @@ principle 2).
    stops; between
    `/<persona>:start`'s phases, whose writes name a phase, not a
    `next_step`, the lifecycle's own sequence, admitted once the phase's
-   last write succeeded and its own approvals (Decision 3) are met; the
+   last write succeeded, which that write records as `phase_done`, and its
+   own approvals (Decision 3) are met; the
    Phase 3 to Phase 4 boundary reads the three records of Decision 3,
    item 2 (the direction approval, the latest `plan-verify` attempt, the
    compose verb's "within direction" mark), and so does the boundary
@@ -450,6 +451,26 @@ principle 2).
    other kind. A decide whose options fit none of the argument keys records
    none, and stops the check. *Amended 2026-12-10 (the first write and the
    detail built): [history](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-10--decision-5-item-2-the-first-write-and-the-detail-built-c1).*
+   The record `phase_done` is one JSON document: the phase (an id by the
+   lifecycle grammar, `phase-<n>-<name>`, never checked against the phases a
+   persona declares, so a phase a later release declares still reads), its
+   verb, the workflow revision at the phase's first write and the one its
+   last write left, its result (exactly one of: the review attempt it
+   settled with its outcome; the non-review ensemble run with its verdict
+   as the ensemble ledger keeps it, or none; the reason no run launched; a
+   refine run closed with no settled pass, with the critique attempt that
+   fed it), the publication digest its write left, and when. It reads only
+   in its encoder's own text, so a member given twice is never read. Like
+   every continuation record it is outside that digest. It is current only while
+   the workflow is at that phase and verb, its publication digest is the
+   one the record names, and the workflow has reached the record's
+   revision. Two writes that undo each other restore that digest, so the
+   check, which needs no write since, also accounts for the revisions
+   between the record's and now (its own claims); whether the phase may
+   lead on, and from which result, is the check's. Its reader ships a
+   release before its writer (Decision 7, item 2), and until then the check
+   takes no phase as complete. *Amended 2026-12-20
+   (`phase_done`): [history](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-20--decision-5-item-2-phase_done-the-start-phases-record-w1b0).*
 3. **The close is explicit, with its own transitions.** Under continuation
    a verb's terminal marker does not end the chain, and neither host's Stop
    hook dispatches anything. After Phase 7 the chain archives the workflow
@@ -577,8 +598,12 @@ The Active Next-Action Proposal gains a seventh field:
    orchestrator's and the runtime footer accept `next_step_session`, the
    continued-step reservation, the interactive critique count, the workflow
    revision, the direction approval, the "within direction" mark and the
-   new projection version in a release before any writer
-   emits them.
+   new projection version in a release before any writer emits them. Every
+   persona's state reader and the orchestrator's copy of the records accept
+   the start phase's record `phase_done` the same way (the runtime footer
+   reads none of it), and its writer emits it only once that release is
+   installed on both hosts, Codex through its pin. *Amended 2026-12-20
+   (`phase_done`): [history](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-20--decision-5-item-2-phase_done-the-start-phases-record-w1b0).*
 3. **Enabling.** `local` ships first and needs ADR-0073's refine-cap writer
    and its runbook wiring (the chain drives refine only within that bound).
    Until ADR-0069 Decision 3 is accepted, `local` continues up to Phase 7
@@ -737,3 +762,4 @@ The records behind this decision, in [the history file](history/0074-interactive
 - 2026-12-10, implementation note: [the boundary records (C1-boundary-records)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-10--the-boundary-records-c1-boundary-records)
 - 2026-12-10, implementation note: [the continue check (C2-continue-check)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-10--the-continue-check-c2-continue-check)
 - 2026-12-11, implementation note: [the orchestrator's proposals wired to the check (W2-orch-wiring)](history/0074-interactive-continuation-and-session-advice.md#implementation-note-2026-12-11--the-orchestrators-proposals-wired-to-the-check-w2-orch-wiring)
+- 2026-12-20, amendment: [Decision 5, item 2: `phase_done`, the start phase's record (W1b0)](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-20--decision-5-item-2-phase_done-the-start-phases-record-w1b0)

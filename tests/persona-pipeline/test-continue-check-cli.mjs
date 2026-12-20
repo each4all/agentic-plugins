@@ -168,12 +168,32 @@ for (const persona of personasFor('scripts/lib/continue-check.mjs')) {
       const first = lifecycle.phases[0];
       const c = await checkout(t, { workflowType: 'start' });
       await S.appendPhase({ workflowPath: c.workflowPath, host: 'claude', event: 'updated', verb: first.verb, currentPhase: first.id, env: noEnv() });
+      const entryRevision = S.parseWorkflowFile(readFileSync(c.workflowPath, 'utf8')).frontmatter.revision;
       strictEqual((await check(c, 'start-phase')).reason, 'step-incomplete');
       // A settled result of the phase's verb is no proof its last write succeeded.
       await S.recordPendingEnsemble({ workflowPath: c.workflowPath, phase: first.verb, ensemble_type: 'brainstorm', run_id: 'brainstorm-20261210T050000Z-0001', env: noEnv() });
       await S.commitEnsemble({ workflowPath: c.workflowPath, run_id: 'brainstorm-20261210T050000Z-0001', phase: first.verb, ensemble_type: 'brainstorm', verdict: 'agreed', summary: 'done', completed_at: '2026-12-10T05:00:00Z', env: noEnv() });
       const a = await check(c, 'start-phase');
       deepStrictEqual([a.decision, a.reason, a.evidence.phase], ['stop', 'step-incomplete', first.id]);
+      // Nor is a current phase_done: this release reads the record and writes
+      // none, and the check never takes it as the phase's completion
+      // (ADR-0063 D6, readers a release before writers; W1b0).
+      {
+        const { frontmatter, body } = S.parseWorkflowFile(readFileSync(c.workflowPath, 'utf8'));
+        strictEqual(frontmatter.phase_done, undefined, 'no write of this release records it');
+        const done = { v: 1, phase: first.id, verb: first.verb, entry_revision: entryRevision, revision: frontmatter.revision, result: { run: 'brainstorm-20261210T050000Z-0001', verdict: 'agreed' }, digest: S.publicationDigest(frontmatter, body), recorded_at: '2026-12-10T05:00:00Z' };
+        writeFileSync(c.workflowPath, S.assembleWorkflowFile({ ...frontmatter, phase_done: JSON.stringify(done) }, body));
+        const r = S.parseWorkflowFile(readFileSync(c.workflowPath, 'utf8'));
+        strictEqual(S.continuationProjection(r.frontmatter, r.body).phase_done.state, 'current');
+        const b = await check(c, 'start-phase');
+        deepStrictEqual([b.decision, b.reason], ['stop', 'step-incomplete']);
+        // A claim moves the revision and no digest: the record stays current.
+        const taken = await S.continueClaim({ op: 'take', workflowPath: c.workflowPath, repoRoot: c.repoRoot, transition: 'verb:frame', expectRevision: r.frontmatter.revision, expectDigest: done.digest, env: noEnv(), now: NOW, resolveLevel: ON, ...seams });
+        const after = S.parseWorkflowFile(readFileSync(c.workflowPath, 'utf8'));
+        ok(JSON.parse(after.frontmatter.continue_claim).claim, JSON.stringify(taken));
+        strictEqual(after.frontmatter.revision, r.frontmatter.revision + 1);
+        strictEqual(S.continuationProjection(after.frontmatter, after.body).phase_done.state, 'current');
+      }
       // An edge the phase does not lead to is read before completion.
       strictEqual((await check(c, 'start-phase', { to: 'phase-9-elsewhere' })).reason, 'boundary-mismatch');
       await S.appendPhase({ workflowPath: c.workflowPath, host: 'claude', event: 'updated', currentPhase: 'phase-9-unknown', env: noEnv() });
