@@ -6,7 +6,7 @@
 // their shapes (ADR-0074 § Left to the implementation, the parts settled here)
 // and projects what a reader sees; it writes nothing and is pure.
 //
-// Eight frontmatter keys on a persona workflow, two of them on a macro:
+// Nine frontmatter keys on a persona workflow, two of them on a macro:
 //
 // - `next_step_session` (flat, `new | either`) and `next_step_detail` (JSON)
 //   are the next step's companions: written by the write that records
@@ -15,8 +15,10 @@
 // - `revision` (flat integer, the compare-and-swap field B2 bumps and C1
 //   checks), `continue_claim` (the continued-step budget and claim, B2),
 //   `critique_rounds_interactive` (B1), `verify_allowances` (V1),
-//   `direction_approval` and `compose_within_direction` (D1) are
-//   workflow-scoped: no write that does not own one touches it.
+//   `direction_approval` and `compose_within_direction` (D1) and
+//   `phase_done` (a /<persona>:start phase's last write, ADR-0074 Decision
+//   5, item 2) are workflow-scoped: no write that does not own one touches
+//   it.
 //
 // The rules a reader keeps (each JSON document is text in a double-quoted
 // scalar, decoded here on demand, as lib/refine-runs.mjs does):
@@ -49,6 +51,7 @@ export const CRITIQUE_ROUNDS_INTERACTIVE_KEY = 'critique_rounds_interactive';
 export const VERIFY_ALLOWANCES_KEY = 'verify_allowances';
 export const DIRECTION_APPROVAL_KEY = 'direction_approval';
 export const WITHIN_DIRECTION_KEY = 'compose_within_direction';
+export const PHASE_DONE_KEY = 'phase_done';
 
 /** The next step's companions, deleted with `next_step_*`. */
 export const NEXT_STEP_COMPANION_KEYS = Object.freeze([NEXT_STEP_SESSION_KEY, NEXT_STEP_DETAIL_KEY]);
@@ -62,6 +65,7 @@ export const PERSONA_CONTINUATION_KEYS = Object.freeze([
   VERIFY_ALLOWANCES_KEY,
   DIRECTION_APPROVAL_KEY,
   WITHIN_DIRECTION_KEY,
+  PHASE_DONE_KEY,
 ]);
 /** The continuation keys of a macro workflow. */
 export const MACRO_CONTINUATION_KEYS = Object.freeze([REVISION_KEY, CONTINUE_CLAIM_KEY]);
@@ -73,6 +77,7 @@ export const CONTINUATION_DOCUMENT_KEYS = Object.freeze([
   VERIFY_ALLOWANCES_KEY,
   DIRECTION_APPROVAL_KEY,
   WITHIN_DIRECTION_KEY,
+  PHASE_DONE_KEY,
 ]);
 
 // ADR-0074 Decision 6, item 5: `same` depends on the session that would
@@ -83,6 +88,36 @@ export const BUDGET_OPENERS = Object.freeze(['default', 'owner']);
 export const ALLOWANCE_STATES = Object.freeze(['reserved', 'used']);
 export const WITHIN_CONFIDENCES = Object.freeze(['HIGH', 'MEDIUM']);
 export const DECISION_SIZES = Object.freeze(['minor', 'standard', 'major']);
+// `phase_done`'s result (ADR-0074 Decision 5, item 2): the review outcomes a
+// settled attempt records (lib/review-attempts.mjs REVIEW_OUTCOMES, which a
+// test holds equal), and the reasons a settle names when no run launched (its
+// NO_RUN_REASONS). Which of them completes a phase is the writer's rule.
+export const PHASE_DONE_OUTCOMES = Object.freeze([
+  'passed', 'concerns', 'conflict', 'failed', 'degraded', 'unavailable', 'malformed', 'skipped', 'superseded',
+]);
+export const PHASE_DONE_NO_RUN_REASONS = Object.freeze(['peer-unavailable', 'local-only', 'privacy-gate', 'owner-skip']);
+// The four forms of the result, each exactly these members: a review attempt
+// the phase settled; a non-review ensemble run (investigate, frame, decide)
+// with its verdict; a settle with no run and its named reason; a refine run
+// closed with no settled pass, judged on the critique that fed it.
+export const PHASE_DONE_RESULT_FORMS = Object.freeze([
+  Object.freeze(['attempt', 'outcome']),
+  Object.freeze(['run', 'verdict']),
+  Object.freeze(['no_run']),
+  Object.freeze(['refine_run', 'feeding_attempt']),
+]);
+// A lifecycle phase id, by persona.schema.json's grammar only: never checked
+// against the phases a persona declares now, so a phase a later release
+// declares still reads.
+export const PHASE_ID_MAX_BYTES = 64;
+const PHASE_ID_RE = /^phase-[1-9][0-9]*-[a-z][a-z0-9-]*$/;
+// A run id as the peer runner accepts one (its assertSafeRunId), bounded. A
+// non-review run's verdict is the text the ensemble ledger keeps (any
+// non-empty string, ensemble_results), bounded as other texts here; null
+// where a writer has none it can record.
+const RUN_ID_RE = /^[A-Za-z0-9._:-]+$/;
+const RUN_ID_MAX_BYTES = 512;
+const REFINE_RUN_ID_RE = /^rr-\d{8}T\d{6}Z-[0-9a-f]{6}$/;
 const NEXT_STEP_KINDS = new Set(['verb', 'commit', 'owner-decision', 'done', 'verify']);
 const VERBS = new Set(['investigate', 'frame', 'decide', 'compose', 'critique', 'refine']);
 const CONFIDENCES = new Set(['HIGH', 'MEDIUM', 'LOW']);
@@ -429,6 +464,43 @@ function withinDirectionProblem(doc) {
   return null;
 }
 
+// `phase_done` (ADR-0074 Decision 5, item 2): the record that a
+// /<persona>:start phase's last write succeeded, read a release before any
+// writer emits it (ADR-0063 D6). Its shape is frozen here; whether the phase
+// may lead on, and from which result, is the writer's and continue-check's.
+function phaseDoneProblem(doc) {
+  const m = membersProblem(doc, 'phase', ['v', 'phase', 'verb', 'entry_revision', 'revision', 'result', 'digest', 'recorded_at']);
+  if (m) return m;
+  if (typeof doc.phase !== 'string' || !PHASE_ID_RE.test(doc.phase) || bytes(doc.phase) > PHASE_ID_MAX_BYTES) return `phase is not a phase id (phase-<n>-<name>, at most ${PHASE_ID_MAX_BYTES} bytes)`;
+  if (!VERBS.has(doc.verb)) return 'verb is not one of the six verbs';
+  if (!isCount(doc.entry_revision)) return 'entry_revision is not a whole number';
+  if (!isCount(doc.revision)) return 'revision is not a whole number';
+  if (doc.entry_revision > doc.revision) return 'entry_revision is past revision, the one the phase\'s last write left';
+  const r = doc.result;
+  if (!isObject(r)) return 'result is not an object';
+  const keys = Object.keys(r).sort();
+  const form = PHASE_DONE_RESULT_FORMS.find((f) => f.length === keys.length && [...f].sort().every((k, i) => k === keys[i]));
+  if (form === undefined) return `result is not one of ${PHASE_DONE_RESULT_FORMS.map((f) => `{${f.join(', ')}}`).join(', ')}`;
+  if (form[0] === 'attempt') {
+    if (!isAttemptId(r.attempt)) return 'result.attempt is not an attempt id';
+    if (!PHASE_DONE_OUTCOMES.includes(r.outcome)) return `result.outcome is not one of ${PHASE_DONE_OUTCOMES.join(', ')}`;
+  } else if (form[0] === 'run') {
+    if (typeof r.run !== 'string' || !RUN_ID_RE.test(r.run) || r.run.includes('..') || bytes(r.run) > RUN_ID_MAX_BYTES) return `result.run is not a run id of at most ${RUN_ID_MAX_BYTES} bytes`;
+    if (r.verdict !== null && !nonBlankText(r.verdict, TEXT_MAX_BYTES)) return `result.verdict is not non-blank text of at most ${TEXT_MAX_BYTES} bytes, or null`;
+  } else if (form[0] === 'no_run') {
+    if (!PHASE_DONE_NO_RUN_REASONS.includes(r.no_run)) return `result.no_run is not one of ${PHASE_DONE_NO_RUN_REASONS.join(', ')}`;
+  } else {
+    if (typeof r.refine_run !== 'string' || !REFINE_RUN_ID_RE.test(r.refine_run)) return 'result.refine_run is not a refine run id (rr-<yyyymmddThhmmssZ>-<6 hex>)';
+    if (!isAttemptId(r.feeding_attempt)) return 'result.feeding_attempt is not an attempt id';
+  }
+  if (typeof doc.digest !== 'string' || !DIGEST_RE.test(doc.digest)) return 'digest is not a sha256 digest';
+  if (!isRealInstant(doc.recorded_at)) return 'recorded_at is not a real UTC instant';
+  return null;
+}
+
+// The documents read only in the encoder's own text (decodeDocument).
+const CANONICAL_TEXT_KEYS = new Set([PHASE_DONE_KEY]);
+
 const PROBLEMS = Object.freeze({
   [NEXT_STEP_DETAIL_KEY]: nextStepDetailProblem,
   [CONTINUE_CLAIM_KEY]: continueClaimProblem,
@@ -436,6 +508,7 @@ const PROBLEMS = Object.freeze({
   [VERIFY_ALLOWANCES_KEY]: allowancesProblem,
   [DIRECTION_APPROVAL_KEY]: directionApprovalProblem,
   [WITHIN_DIRECTION_KEY]: withinDirectionProblem,
+  [PHASE_DONE_KEY]: phaseDoneProblem,
 });
 
 /** Why a decoded document of `key` is not one this version reads, or null. */
@@ -492,6 +565,13 @@ export function decodeDocument(key, raw, ctx = {}) {
     problem = 'it cannot be checked (nested too deeply)';
   }
   if (problem !== null) return { state: 'unreadable', doc: null, diagnostic: `${key}: ${problem}` };
+  // Only the encoder's own text for the documents that hold it (as
+  // lib/refine-runs.mjs and lib/code-limits.mjs do): a duplicate member, which
+  // JSON.parse reads as its last value, would hide the first (a result of two
+  // forms, two verdicts).
+  if (CANONICAL_TEXT_KEYS.has(key) && JSON.stringify(doc) !== raw) {
+    return { state: 'unreadable', doc: null, diagnostic: `${key} is not the encoder's canonical text (a duplicate member, or edited by hand)` };
+  }
   return { state: 'ok', doc, diagnostic: null };
 }
 
@@ -592,6 +672,33 @@ export function projectDocument(frontmatter, key) {
   return { state: d.state === 'ok' ? 'current' : d.state, doc: d.doc, diagnostic: d.diagnostic };
 }
 
+/**
+ * `phase_done` as a reader sees it (ADR-0074 Decision 5, item 2): `absent`,
+ * `unreadable`, `stale` or `current`. `digest` is the workflow's
+ * publication digest now. It is `stale` when the workflow is at another
+ * phase or runs another verb than the record names, when a write that changes
+ * the workflow has followed the one that recorded it (its digest, or no digest
+ * now), or when it names a revision the workflow has not reached. A claim,
+ * an approval or a snapshot moves no digest, and leaves it current. Current
+ * says only that the workflow's digest is the one the record names: two
+ * writes that undo each other (a run's pending entry added and settled away)
+ * restore it, so a writer's check that needs "no write since" compares the
+ * record's revision with the revisions it can account for (its claims).
+ * Whether the phase may lead on is the writer's and continue-check's.
+ */
+export function projectPhaseDone(frontmatter, { digest } = {}) {
+  const fm = frontmatter ?? {};
+  const d = decodeDocument(PHASE_DONE_KEY, fm[PHASE_DONE_KEY]);
+  if (d.state !== 'ok') return { state: d.state, doc: null, diagnostic: d.diagnostic };
+  let why = null;
+  if (d.doc.phase !== fm.current_phase) why = 'the workflow is at another phase';
+  else if (d.doc.verb !== fm.verb) why = 'the workflow runs another verb';
+  else if (typeof digest !== 'string') why = 'the workflow\'s publication digest cannot be computed, so nothing shows that no write has followed';
+  else if (d.doc.digest !== digest) why = 'a write has followed the one that recorded it';
+  else if (d.doc.revision > projectRevision(fm)) why = 'it names a revision the workflow has not reached';
+  return why === null ? { state: 'current', doc: d.doc, diagnostic: null } : { state: 'stale', doc: d.doc, diagnostic: why };
+}
+
 /** Every continuation record of a persona workflow, for `state.mjs read`. */
 export function projectContinuation(frontmatter, { digest, verbProfiles = null } = {}) {
   const next = projectNextStep(frontmatter, { digest, verbProfiles });
@@ -605,6 +712,7 @@ export function projectContinuation(frontmatter, { digest, verbProfiles = null }
     verify_allowances: projectDocument(frontmatter, VERIFY_ALLOWANCES_KEY),
     direction_approval: direction.approval,
     compose_within_direction: direction.within,
+    phase_done: projectPhaseDone(frontmatter, { digest }),
   };
 }
 
