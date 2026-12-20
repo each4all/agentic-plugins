@@ -982,8 +982,8 @@ document>", "limits": [{"finding": "<ledger id>", "statement": "…", "why":
 in the review ledger, writes the section and applies the deferral; it takes the
 ledger, the pass and the evidence from the records (after two batches
 rejected entirely, with no pass settled, the critique that fed the run), and
-running it again after an interruption continues where it stopped. It builds `proposal.json` and
-`request.json` there.
+running it again after an interruption continues where it stopped. It builds `precheck.json`,
+`proposal.json` and `request.json` there.
 
 ```bash
 TEXT_DIR='<directory holding limits.json>'
@@ -1019,10 +1019,15 @@ CAP_JSON="$(node "<plugin-root>/scripts/state.mjs" refine-cap-status --workflow-
 # limit it would refuse (the review undated, the document changed since it,
 # a checkout it cannot compare) is never written and deferred.
 node -e 'const fs=require("fs"),p=require("path");const d=process.argv[1];const q=JSON.parse(fs.readFileSync(p.join(d,"limits.json"),"utf8"));fs.writeFileSync(p.join(d,"precheck.json"),JSON.stringify({limits:{[q.path]:[]}}))' "$TEXT_DIR" || exit 1
+PRECHECK_RC=0
 PRECHECK_JSON="$(node "<plugin-root>/scripts/state.mjs" known-limits-evidence \
   --workflow-path "$ACTIVE" --repo-root "$REPO_ROOT" --run-id "$REFINE_RUN_ID" \
-  --expected-file "$TEXT_DIR/precheck.json" --precheck true)" \
-  || { printf '%s\n' "$PRECHECK_JSON" >&2; echo "✗ The clear would refuse this evidence (its reasons are above), so no limit is written on it; nothing was written. The way on is exit (c) with a follow-up, left to critique." >&2; exit 1; }
+  --expected-file "$TEXT_DIR/precheck.json" --precheck true)" || PRECHECK_RC=$?
+if [ "$PRECHECK_RC" -ne 0 ]; then
+  printf '%s\n' "$PRECHECK_JSON" >&2
+  echo "✗ The clear would refuse this evidence (its reasons are above), so no limit is written on it; nothing was written. The way on is exit (c) with a follow-up, left to critique." >&2
+  exit 1
+fi
 PROPOSED_JSON="$(node "<plugin-root>/scripts/state.mjs" review-limits-propose \
   --workflow-path "$ACTIVE" --host "$HOST" --proposal-file "$TEXT_DIR/proposal.json")" \
   || { echo "✗ The ledger takes no such deferral (the reason is above): a finding a refine pass raised first, or one reopened, is judged by a new critique before it can be a limit. Say so to the owner; the way there is the gate, exit (c) with a follow-up, whose hold is left to critique." >&2; exit 1; }
