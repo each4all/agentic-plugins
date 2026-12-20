@@ -35,7 +35,7 @@ command file as the canonical Claude runbook.
 
 | Concern | Claude | Codex |
 |---------|--------|-------|
-| Entry | `/orchestrator:done <subtask-id> [--pr=<n>] [--commit=<sha>] [--correct \| --no-commit [--close-result=<path>]] [--waive-dispatch] [--workflow=<macro-id>] [--integration-branch=<b>] [reason]` | `$orchestrator:done` with the same arguments |
+| Entry | `/orchestrator:done <subtask-id> [--pr=<n>] [--commit=<sha>] [--correct \| --no-commit [--close-result=<path> [--expect-revision=<n> --expect-digest=<sha256>]]] [--waive-dispatch] [--workflow=<macro-id>] [--integration-branch=<b>] [reason]` | `$orchestrator:done` with the same arguments |
 | Canonical command runbook | `commands/done.md` | `commands/done.md` is the behavioral source |
 | Plugin root | `$CLAUDE_PLUGIN_ROOT` or Claude cache fallback | For a mentioned `orchestrator` skill, the plugin directory that contains it: Codex injects a mentioned skill with its absolute path (`<path>…/core/skills/<skill>/SKILL.md</path>`), and dropping `/core/skills/<skill>/SKILL.md` from it leaves the root, which holds `.codex-plugin/plugin.json`. If that path is no longer in context, for example after compaction, a new mention of the skill supplies it again. With the default Codex home and the `agentic-plugins` marketplace added from Git, the root is `~/.codex/plugins/cache/agentic-plugins/orchestrator/<version>`, the versioned copy Codex loads skills from, and `~/.codex/.tmp/marketplaces/agentic-plugins/plugins/orchestrator` is the marketplace checkout, which tracks the repository's `main` branch, not that copy. |
 | Host flag | `--host claude` | `--host codex` |
@@ -76,6 +76,13 @@ file and its directory once read. The fields:
   reason wins, written after a lone `--` (the parser refuses one without
   it, since a path holding a space would leave its rest as a reason), and
   `--waive-dispatch` needs one typed;
+- `expect_revision`, `expect_digest`, from `--expect-revision=<n>` and
+  `--expect-digest=<sha256>`, together and with `--close-result` only — the
+  macro's revision and publication digest a persona's continued close-done
+  check read (ADR-0074 Decision 5, items 2 and 3; W1a). Phase 3's no-commit
+  write compares them under the macro's lock, refuses with nothing written
+  when the macro moved since (exit 11), and must report that it compared them
+  (`basis_checked`).
 - `waive_dispatch`, from `--waive-dispatch` — complete in the recorded
   owner's name without comparing the dispatch it records, when no file of it
   is left to read it from (Phase 2), or, with that dispatch read, complete an
@@ -243,6 +250,12 @@ NO_COMMIT="$(printf '%s' "$ARGS_JSON" | JSON_KEY=no_commit node -e "$JSON_FIELD"
 # ADR-0074 Decision 5, item 3 (W2) — the close result a no-change close
 # printed, a path; empty when not given (or from a parser without the field).
 CLOSE_RESULT="$(printf '%s' "$ARGS_JSON" | JSON_KEY=close_result node -e "$JSON_FIELD")" || exit 1
+# W1a (ADR-0074 Decision 5, items 2 and 3) — the macro's revision and digest
+# a persona's close-done check read, which the write compares under the
+# macro's lock; both empty when not given (the grammar takes them together,
+# only with --close-result).
+EXPECT_REVISION="$(printf '%s' "$ARGS_JSON" | JSON_KEY=expect_revision node -e "$JSON_FIELD")" || exit 1
+EXPECT_DIGEST="$(printf '%s' "$ARGS_JSON" | JSON_KEY=expect_digest node -e "$JSON_FIELD")" || exit 1
 WAIVE_DISPATCH="$(printf '%s' "$ARGS_JSON" | JSON_KEY=waive_dispatch node -e "$JSON_FIELD")" || exit 1
 ACCEPT_LANDED="$(printf '%s' "$ARGS_JSON" | JSON_KEY=accept_landed_change node -e "$JSON_FIELD")" || exit 1
 # ADR-0059 Decision 10, item 1 — one EXIT trap, set before the reason's
@@ -468,14 +481,25 @@ if [ "$NO_COMMIT" = true ]; then
       --engineer-workflow-id "$EXISTING_ENG_WF_ID" --result-file "$CLOSE_RESULT" \
       --reason-out "$REASON_FILE" >/dev/null || exit 1
   fi
+  # W1a — the basis a continued close-done read, compared by the write under
+  # the macro's lock: a macro that moved since is refused with nothing
+  # written (exit 11), and the write's answer must say it compared it.
+  BASIS_ARGS=()
+  if [ -n "$EXPECT_REVISION" ]; then BASIS_ARGS=(--expect-revision "$EXPECT_REVISION" --expect-digest "$EXPECT_DIGEST"); fi
   # The write completes the subtask in its owner's name: only while the
   # subtask is the one that owner records it was dispatched for, unless the
   # operator waived that check (Phase 2).
-  node "<orchestrator-plugin-root>/scripts/state.mjs" subtask-update \
+  UPDATE_OUT="$(node "<orchestrator-plugin-root>/scripts/state.mjs" subtask-update \
     --workflow-path "$MACRO_PATH" --host codex --subtask-id "$SUBTASK_ID" \
     --status completed --engineer-workflow-id "$EXISTING_ENG_WF_ID" \
     --closed-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --expect-branch "$SUBTASK_BRANCH" \
-    "${DISPATCH_ARGS[@]}" --reason-file "$REASON_FILE" --event updated || exit $?
+    "${DISPATCH_ARGS[@]}" "${BASIS_ARGS[@]}" --reason-file "$REASON_FILE" --event updated)" && UPDATE_RC=0 || UPDATE_RC=$?
+  printf '%s\n' "$UPDATE_OUT"
+  [ "$UPDATE_RC" -eq 0 ] || exit "$UPDATE_RC"
+  if [ -n "$EXPECT_REVISION" ] && ! printf '%s' "$UPDATE_OUT" | node -e 'let d="";process.stdin.setEncoding("utf8").on("data",c=>d+=c).on("end",()=>{let r;try{r=JSON.parse(d)}catch{process.exit(1)}process.exit(r&&r.basis_checked===true?0:1)})'; then
+    echo "✗ The write did not report that it compared the basis (basis_checked); the subtask may be recorded without the check: read the macro before going on." >&2
+    exit 1
+  fi
   exit 0
 fi
 
