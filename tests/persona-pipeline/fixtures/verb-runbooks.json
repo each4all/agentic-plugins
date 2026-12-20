@@ -10388,6 +10388,4305 @@
         ]
       },
       "why": "ADR-0073 Decision 6 (amendment of 2026-12-20, S12): the Phase 5 review entry reads the lifecycle critique stage first, so the append that notes the critique-run marker runs only on entry (stage enter, closed, not-lifecycle or autopilot); a critique in progress goes on without a second marker, and any other stage stops the block"
+    },
+    {
+      "runbooks": [
+        "designer/compose"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs append#1",
+      "from": "--event",
+      "to": "$@",
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/compose"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs create",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/compose"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "basis"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--transition",
+            "$CONTINUE_TRANSITION"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/compose"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/compose"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#1",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/compose"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#4",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/critique"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs append#1",
+      "from": "--event",
+      "to": "$@",
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs create",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "basis"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--transition",
+            "$CONTINUE_TRANSITION"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#1",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#4",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs consensus-task",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "critique-cap-dispose",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--findings-file",
+            ""
+          ],
+          [
+            null,
+            "$@"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 1 (W1a, owner decision O3): interactively, a critique's settle counts the round and critique-cap-dispose judges it at the interactive cap (a critique only, at run time); a gate it sets takes the owner-decision form of the last write"
+    },
+    {
+      "runbooks": [
+        "designer/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#2",
+      "from": "state.mjs finish-verb",
+      "to": {
+        "script": "state.mjs",
+        "sub": "finish-verb",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--next-action-file",
+            "<directory from step 1>/next-action.txt"
+          ],
+          [
+            "--next-step-kind",
+            "owner-decision"
+          ],
+          [
+            "--next-step-confidence",
+            "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--owner-gate",
+            "critique-cap"
+          ],
+          [
+            "--owner-gate-anchor",
+            "critique-cap"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 1 (W1a, owner decision O3): interactively, a critique's settle counts the round and critique-cap-dispose judges it at the interactive cap (a critique only, at run time); a gate it sets takes the owner-decision form of the last write"
+    },
+    {
+      "runbooks": [
+        "designer/decide"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs append#1",
+      "from": "--event",
+      "to": "$@",
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs create",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "basis"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--transition",
+            "$CONTINUE_TRANSITION"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#1",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#4",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs consensus-task",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "critique-cap-dispose",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--findings-file",
+            ""
+          ],
+          [
+            null,
+            "$@"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 1 (W1a, owner decision O3): interactively, a critique's settle counts the round and critique-cap-dispose judges it at the interactive cap (a critique only, at run time); a gate it sets takes the owner-decision form of the last write"
+    },
+    {
+      "runbooks": [
+        "designer/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#2",
+      "from": "state.mjs finish-verb",
+      "to": {
+        "script": "state.mjs",
+        "sub": "finish-verb",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--next-action-file",
+            "<directory from step 1>/next-action.txt"
+          ],
+          [
+            "--next-step-kind",
+            "owner-decision"
+          ],
+          [
+            "--next-step-confidence",
+            "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--owner-gate",
+            "critique-cap"
+          ],
+          [
+            "--owner-gate-anchor",
+            "critique-cap"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 1 (W1a, owner decision O3): interactively, a critique's settle counts the round and critique-cap-dispose judges it at the interactive cap (a critique only, at run time); a gate it sets takes the owner-decision form of the last write"
+    },
+    {
+      "runbooks": [
+        "designer/frame"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs append#1",
+      "from": "--event",
+      "to": "$@",
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/frame"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs create",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/frame"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "basis"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--transition",
+            "$CONTINUE_TRANSITION"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/frame"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/frame"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#1",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/frame"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#4",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/investigate"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs append#1",
+      "from": "--event",
+      "to": "$@",
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs create",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "basis"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--transition",
+            "$CONTINUE_TRANSITION"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#1",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#4",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs consensus-task",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "critique-cap-dispose",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--findings-file",
+            ""
+          ],
+          [
+            null,
+            "$@"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 1 (W1a, owner decision O3): interactively, a critique's settle counts the round and critique-cap-dispose judges it at the interactive cap (a critique only, at run time); a gate it sets takes the owner-decision form of the last write"
+    },
+    {
+      "runbooks": [
+        "designer/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#2",
+      "from": "state.mjs finish-verb",
+      "to": {
+        "script": "state.mjs",
+        "sub": "finish-verb",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--next-action-file",
+            "<directory from step 1>/next-action.txt"
+          ],
+          [
+            "--next-step-kind",
+            "owner-decision"
+          ],
+          [
+            "--next-step-confidence",
+            "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--owner-gate",
+            "critique-cap"
+          ],
+          [
+            "--owner-gate-anchor",
+            "critique-cap"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 1 (W1a, owner decision O3): interactively, a critique's settle counts the round and critique-cap-dispose judges it at the interactive cap (a critique only, at run time); a gate it sets takes the owner-decision form of the last write"
+    },
+    {
+      "runbooks": [
+        "designer/refine"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs append#1",
+      "from": "--event",
+      "to": "$@",
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/refine"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs create",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/refine"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "basis"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--transition",
+            "$CONTINUE_TRANSITION"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/refine"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/refine"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#1",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/refine"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#4",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/compose"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs append#1",
+      "from": "--event",
+      "to": "$@",
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/compose"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs create",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/compose"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "basis"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--transition",
+            "$CONTINUE_TRANSITION"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/compose"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/compose"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#1",
+      "from": "state.mjs verify-results",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/compose"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#4",
+      "from": "state.mjs verify-results",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs append#1",
+      "from": "--event",
+      "to": "$@",
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "replace-call",
+      "where": "call:state.mjs finish-verb#1",
+      "from": {
+        "script": "state.mjs",
+        "sub": "finish-verb",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--operation-dir",
+            "<the operation directory the Phase 0 block printed as OP_DIR; empty when it printed none>"
+          ],
+          [
+            "--staged-run-id",
+            "$RUN_ID"
+          ],
+          [
+            "--staged-attempt-key",
+            "<directory from step 1>"
+          ],
+          [
+            "--staged-attempt-type",
+            "review"
+          ],
+          [
+            "--next-action-file",
+            "<directory from step 1>/next-action.txt"
+          ],
+          [
+            "--next-step-kind",
+            "owner-decision"
+          ],
+          [
+            "--next-step-confidence",
+            "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--owner-gate",
+            ""
+          ],
+          [
+            "--owner-gate-anchor",
+            ""
+          ]
+        ]
+      },
+      "to": {
+        "script": "state.mjs",
+        "sub": "finish-verb",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--operation-dir",
+            "<the operation directory the Phase 0 block printed as OP_DIR; empty when it printed none>"
+          ],
+          [
+            "--staged-run-id",
+            "$RUN_ID"
+          ],
+          [
+            "--staged-attempt-key",
+            "<directory from step 1>"
+          ],
+          [
+            "--staged-attempt-type",
+            "review"
+          ],
+          [
+            "--next-action-file",
+            "<directory from step 1>/next-action.txt"
+          ],
+          [
+            "--next-step-kind",
+            "owner-decision"
+          ],
+          [
+            "--next-step-confidence",
+            "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--owner-gate",
+            "critique-cap"
+          ],
+          [
+            "--owner-gate-anchor",
+            "critique-cap"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 1 (W1a, owner decision O3): interactively, a critique's settle counts the round and critique-cap-dispose judges it at the interactive cap (a critique only, at run time); a gate it sets takes the owner-decision form of the last write; the owner-decision write reads OWNER_GATE after the dispose, which sets it to critique-cap"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs create",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "basis"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--transition",
+            "$CONTINUE_TRANSITION"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#1",
+      "from": "state.mjs verify-results",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#4",
+      "from": "state.mjs verify-results",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs consensus-task",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "critique-cap-dispose",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--findings-file",
+            ""
+          ],
+          [
+            null,
+            "$@"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 1 (W1a, owner decision O3): interactively, a critique's settle counts the round and critique-cap-dispose judges it at the interactive cap (a critique only, at run time); a gate it sets takes the owner-decision form of the last write"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs append#1",
+      "from": "--event",
+      "to": "$@",
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "replace-call",
+      "where": "call:state.mjs finish-verb#1",
+      "from": {
+        "script": "state.mjs",
+        "sub": "finish-verb",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--operation-dir",
+            "<the operation directory the Phase 0 block printed as OP_DIR; empty when it printed none>"
+          ],
+          [
+            "--staged-run-id",
+            "$RUN_ID"
+          ],
+          [
+            "--staged-attempt-key",
+            "<directory from step 1>"
+          ],
+          [
+            "--staged-attempt-type",
+            "brainstorm"
+          ],
+          [
+            "--next-action-file",
+            "<directory from step 1>/next-action.txt"
+          ],
+          [
+            "--next-step-kind",
+            "owner-decision"
+          ],
+          [
+            "--next-step-confidence",
+            "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--owner-gate",
+            ""
+          ],
+          [
+            "--owner-gate-anchor",
+            ""
+          ]
+        ]
+      },
+      "to": {
+        "script": "state.mjs",
+        "sub": "finish-verb",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--operation-dir",
+            "<the operation directory the Phase 0 block printed as OP_DIR; empty when it printed none>"
+          ],
+          [
+            "--staged-run-id",
+            "$RUN_ID"
+          ],
+          [
+            "--staged-attempt-key",
+            "<directory from step 1>"
+          ],
+          [
+            "--staged-attempt-type",
+            "brainstorm"
+          ],
+          [
+            "--next-action-file",
+            "<directory from step 1>/next-action.txt"
+          ],
+          [
+            "--next-step-kind",
+            "owner-decision"
+          ],
+          [
+            "--next-step-confidence",
+            "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--owner-gate",
+            "critique-cap"
+          ],
+          [
+            "--owner-gate-anchor",
+            "critique-cap"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 1 (W1a, owner decision O3): interactively, a critique's settle counts the round and critique-cap-dispose judges it at the interactive cap (a critique only, at run time); a gate it sets takes the owner-decision form of the last write; the owner-decision write reads OWNER_GATE after the dispose, which sets it to critique-cap"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs create",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "basis"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--transition",
+            "$CONTINUE_TRANSITION"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#1",
+      "from": "state.mjs verify-results",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#4",
+      "from": "state.mjs verify-results",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs consensus-task",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "critique-cap-dispose",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--findings-file",
+            ""
+          ],
+          [
+            null,
+            "$@"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 1 (W1a, owner decision O3): interactively, a critique's settle counts the round and critique-cap-dispose judges it at the interactive cap (a critique only, at run time); a gate it sets takes the owner-decision form of the last write"
+    },
+    {
+      "runbooks": [
+        "engineer/frame"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs append#1",
+      "from": "--event",
+      "to": "$@",
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/frame"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs create",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/frame"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "basis"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--transition",
+            "$CONTINUE_TRANSITION"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/frame"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/frame"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#1",
+      "from": "state.mjs verify-results",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/frame"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#4",
+      "from": "state.mjs verify-results",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs append#1",
+      "from": "--event",
+      "to": "$@",
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "replace-call",
+      "where": "call:state.mjs finish-verb#1",
+      "from": {
+        "script": "state.mjs",
+        "sub": "finish-verb",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--operation-dir",
+            "<the operation directory the Phase 0 block printed as OP_DIR; empty when it printed none>"
+          ],
+          [
+            "--staged-run-id",
+            "$RUN_ID"
+          ],
+          [
+            "--staged-attempt-key",
+            "<directory from step 1>"
+          ],
+          [
+            "--staged-attempt-type",
+            "investigate"
+          ],
+          [
+            "--next-action-file",
+            "<directory from step 1>/next-action.txt"
+          ],
+          [
+            "--next-step-kind",
+            "owner-decision"
+          ],
+          [
+            "--next-step-confidence",
+            "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--owner-gate",
+            ""
+          ],
+          [
+            "--owner-gate-anchor",
+            ""
+          ]
+        ]
+      },
+      "to": {
+        "script": "state.mjs",
+        "sub": "finish-verb",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--operation-dir",
+            "<the operation directory the Phase 0 block printed as OP_DIR; empty when it printed none>"
+          ],
+          [
+            "--staged-run-id",
+            "$RUN_ID"
+          ],
+          [
+            "--staged-attempt-key",
+            "<directory from step 1>"
+          ],
+          [
+            "--staged-attempt-type",
+            "investigate"
+          ],
+          [
+            "--next-action-file",
+            "<directory from step 1>/next-action.txt"
+          ],
+          [
+            "--next-step-kind",
+            "owner-decision"
+          ],
+          [
+            "--next-step-confidence",
+            "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--owner-gate",
+            "critique-cap"
+          ],
+          [
+            "--owner-gate-anchor",
+            "critique-cap"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 1 (W1a, owner decision O3): interactively, a critique's settle counts the round and critique-cap-dispose judges it at the interactive cap (a critique only, at run time); a gate it sets takes the owner-decision form of the last write; the owner-decision write reads OWNER_GATE after the dispose, which sets it to critique-cap"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs create",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "basis"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--transition",
+            "$CONTINUE_TRANSITION"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#1",
+      "from": "state.mjs verify-results",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#4",
+      "from": "state.mjs verify-results",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs consensus-task",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "critique-cap-dispose",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--findings-file",
+            ""
+          ],
+          [
+            null,
+            "$@"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 1 (W1a, owner decision O3): interactively, a critique's settle counts the round and critique-cap-dispose judges it at the interactive cap (a critique only, at run time); a gate it sets takes the owner-decision form of the last write"
+    },
+    {
+      "runbooks": [
+        "engineer/refine"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs append#1",
+      "from": "--event",
+      "to": "$@",
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/refine"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs create",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/refine"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "basis"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--transition",
+            "$CONTINUE_TRANSITION"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/refine"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/refine"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#1",
+      "from": "state.mjs verify-results",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "engineer/refine"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#4",
+      "from": "state.mjs verify-results",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/compose"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs append#1",
+      "from": "--event",
+      "to": "$@",
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/compose"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs create",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/compose"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "basis"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--transition",
+            "$CONTINUE_TRANSITION"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/compose"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/compose"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#1",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/compose"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#4",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/critique"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs append#1",
+      "from": "--event",
+      "to": "$@",
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs create",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "basis"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--transition",
+            "$CONTINUE_TRANSITION"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#1",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#4",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs consensus-task",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "critique-cap-dispose",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--findings-file",
+            ""
+          ],
+          [
+            null,
+            "$@"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 1 (W1a, owner decision O3): interactively, a critique's settle counts the round and critique-cap-dispose judges it at the interactive cap (a critique only, at run time); a gate it sets takes the owner-decision form of the last write"
+    },
+    {
+      "runbooks": [
+        "founder/critique"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#2",
+      "from": "state.mjs finish-verb",
+      "to": {
+        "script": "state.mjs",
+        "sub": "finish-verb",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--next-action-file",
+            "<directory from step 1>/next-action.txt"
+          ],
+          [
+            "--next-step-kind",
+            "owner-decision"
+          ],
+          [
+            "--next-step-confidence",
+            "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--owner-gate",
+            "critique-cap"
+          ],
+          [
+            "--owner-gate-anchor",
+            "critique-cap"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 1 (W1a, owner decision O3): interactively, a critique's settle counts the round and critique-cap-dispose judges it at the interactive cap (a critique only, at run time); a gate it sets takes the owner-decision form of the last write"
+    },
+    {
+      "runbooks": [
+        "founder/decide"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs append#1",
+      "from": "--event",
+      "to": "$@",
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs create",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "basis"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--transition",
+            "$CONTINUE_TRANSITION"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#1",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#4",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs consensus-task",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "critique-cap-dispose",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--findings-file",
+            ""
+          ],
+          [
+            null,
+            "$@"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 1 (W1a, owner decision O3): interactively, a critique's settle counts the round and critique-cap-dispose judges it at the interactive cap (a critique only, at run time); a gate it sets takes the owner-decision form of the last write"
+    },
+    {
+      "runbooks": [
+        "founder/decide"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#2",
+      "from": "state.mjs finish-verb",
+      "to": {
+        "script": "state.mjs",
+        "sub": "finish-verb",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--next-action-file",
+            "<directory from step 1>/next-action.txt"
+          ],
+          [
+            "--next-step-kind",
+            "owner-decision"
+          ],
+          [
+            "--next-step-confidence",
+            "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--owner-gate",
+            "critique-cap"
+          ],
+          [
+            "--owner-gate-anchor",
+            "critique-cap"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 1 (W1a, owner decision O3): interactively, a critique's settle counts the round and critique-cap-dispose judges it at the interactive cap (a critique only, at run time); a gate it sets takes the owner-decision form of the last write"
+    },
+    {
+      "runbooks": [
+        "founder/frame"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs append#1",
+      "from": "--event",
+      "to": "$@",
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/frame"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs create",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/frame"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "basis"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--transition",
+            "$CONTINUE_TRANSITION"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/frame"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/frame"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#1",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/frame"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#4",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/investigate"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs append#1",
+      "from": "--event",
+      "to": "$@",
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs create",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "basis"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--transition",
+            "$CONTINUE_TRANSITION"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#1",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#4",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs consensus-task",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "critique-cap-dispose",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--findings-file",
+            ""
+          ],
+          [
+            null,
+            "$@"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 1 (W1a, owner decision O3): interactively, a critique's settle counts the round and critique-cap-dispose judges it at the interactive cap (a critique only, at run time); a gate it sets takes the owner-decision form of the last write"
+    },
+    {
+      "runbooks": [
+        "founder/investigate"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#2",
+      "from": "state.mjs finish-verb",
+      "to": {
+        "script": "state.mjs",
+        "sub": "finish-verb",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--next-action-file",
+            "<directory from step 1>/next-action.txt"
+          ],
+          [
+            "--next-step-kind",
+            "owner-decision"
+          ],
+          [
+            "--next-step-confidence",
+            "<HIGH|MEDIUM|LOW>"
+          ],
+          [
+            "--owner-gate",
+            "critique-cap"
+          ],
+          [
+            "--owner-gate-anchor",
+            "critique-cap"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 1 (W1a, owner decision O3): interactively, a critique's settle counts the round and critique-cap-dispose judges it at the interactive cap (a critique only, at run time); a gate it sets takes the owner-decision form of the last write"
+    },
+    {
+      "runbooks": [
+        "founder/refine"
+      ],
+      "op": "add-positional",
+      "where": "call:state.mjs append#1",
+      "from": "--event",
+      "to": "$@",
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/refine"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs create",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/refine"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs find-active#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "basis"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--transition",
+            "$CONTINUE_TRANSITION"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/refine"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#2",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/refine"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs append#1",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "founder/refine"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs continue-step#4",
+      "from": "state.mjs find-active",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-step",
+        "args": [
+          [
+            "--op",
+            "release"
+          ],
+          [
+            "--continue-dir",
+            "$CLAIM_DIR"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "$CONTINUE_HOST"
+          ],
+          [
+            "--outcome",
+            "stopped"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
     }
   ],
   "runbooks": {

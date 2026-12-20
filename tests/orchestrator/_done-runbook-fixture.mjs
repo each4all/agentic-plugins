@@ -69,6 +69,8 @@ function typedArguments(vars, reason) {
   if (vars.correct) parts.push('--correct');
   if (vars.no_commit) parts.push('--no-commit');
   if (vars.close_result) parts.push(`--close-result=${vars.close_result}`);
+  if (vars.expect_revision !== undefined) parts.push(`--expect-revision=${vars.expect_revision}`);
+  if (vars.expect_digest) parts.push(`--expect-digest=${vars.expect_digest}`);
   if (vars.waive_dispatch) parts.push('--waive-dispatch');
   if (vars.accept_landed_change) parts.push('--accept-landed-change');
   if (vars.workflow) parts.push(`--workflow=${vars.workflow}`);

@@ -47,8 +47,23 @@ for the rerun once `profile.txt` is fixed. The block passes the profile to
 `--profile` and into the phase note from its own variable, and releases the
 directory once the append succeeded.
 
+A step the last step's continue block started in this turn (its line
+`CONTINUE_DIR=<path>`, ADR-0074 Decision 5) is entered with that directory:
+set `CONTINUE_DIR` in the block to it; it stays empty when the owner typed
+this command. A continued step entered without it never takes its basis,
+and the next check stops on the claim it still holds. The block then checks the basis the continue block recorded
+there (this workflow, this host and checkout, the claim it took still held)
+and passes it to the append, its first write, which refuses a workflow that
+changed since (exit 11, nothing written) and must report that it compared it;
+any refusal ends the claim `stopped`, and the owner types the command. Keep
+the directory: this step's own continue block, after its last write, ends
+the claim and releases it.
+
 ```bash
 TEXT_DIR='<directory from step 1, or empty>'
+# The directory a continue block printed as CONTINUE_DIR= when it started
+# this step; empty when the owner typed this command.
+CONTINUE_DIR=''
 ROOT_OVERRIDE="$(printenv {{root_env}} || true)"
 CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
 [ -n "$CLAUDE_PLUGIN_ROOT" ] || CLAUDE_PLUGIN_ROOT="$(find ~/.claude/plugins/cache/agentic-plugins/{{name}} -mindepth 1 -maxdepth 1 -type d 2>/dev/null | grep -E '/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$' | sort -V | tail -1)"
@@ -56,6 +71,25 @@ CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
 # earlier block.
 PERSONA={{name}}
 REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
+# W1a (ADR-0074 Decision 4, item 3) — a continued step's claim, taken by the
+# last step's continue block, ends stopped on any failed exit of this block
+# until the entry settles it: refused (and released) by the basis check, or
+# passed to the first write. CLAIM_OPEN names it while it is open; a trap the
+# block sets later calls this one with its status.
+CLAIM_DIR="$CONTINUE_DIR"
+CONTINUE_HOST="${AGENTIC_HOST:-claude}"
+CLAIM_OPEN="$CLAIM_DIR"
+case "$CLAIM_OPEN" in '<'*) CLAIM_OPEN='' ;; esac
+continue_entry_failed() {
+  ENTRY_RC=$1
+  if [ "$ENTRY_RC" -ne 0 ] && [ -n "${CLAIM_OPEN:-}" ]; then
+    CLAIM_OPEN=''
+    RELEASE_OUTCOME=stopped
+    {{> continue-release}}
+  fi
+  return "$ENTRY_RC"
+}
+trap 'continue_entry_failed $?' EXIT
 ACTIVE="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
 [ -n "$ACTIVE" ] || { echo "✗ No active ${PERSONA} workflow on this branch." >&2; exit 1; }
 VERB={{verb}}
@@ -87,7 +121,7 @@ release_failed() {
     RELEASE_PATH="$OP_DIR"
     {{> tmpdir-release}}
   fi
-  return "$OWN_RC"
+  continue_entry_failed "$OWN_RC"
 }
 trap release_failed EXIT
 MAKE_KIND='op'
@@ -95,7 +129,11 @@ MAKE_PARENT=''
 {{> tmpdir-make}}
 OP_DIR="$MADE_DIR"
 {{/capability}}
-node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
+# W1a (ADR-0074 Decision 5, item 2) — a continued step's entry: its basis
+# checked, and passed to the append below, its first write.
+CONTINUE_TRANSITION="verb:$VERB"
+{{> continue-basis}}
+APPEND_OUT="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
   --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" --verb {{verb}} \
 {{#capability dispatch_target}}
   --operation-dir "$OP_DIR" --open-operation verb \
@@ -105,7 +143,24 @@ node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
   --phase-note "Resumed from prior verb. Profile=${PROFILE:-(default)}." \
   --current-phase phase-0-resume \
   --clear-next-step true \
-  --next-action "Run ${VERB} skill" --event resumed || exit $?
+  --next-action "Run ${VERB} skill" --event resumed "$@")" && APPEND_RC=0 || APPEND_RC=$?
+[ -z "$APPEND_OUT" ] || printf '%s\n' "$APPEND_OUT"
+if [ "$APPEND_RC" -ne 0 ]; then
+  CLAIM_OPEN=''
+  RELEASE_OUTCOME=stopped
+  {{> continue-release}}
+  exit "$APPEND_RC"
+fi
+if [ -n "$CLAIM_DIR" ] && ! printf '%s' "$APPEND_OUT" | grep -q -F -e '"basis_checked":true'; then
+  echo "✗ The append did not report that it compared the continued step's basis (basis_checked); type the command yourself." >&2
+  CLAIM_OPEN=''
+  RELEASE_OUTCOME=stopped
+  {{> continue-release}}
+  exit 1
+fi
+# The first write passed the basis: the step holds the claim now, and its own
+# continue block ends it after its last write.
+CLAIM_OPEN=''
 # ADR-0059 Decision 10, item 1 — the append recorded the profile: no block,
 # rerun or continuation reads the directory again (nothing when it is empty).
 RELEASE_PATH="$TEXT_DIR"

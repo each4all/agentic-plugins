@@ -357,6 +357,41 @@ for (const [variant, label] of VARIANTS) describe(`${label} (ADR-0062, bash)`, (
     });
   });
 
+  // W1a — the basis a persona's continued close-done read: the write compares
+  // it under the macro's lock, refuses a macro that moved with nothing
+  // written (exit 11), and reports basis_checked when it matched.
+  both('--no-commit --close-result with the check\'s basis: a moved macro is refused with nothing written, the current one completes', async () => {
+    await withFixture(async ({ dir, done, subtask, child, macroPath }) => {
+      const C = await import(resolve(ORCH_ROOT, 'scripts/lib/continuation-records.mjs'));
+      const S = await import(resolve(ORCH_ROOT, 'scripts/state.mjs'));
+      const rationale = 'answered with evidence only';
+      const detail = C.encodeDocument('next_step_detail', { v: 1, published_digest: 'a'.repeat(64), for: { kind: 'done', verb: null, confidence: 'HIGH' }, session: null, recorded_at: '2026-12-11T00:00:00Z', args: {}, rationale });
+      const text = await readFile(child('archive'), 'utf8');
+      await writeFile(child('archive'), text.replace(/\n---\n/, `\nterminal_marker: true\ncurrent_phase: "close-complete"\nnext_step_kind: "done"\nnext_step_confidence: "HIGH"\nnext_step_detail: ${JSON.stringify(detail)}\n---\n`));
+      const result = join(dir, 'close.json');
+      await writeFile(result, JSON.stringify({ archived_to: child('archive'), close_reason: rationale }));
+      const basis = await S.subtaskBasis({ workflowPath: macroPath, subtaskId: 'A' });
+      deepStrictEqual([basis.subtask.status, basis.terminal], ['in_progress', false]);
+      const before = await readFile(macroPath, 'utf8');
+      const moved = await done({ no_commit: true, close_result: result, expect_revision: basis.revision + 1, expect_digest: basis.digest });
+      strictEqual(moved.status, 11, moved.stderr);
+      strictEqual(await readFile(macroPath, 'utf8'), before, 'nothing was written');
+      const half = await done({ no_commit: true, close_result: result, expect_revision: basis.revision });
+      strictEqual(half.status, 1);
+      match(half.stderr, /go together/);
+      const r = await done({ no_commit: true, close_result: result, expect_revision: basis.revision, expect_digest: basis.digest });
+      strictEqual(r.status, 0, r.stderr);
+      match(r.stdout, /"basis_checked":true/);
+      strictEqual((await subtask('A')).status, 'completed');
+      // A retry after a lost answer finds it already done, and writes nothing.
+      const after = await readFile(macroPath, 'utf8');
+      const again = await done({ no_commit: true, close_result: result, expect_revision: basis.revision, expect_digest: basis.digest });
+      strictEqual(again.status, 0, again.stderr);
+      match(again.stderr, /already completed/);
+      strictEqual(await readFile(macroPath, 'utf8'), after);
+    });
+  });
+
   both('--no-commit with a typed reason records it and does not read the close result', async () => {
     await withFixture(async ({ dir, done, subtask, macroPath }) => {
       const r = await done({ no_commit: true, close_result: join(dir, 'missing.json') }, { reason: '-- typed by the owner' });

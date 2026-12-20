@@ -719,8 +719,9 @@ const INCLUDE_RE = /^( *)\{\{> ([a-z][a-z0-9-]*)\}\}$/;
 
 // The closed set of snippets a template may include (ADR-0059 Decision 10,
 // items 1 and 4): the make and the release of a text or operation directory,
-// and the check of a next step's arguments (ADR-0074 Decision 5, item 2), one
-// source each in persona-pipeline/snippets/. A `-skill` name is the same
+// the check of a next step's arguments (ADR-0074 Decision 5, item 2), and the
+// probe of an installed capability (W1a), one source each in
+// persona-pipeline/snippets/. A `-skill` name is the same
 // source with the command's root variable spelled as a skill's placeholder.
 const SNIPPET_DIR = new URL('../../persona-pipeline/snippets/', import.meta.url);
 export const SNIPPETS = Object.freeze({
@@ -732,6 +733,16 @@ export const SNIPPETS = Object.freeze({
   // before a finalize's first write.
   'next-step-detail': { file: 'next-step-detail.sh', skill: false },
   'next-step-detail-skill': { file: 'next-step-detail.sh', skill: true },
+  // W1a: whether the installed state.mjs names a capability, before a block
+  // passes a flag or runs a subcommand an older release lacks.
+  'capability-probe': { file: 'capability-probe.sh', skill: false },
+  'capability-probe-skill': { file: 'capability-probe.sh', skill: true },
+  // W1a: a continued step's entry (its basis, before the first write) and
+  // the end of its claim (Claude's commands; Codex never continues).
+  'continue-basis': { file: 'continue-basis.sh', skill: false },
+  'continue-basis-skill': { file: 'continue-basis.sh', skill: true },
+  'continue-release': { file: 'continue-release.sh', skill: false },
+  'continue-release-skill': { file: 'continue-release.sh', skill: true },
 });
 
 /** A snippet's text, as an include renders it (no indentation). */

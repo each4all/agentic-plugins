@@ -535,6 +535,9 @@ const READER_SUBCOMMANDS = [
   // ADR-0074 Decision 5, items 1 and 2 — the one continue check: reads the
   // workflow, the claim, the level and the context, and writes nothing.
   'continue-check',
+  // W1a — the step a saved answer leads to: writes its plan into the
+  // continuation directory, and no workflow.
+  'continue-step',
 ];
 
 // What every other script and hook imports from state.mjs: each writer among

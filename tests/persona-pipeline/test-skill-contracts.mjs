@@ -171,7 +171,7 @@ function asSkillBlock(block) {
   // agent fills and the comments that open the block; a command block without
   // them there would be compared from the wrong line.
   let r = 0;
-  while (r < lines.length && (/^[A-Z_][A-Z0-9_]*='<[^'\n]*>'$/.test(lines[r]) || lines[r].startsWith('#'))) r++;
+  while (r < lines.length && (/^[A-Z_][A-Z0-9_]*='<[^'\n]*>'$/.test(lines[r]) || /^[A-Z_][A-Z0-9_]*=''$/.test(lines[r]) || lines[r].startsWith('#'))) r++;
   ok(/^ROOT_OVERRIDE="\$\(printenv '[A-Z_]+' \|\| true\)"$/.test(lines[r] ?? ''), `the block opens with the resolver: ${lines[r]}`);
   ok(lines[r + 1].startsWith('CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-') && lines[r + 2].startsWith('[ -n "$CLAUDE_PLUGIN_ROOT" ] || CLAUDE_PLUGIN_ROOT='), 'the resolver\'s three lines');
   // Every spelling of the root, as a skill's snippet names it (a message's too).

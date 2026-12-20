@@ -1333,11 +1333,73 @@
           ],
           "release": {
             "block": "release",
-            "at": "end"
+            "at": "end",
+            "guard": "if [ -z \"$GOES_ON\" ]; then"
           },
           "paths": {
-            "the advice is printed (session-advice, which reads advice.json), or the state.mjs predates the subcommand": "release",
-            "the input refused, state.mjs unreadable, or TEXT_DIR left unfilled": "keep: the rerun of this block reads advice.json"
+            "the advice is printed (session-advice, or the continuation check that stopped, both reading advice.json), or the state.mjs predates the subcommand": "release",
+            "the next step goes on (W1a): the directory holds its claim's basis.json": "keep: the continued step's Phase 0 reads basis.json, and its own completion block releases the directory as its ENTERED_DIR",
+            "the input refused, state.mjs unreadable, the check failing, or TEXT_DIR left unfilled": "keep: the rerun of this block reads advice.json"
+          }
+        },
+        {
+          "variable": "ENTERED_DIR",
+          "made": "elsewhere",
+          "consumers": [
+            "release"
+          ],
+          "release": {
+            "block": "release",
+            "at": "end",
+            "guard": "if [ -n \"$ENTERED_DIR\" ]; then"
+          },
+          "paths": {
+            "this step was entered as the continued one, and its claim ended done": "release",
+            "the owner typed this step's command (ENTERED_DIR empty)": "keep: no directory",
+            "the input refused, state.mjs unreadable, or the check failing": "keep: the rerun of this block ends the claim again (not held) and releases it"
+          }
+        },
+        {
+          "variable": "CLOSE_DIR",
+          "made": "elsewhere",
+          "consumers": [
+            "release"
+          ],
+          "release": {
+            "block": "release",
+            "at": "end",
+            "guard": "if [ -z \"$DONE_GOES_ON\" ]; then"
+          },
+          "paths": {
+            "a close-done check that stops, or no close (CLOSE_DIR empty)": "release",
+            "the macro's done goes on (W1a)": "keep: /orchestrator:done reads close-result.json there; the owner lists and removes it (tmpdir-list)",
+            "the input refused, state.mjs unreadable, or the check failing": "keep: the rerun of this block reads close-result.json"
+          }
+        }
+      ]
+    },
+    {
+      "templates": [
+        "regions/commit-close.md",
+        "regions/skill-commit-close.md"
+      ],
+      "blocks": {
+        "close": "--mode close \\\\$"
+      },
+      "directories": [
+        {
+          "variable": "CLOSE_DIR",
+          "made": "close",
+          "consumers": [
+            "close"
+          ],
+          "release": {
+            "block": "close",
+            "at": "exit-failed"
+          },
+          "paths": {
+            "the close fails after the make (a basis refused, the driver refusing or failing)": "release: every run makes it afresh, and a failed close left no result to continue from",
+            "the close succeeded": "keep: printed as CLOSE_DIR, § Session advice's block reads close-result.json there and releases it unless the macro's done goes on"
           }
         }
       ]

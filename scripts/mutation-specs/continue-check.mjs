@@ -307,7 +307,9 @@ export const MUTATIONS = [
     why: 'a close_reason the agent wrote, not the rationale the archived file records, is recorded as the reason',
   },
   {
-    id: 'W4', file: OSTATE, tests: [TORCH],
+    // The shared reducer's, since W1a (each persona's check takes the same
+    // keys): the orchestrator's copy, which its check runs.
+    id: 'W4', file: 'plugins/orchestrator/scripts/lib/continue-check.mjs', tests: [TORCH],
     from: "    if (!ADVICE_HINT_KEYS.includes(k)) {",
     to: "    if (false) {",
     why: 'the advice file names the command, a seam or a context reading, which are the check\'s own',

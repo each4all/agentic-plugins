@@ -260,7 +260,15 @@ for (const persona of personasFor('scripts/state.mjs')) {
       const { id } = await settle(wf);
       const before = await readFile(wf, 'utf8');
       deepStrictEqual((await dispose(wf, dir, { resolveLevel: OFF, settledRunId: id })).disposition, 'off');
-      await rejects(dispose(wf, dir, { env: AUTO, settledRunId: id }), /refused under an autopilot run/);
+      // Only a run this persona and host act on refuses (critique of W1a): an
+      // inherited variable a persona without dispatch_target, or Codex,
+      // ignores leaves the command interactive, and the dispose decides.
+      if (P.capabilities.dispatch_target) {
+        await rejects(dispose(wf, dir, { env: AUTO, settledRunId: id }), /refused under an autopilot run/);
+        deepStrictEqual((await dispose(wf, dir, { env: AUTO, host: 'codex', resolveLevel: OFF, settledRunId: id })).disposition, 'off');
+      } else {
+        deepStrictEqual((await dispose(wf, dir, { env: AUTO, resolveLevel: OFF, settledRunId: id })).disposition, 'off');
+      }
       strictEqual(await readFile(wf, 'utf8'), before);
       const out = await dispose(wf, dir, { settledRunId: id, findingsBytes: findings([OPEN('F1', 'CRITICAL'), OPEN('F2', 'MAJOR', { veto: true })]) });
       deepStrictEqual([out.disposition, out.recorded], ['below-cap', P.capabilities.dispatch_target]);
@@ -666,7 +674,7 @@ for (const persona of personasFor('scripts/state.mjs')) {
     const tick = () => new Date(Date.parse('2026-12-08T10:00:00Z') + 1000 * ++s).toISOString().replace(/\.\d{3}Z$/, 'Z');
     // A critique of the document: its scope opened, its review registered,
     // the scope closed with the findings, the review settled.
-    const round = async (list) => {
+    const round = async (list, { closeLevel } = {}) => {
       await resume(wf);
       const opened = await S.openCritiqueScope({ workflowPath: wf, repoRoot: dir, env: {}, host: 'claude', now: tick() });
       strictEqual(opened.recorded, true, JSON.stringify(opened));
@@ -675,8 +683,9 @@ for (const persona of personasFor('scripts/state.mjs')) {
       const settledAt = tick();
       const id = nextId();
       await S.recordPendingEnsemble({ workflowPath: wf, phase: 'critique', ensemble_type: 'review', run_id: id, env: {}, now: new Date(registered) });
-      await S.closeCritiqueScope({ workflowPath: wf, repoRoot: dir, ledgerId: opened.ledger, generation: opened.generation, input: { findings: list }, env: {}, host: 'claude', now: closedAt });
+      const closed = await S.closeCritiqueScope({ workflowPath: wf, repoRoot: dir, ledgerId: opened.ledger, generation: opened.generation, input: { findings: list }, env: {}, host: 'claude', now: closedAt, ...(closeLevel ? { resolveLevel: closeLevel } : {}) });
       await settle(wf, { id, register: false, at: [registered, settledAt] });
+      round.closed = closed;
       return id;
     };
       return { wf, dir, round, tick };
@@ -708,6 +717,38 @@ for (const persona of personasFor('scripts/state.mjs')) {
       if (!P.capabilities.dispatch_target) return;
       const read = await S.readCritiqueOutcome({ workflowPath: wf });
       deepStrictEqual([read.current, read.outcome.source, read.outcome.round, read.outcome.limit], [true, 'ledger', 4, 4]);
+    });
+
+    // W1a — interactively, with continuation on, the close judges the
+    // interactive cap with the round taken as counted (the settle after it
+    // counts it): at the cap it defers each open MAJOR and protects a
+    // CRITICAL, so the dispose after the settle goes on, or sets the gate.
+    it('with continuation on, the close at the interactive cap defers an open MAJOR and keeps a CRITICAL open; below the cap or off it defers none (W1a)', async (t) => {
+      const { wf, dir, round } = await docWorkflow(t);
+      const gap = { id: 'NEW', severity: 'MAJOR', location: 'docs/plan.md:3', text: 'a gap' };
+      await round([gap], { closeLevel: LOCAL });
+      deepStrictEqual([round.closed.at_cap, round.closed.deferred_at_cap], [false, []]);
+      await round([{ id: 'G1-F1', verdict: 'unresolved', location: 'docs/plan.md:3' }], { closeLevel: LOCAL });
+      strictEqual(round.closed.at_cap, false, 'two rounds counted after it: below the cap');
+      const third = await round([{ id: 'G1-F1', verdict: 'unresolved', location: 'docs/plan.md:3' }], { closeLevel: LOCAL });
+      deepStrictEqual([round.closed.at_cap, round.closed.deferred_at_cap], [true, ['G1-F1']], JSON.stringify(round.closed));
+      strictEqual((await dispose(wf, dir, { settledRunId: third })).disposition, 'deferred');
+
+      // Off, the same close at the cap defers nothing: the dispose refuses.
+      const off = await docWorkflow(t);
+      await off.round([gap], { closeLevel: OFF });
+      await off.round([{ id: 'G1-F1', verdict: 'unresolved', location: 'docs/plan.md:3' }], { closeLevel: OFF });
+      const offThird = await off.round([{ id: 'G1-F1', verdict: 'unresolved', location: 'docs/plan.md:3' }], { closeLevel: OFF });
+      strictEqual(off.round.closed.at_cap, false);
+      await rejects(dispose(off.wf, off.dir, { settledRunId: offThird }), /MAJOR finding\(s\) are still open/);
+
+      // A CRITICAL found at the cap is never deferred: the gate.
+      const crit = await docWorkflow(t);
+      await crit.round([], { closeLevel: LOCAL });
+      await crit.round([], { closeLevel: LOCAL });
+      const critThird = await crit.round([{ id: 'NEW', severity: 'CRITICAL', location: 'docs/plan.md:3', text: 'broken' }, gap], { closeLevel: LOCAL });
+      deepStrictEqual([crit.round.closed.at_cap, crit.round.closed.deferred_at_cap.length], [true, 1], JSON.stringify(crit.round.closed));
+      strictEqual((await dispose(crit.wf, crit.dir, { settledRunId: critThird })).disposition, 'gate');
     });
 
     it('a record read from the ledger carries the marks an earlier round\'s findings file left, as the autopilot record does (critique round 2)', async (t) => {

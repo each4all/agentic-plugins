@@ -361,7 +361,13 @@ for (const persona of PERSONAS) {
             strictEqual(JSON.parse(r.stdout).no_changes.path, 'close');
             r = runBlock(shell, dir, b.close);
             strictEqual(r.status, 0, r.stderr);
-            const out = JSON.parse(r.stdout);
+            // W1a: the result, then the directory that keeps it (CLOSE_DIR=),
+            // which § Session advice's block reads and releases.
+            const closeDir = /^CLOSE_DIR=(.+)$/m.exec(r.stdout)?.[1];
+            ok(closeDir, r.stdout);
+            const out = JSON.parse(r.stdout.slice(0, r.stdout.indexOf('CLOSE_DIR=')));
+            deepStrictEqual(JSON.parse(await readFile(join(closeDir, 'close-result.json'), 'utf8')), out);
+            await rm(closeDir, { recursive: true, force: true });
             strictEqual(await exists(wf), false);
             strictEqual((await readWorkflow(out.archived_to)).frontmatter.current_phase, 'close-complete');
           });
@@ -459,6 +465,11 @@ for (const persona of PERSONAS) {
             r = runBlock(shell, dir, close);
             strictEqual(r.status, 0, r.stderr);
             strictEqual(await exists(w2), false);
+            // W1a: the directory that keeps the close's result, which
+            // § Session advice's block would read and release.
+            const closeDir = /^CLOSE_DIR=(.+)$/m.exec(r.stdout)?.[1];
+            ok(closeDir && existsSync(join(closeDir, 'close-result.json')), r.stdout);
+            await rm(closeDir, { recursive: true, force: true });
           });
         });
 

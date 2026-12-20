@@ -1,6 +1,14 @@
 In the block, replace the profile placeholder with the profile the arguments
 name; `AGENTIC_PROFILE` takes its place when it is set.
 
+A step entered as a continued one (a `CONTINUE_DIR` the last step's block
+printed) never bootstraps: its claim and basis are on the workflow the check
+read, which this branch no longer has active (the checkout moved, or the
+workflow was archived since). End its claim first, stopped: `state.mjs
+continue-step --op release --continue-dir <that directory> --repo-root <the
+checkout> --host <this host> --outcome stopped`. Then stop, report that, and
+leave the next command to the owner, who types it with `CONTINUE_DIR` empty.
+
 The request reaches `state.mjs` as a file, never in the block: in shell
 source a quote, `$`, backtick or line break of it would be read as code
 (ADR-0059, amendment of 2026-10-10). Before the block:
