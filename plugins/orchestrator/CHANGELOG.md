@@ -18,6 +18,14 @@
 - `VALID_HOOK_EVENTS` extended with `archived` for the macro auto-archive host_history event and `checkpointed` for macro checkpoints.
 - `tests/orchestrator/test-stop-archive.mjs`, `test-finalize.mjs`, `test-abort.mjs` new test files; `test-state.mjs`, `test-discover-engineer.mjs`, `test-hooks.mjs`, `tests/plugin-shape/test-orchestrator-plugin.mjs` extended.
 
+## [0.52.0](https://github.com/each4all/agentic-plugins/compare/plugin-orchestrator-v0.51.1...plugin-orchestrator-v0.52.0) (2026-12-20)
+
+
+### Features
+
+* **orchestrator:** read a macro subtask basis for a continued done ([04fd5df](https://github.com/each4all/agentic-plugins/commit/04fd5df37e0fc8caf3e651c716d1f80894974013))
+* **orchestrator:** read the start phase record phase_done ([dbca1c8](https://github.com/each4all/agentic-plugins/commit/dbca1c882d928d4bc1683cc02083659767b7b3c9))
+
 ## [0.51.1](https://github.com/each4all/agentic-plugins/compare/plugin-orchestrator-v0.51.0...plugin-orchestrator-v0.51.1) (2026-12-20)
 
 

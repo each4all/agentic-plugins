@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.28.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.27.0...plugin-designer-v0.28.0) (2026-12-20)
+
+
+### Features
+
+* **designer:** continue a verb chain interactively from the session advice ([5748bf3](https://github.com/each4all/agentic-plugins/commit/5748bf32c6d976b337e57f3eab0de4cee192a849))
+* **designer:** read the start phase record phase_done ([7291915](https://github.com/each4all/agentic-plugins/commit/7291915a4bbdebe86bd8f47c3a9421d926f719bc))
+
+
+### Bug Fixes
+
+* **designer:** keep the entry guard free of positional parameters ([0a8da2a](https://github.com/each4all/agentic-plugins/commit/0a8da2ac44e64c95b536e175385ea87f045af043))
+
 ## [0.27.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.26.0...plugin-designer-v0.27.0) (2026-12-20)
 
 
