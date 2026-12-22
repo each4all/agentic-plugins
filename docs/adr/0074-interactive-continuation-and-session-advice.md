@@ -3,10 +3,10 @@
 ## Status
 
 Accepted (2026-12-06), by the owner. Decision 4, items 5 and 6, and every clause of Decisions 2 and 5
-that reads a review binding depend on ADR-0069 Decision 3, which is
-Proposed: they stay Proposed until it is accepted (ADR-0070 Decision 2,
-item 4); before then neither the landing of Decision 5 nor a Phase 7
-commit without the owner's confirmation is enabled (Decision 7, item 3).
+that reads a review binding depended on ADR-0069 Decision 3, accepted on
+2026-12-23, so they are Accepted with it. Until their implementation ships,
+neither the landing of Decision 5 nor a Phase 7 commit without the owner's
+confirmation is enabled (Decision 7, item 3).
 
 ## Context
 
@@ -86,7 +86,7 @@ saw. Phase 7's plan reports `review_binding`; execute refuses a change that
 differs (exit 10, `review-binding-mismatch`) unless the owner accepts it
 with `state.mjs review-binding-accept`
 (`plugins/engineer/scripts/phase7-commit.mjs:3197-3202`; ADR-0069
-Decision 3, Proposed). Exit 10 is not specific to a `different` comparison:
+Decision 3, then Proposed). Exit 10 is not specific to a `different` comparison:
 a repository the environment selects that is not the checkout refuses with
 it too (`reviewAdmission`), and under an autopilot run so does a review
 outcome hold. In S2 (workflow `compose-20261205T152402Z-22becd`), after a

@@ -9,9 +9,9 @@ Accepted (2026-09-29, owner decision). Amended since by
 C136, C127 and C123 (2026-10-13), C120 and C123 (2026-10-14), C176
 (2026-11-09) and C178 (2026-11-10), and by
 [ADR-0072](0072-engineer-gate-rescoping.md) Decisions 1 and 2 (2026-12-04);
-each item an amendment changed carries its dated marker. Two clauses rest on Proposed decisions and say so where
-they stand: D4's review binding (ADR-0069 Decisions 3 and 4) and D5's model
-plan (ADR-0071).
+each item an amendment changed carries its dated marker. One clause rests on a Proposed decision and says so where
+it stands: D5's model plan (ADR-0071). D4's review binding rests on ADR-0069
+Decisions 3 and 4, accepted 2026-12-23.
 
 ## Context
 
@@ -797,7 +797,7 @@ alone; a legacy row pruned from `ensemble_results` is no longer seen. *Amended 2
 
 #### The review binding
 
-*Proposed (ADR-0069 Decisions 3 and 4, which hold the rule):* no look
+ADR-0069 Decisions 3 and 4 hold the rule (Accepted 2026-12-23): no look
 compares a change with its reviews. The main checkout's look never runs
 `review-gate` in a lane's worktree nor touches a lane's index, and every look
 reads the review record as it is: the outcome gate above, and the committed

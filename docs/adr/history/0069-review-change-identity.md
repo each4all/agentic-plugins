@@ -553,3 +553,36 @@ as a conflict (the safe side), and only a local attributes file made by hand
 still applies (K21, with a test whose control shows the attribute makes git's
 merge clean). It also found the split-index assertion covered only the carry;
 the projection has its own now (K20).
+
+## Acceptance 2026-12-23 — Decisions 3 and 4
+
+The owner accepted Decisions 3 and 4 explicitly in the main session, as A2b
+implemented them. Macro `macro-plan-20261206T135803Z-befc3c` (ADR-0074)
+waited on it: V1-rebind-verify and L1a-land-publish build on Decision 3.
+
+The amendment of 2026-11-30 (C184, the integration carry) was not part of the
+acceptance: it stays Proposed, with each clause it adds.
+
+**What changed in the text.** The two status lines and the Status section; the
+Proposed tags of Decision 3 in Decisions 1 and 2 and in the Consequences. Where
+a tag stood beside the wording it replaced, that wording left the ADR:
+
+- Decision 1, item 5: "A2b may keep a long list beside the workflow with its
+  sha256 in the attempt".
+- Decision 2, scoped coverage: the latest review was "the one with the latest
+  `captured_at`, the time its result tree was captured, not when it was
+  registered or settled, since reviews finish out of order. Reviews tied on that
+  time answer together, and their entries for the path must all equal the
+  change's."
+- Decision 2, the reviews it reads: "A2b keeps a long manifest beside the
+  workflow (item 5)".
+
+Decision 2's member rule stays in the ADR as first accepted, under the sentence
+saying that Decision 3 applies in its place. The headings of Decisions 3 and 4
+keep their text, "Proposed" included, as their anchors (ADR-0070 Decision 2,
+items 1 and 4).
+
+**Seen in use by then.** The workflow files on the owner's machine held 22
+committed comparisons: 15 `same`, 3 `no-reviews`, and 4 `different` that the
+owner had accepted. The landed comparison's reading of GitHub's answer stays not
+measured, as Decision 3 § The landing's evidence says.
