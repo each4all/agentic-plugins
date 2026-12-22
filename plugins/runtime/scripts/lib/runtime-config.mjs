@@ -544,11 +544,12 @@ export const INTERACTIVE_CONTINUE_KEYS = Object.freeze([INTERACTIVE_CONTINUE_KEY
 // Ordered lowest to highest: a repository's value counts only when it is lower.
 export const INTERACTIVE_CONTINUE_LEVELS = Object.freeze(['off', 'local', 'land']);
 
-// ROLLOUT (ADR-0074 Decision 7, item 3): the level when neither layer sets
-// one. The ADR's shipped default is `local`, which takes effect with the
-// subtask that wires the lifecycle (W1b); until then an unset level is `off`,
-// so no earlier release activates continuation.
-export const INTERACTIVE_CONTINUE_UNSET_LEVEL = 'off';
+// The level when neither layer sets one: `local`, the ADR's shipped default
+// (ADR-0074 Decision 1, item 2), in effect since the release that wired the
+// start lifecycle (W1b, Decision 7, item 3). `not-yet-enabled`, the reason an
+// unset level had before it, stays in the vocabulary: an earlier runtime
+// prints it, and its readers keep reading it.
+export const INTERACTIVE_CONTINUE_UNSET_LEVEL = 'local';
 
 // ADR-0074 Decision 4, item 3 — the continued-step budget's default, declared
 // here and printed in the level report (`step_budget`) for the persona's and

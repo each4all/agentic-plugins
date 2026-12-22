@@ -425,9 +425,21 @@ interactive_continue_land_grants = "github.com/acme/app, github.com/acme/lib"
   lower-cased, `www.github.com` and `ssh.github.com` read as `github.com`, and
   owner and name match case-insensitively.
 - **Inert under autopilot.** With `AGENTIC_AUTOPILOT` set, the level is `off`.
-- **Rollout.** Unset, the level is `off` (`not-yet-enabled`) until the
-  release that wires the continuation lifecycle makes the ADR's default,
-  `local`, take effect.
+- **The default is `local`.** Unset, the level is `local` (`default`): on
+  Claude, a step a verb proposed at `HIGH`, and the next phase of a start
+  lifecycle whose phase is recorded as completed, run without another
+  question, up to Phase 7, whose confirmation stays yours. Nothing is pushed.
+  On Codex, which has no process a claim could name, each step still stops.
+  On both hosts the level also turns on the interactive critique cap: a
+  workflow's third counted critique refuses to end with an open MAJOR that is
+  not deferred as a known limit, and an open CRITICAL there is a gate for you.
+  Earlier runtime releases read an unset level as `off` (`not-yet-enabled`).
+- **Turning it off.** Put `interactive_continue = "off"` in
+  `~/.agentic-plugins/config.toml`, above any table: it holds for both hosts on
+  that machine, from the next step on, and ends nothing already running. A
+  repository can turn it off for itself in its own file. Do the same before
+  installing an older persona release beside this runtime: the level is the
+  runtime's, not the persona's.
 - **Settings shows, never writes.** `runtime:settings` reports both keys under
   `interactive_continue` (`runtime-settings-1.30`) in both report scopes; it
   plans no write for either. Edit the file yourself. It finds the checkout by
