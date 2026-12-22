@@ -602,8 +602,15 @@ function walkedLiterals(tokens, dirCall) {
   // The block each token stands in: the nearest token before it, and after
   // it, at a lower depth.
   const n = tokens.length;
-  const low = Math.min(0, ...tokens.map((x) => x.d));
-  const high = Math.max(0, ...tokens.map((x) => x.d)) - low;
+  // A loop, never a spread: a large module has more tokens than a call takes
+  // arguments.
+  let low = 0;
+  let high = 0;
+  for (const x of tokens) {
+    if (x.d < low) low = x.d;
+    if (x.d > high) high = x.d;
+  }
+  high -= low;
   const blockStart = new Array(n);
   const blockEnd = new Array(n);
   let near = new Array(high + 2).fill(-1);
