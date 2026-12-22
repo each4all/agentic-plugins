@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.50.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.49.0...plugin-engineer-v0.50.0) (2026-12-22)
+
+
+### Features
+
+* **engineer:** continue the start lifecycle from phase to phase ([4153ba3](https://github.com/each4all/agentic-plugins/commit/4153ba363ec11625bde272f07117a74a422526eb))
+
 ## [0.49.0](https://github.com/each4all/agentic-plugins/compare/plugin-engineer-v0.48.0...plugin-engineer-v0.49.0) (2026-12-20)
 
 
