@@ -87,10 +87,21 @@ follows the same operational sequence inline, in this order, using the same
    branch), then `state.mjs find-active --repo-root <root>`, then
    `state.mjs autopilot-preflight --workflow-path <found> --host codex`
    before any write: it reports a pending owner gate and writes nothing.
-2. **Active-workflow branching.** `workflow_type` `start` → resume:
+2. **Active-workflow branching.** `workflow_type` `start` → resume. First,
+   outside an autopilot run and when the `state.mjs` usage names it,
+   `state.mjs continue-resume --workflow-path <found> --repo-root <root>
+   --host codex`: it ends what an interrupted continuation left, or exits 2
+   when another session holds the lifecycle's step, and then the start stops
+   there. A step held before the resume wrote anything leaves nothing written;
+   one another session took while the resume ended a gone claim keeps what the
+   resume did (its `ended` and `budget` say it): report those. Its `position` and `phase` say where the
+   lifecycle stood (`../_shared/references/phase-boundary.md` § Take a
+   lifecycle up again). Then
    `state.mjs append --workflow-path <found> --host codex --clear-next-step
-   true --event resumed --require-open true` (the last flag only when the
-   `state.mjs` usage names `--require-open`; an older one resumes without it).
+   true --event resumed --require-open true --expect-revision <its revision>
+   --expect-digest <its digest>` (the last two only after a
+   `continue-resume`; `--require-open` only when the `state.mjs` usage names
+   it; an older one resumes without it).
    It refuses, under its own lock and writing nothing, a start whose
    lifecycle has ended and is not yet archived (C109: Phase 7 recorded its
    commit or closed without one or, without a commit surface, the last write
@@ -155,7 +166,13 @@ dirty tree. `.agentic-plugins/state/**` is excluded from the dirty check.
 
 **Inside the lifecycle** (both hosts, ADR-0066 PC2b): Phase 0 runs
 `state.mjs autopilot-preflight` once, before any write, and a resumed start
-workflow clears the next step it carried. Each phase writes the texts of its
+workflow clears the next step it carried, unless that step is the owner's (a
+judgment left to them, or what they chose at a gate). Each phase is entered
+once with §
+Enter a phase of `../_shared/references/phase-boundary.md`, ends with its §
+Complete the phase, and is followed by its § The boundary; on Codex, which
+takes no claim, the boundary changes nothing and the lifecycle goes on as its
+text says (ADR-0074 Decision 5, item 2). Each phase writes the texts of its
 own writes (the phase note, the next action, the settle's summary, an
 owner's decision) into a private text directory of its own, made and marked
 with this block (ADR-0059 Decision 9); note the path it prints. Fill
@@ -319,7 +336,10 @@ pauses, and continues at the next phase once the owner's decision clears it
 (`state.mjs awaiting-owner-clear` with that phase as the next step and its
 action as the next action). Both refuse `refine-cap`: only refine's own
 writer, in the release that adds it, records and clears that gate, in the
-lifecycle's refine phase.
+lifecycle's refine phase. The `critique-cap` gate takes a clear of its own: a
+refine or a critique chosen there is refused without the rounds granted, so
+use the command of `../_shared/references/lifecycle-critique.md` § After the
+phase, item 2.
 <!-- pipeline:end start-command-intro -->
 
 ### Privacy gate (applies to every phase that calls the peer or the web)
@@ -362,8 +382,11 @@ quality tradeoff before proceeding.
 
 Execute each sub-phase's verb skill in-place by reading its SKILL.md "When
 invoked by command" mode and applying its presentation + ensemble protocol
-within this runbook context. Rotate the workflow's `verb` field at each
-sub-phase entry.
+within this runbook context. Each sub-phase is a phase of its own, entered when
+the one before it has completed (`../_shared/references/phase-boundary.md` §
+Enter a phase, which rotates the workflow's `verb`): `phase-1-discover`,
+`phase-1-frame`, `phase-1-decide`. The last completes once the direction is
+approved.
 
 - **1a — Investigate** (`--profile=business-brief`): surface candidate
   business items and gather cited market/regulatory/competitive evidence
@@ -387,21 +410,22 @@ the gate verdict (규제노출 / 안전리스크) when a veto gate is in play.
 
 ### Phase 2 — Compose the planning artifact
 
-Execute `../compose/SKILL.md` with the appropriate profile (`plan` default /
+Enter `phase-2-compose`. Execute `../compose/SKILL.md` with the appropriate profile (`plan` default /
 `canvas` / `validation-plan`) to produce the planning artifact, marking
 every unverified revenue / cost / demand number `[to be validated]`. The
 opposite-host Plan-verify ensemble runs at this boundary (the peer receives
 the genericized draft plan and returns gaps / unit-economics holes /
 sequencing issues — the documented Independence-Rule exception).
 
-**Do not proceed to Phase 3 until the user approves the plan.** If the plan
+**Do not proceed to Phase 3 until the user approves the plan.**
+The phase completes once the plan is approved. If the plan
 reads as a multi-deliverable program, surface it: *"This reads as
 multi-deliverable. `founder:start` is single-pass. Consider the orchestrator
 persona."* The user decides — abort or proceed single-pass.
 
 ### Phase 3 — Critique the artifact
 
-Execute `../critique/SKILL.md` (default review profile) for a
+Enter `phase-3-critique`. Execute `../critique/SKILL.md` (default review profile) for a
 multi-perspective business review of the plan across market-attractiveness,
 unit-economics, willingness-to-pay, competitive-intensity, the regulatory +
 safety gates, execution, and evidence quality. An unmitigated veto gate is
@@ -432,7 +456,7 @@ critique runs as it always has.
 
 ### Phase 4 — Refine to convergence
 
-Execute `../refine/SKILL.md` to address the Phase 3 findings, then re-verify
+Enter `phase-4-refine`. Execute `../refine/SKILL.md` to address the Phase 3 findings, then re-verify
 internal consistency (unit-economics ↔ go-to-market ↔ pricing reconcile; no
 new gate exposure; `[to be validated]` markers intact), each pass re-verified
 by a peer under a fresh `run_id`.
@@ -441,14 +465,15 @@ by a peer under a fresh `run_id`.
 **The refine phase is bounded and recorded (ADR-0073).** Run interactively,
 the refine phase is one refine run: two passes, plus one final pass only the
 owner grants, counted on the workflow so that a resume counts nothing twice.
-Once the phase's own write has made the workflow a refine (where this text
-gives no block for it, the reference's § Enter the refine phase), follow
+Once the phase's entry (`phase-boundary.md` § Enter a phase) has made the
+workflow a refine, follow
 `../_shared/references/bounded-refine.md` from its position block, which prints `MODE=lifecycle`.
 It starts or resumes the run (reading the review ledger's carry when the
 critique phase left a ledger), keeps refine Step 1's confirmation of which
 findings to address, and applies each pass's revisions as one batch the owner
 confirms once, after applying and before its refine-verify, in place of the
-confirmation of each change; a re-critique-only pass has no batch. It settles
+confirmation of each change; a re-critique-only pass has no batch.
+It settles
 every pass, the last included, judges each against the budget and the
 recurring-finding gate, sets the `refine-cap` gate when the run cannot
 complete, and records the run's end (§ Finalize in a lifecycle). No pass
