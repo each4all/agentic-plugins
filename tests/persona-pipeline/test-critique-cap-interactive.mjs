@@ -675,8 +675,9 @@ for (const persona of personasFor('scripts/state.mjs')) {
     let s = 0;
     const tick = () => new Date(Date.parse('2026-12-08T10:00:00Z') + 1000 * ++s).toISOString().replace(/\.\d{3}Z$/, 'Z');
     // A critique of the document: its scope opened, its review registered,
-    // the scope closed with the findings, the review settled.
-    const round = async (list, { closeLevel } = {}) => {
+    // the scope closed with the findings, the review settled. The close takes
+    // its level from the case, never from the machine's runtime and config.
+    const round = async (list, { closeLevel = OFF } = {}) => {
       await resume(wf);
       const opened = await S.openCritiqueScope({ workflowPath: wf, repoRoot: dir, env: {}, host: 'claude', now: tick() });
       strictEqual(opened.recorded, true, JSON.stringify(opened));
@@ -685,7 +686,7 @@ for (const persona of personasFor('scripts/state.mjs')) {
       const settledAt = tick();
       const id = nextId();
       await S.recordPendingEnsemble({ workflowPath: wf, phase: 'critique', ensemble_type: 'review', run_id: id, env: {}, now: new Date(registered) });
-      const closed = await S.closeCritiqueScope({ workflowPath: wf, repoRoot: dir, ledgerId: opened.ledger, generation: opened.generation, input: { findings: list }, env: {}, host: 'claude', now: closedAt, ...(closeLevel ? { resolveLevel: closeLevel } : {}) });
+      const closed = await S.closeCritiqueScope({ workflowPath: wf, repoRoot: dir, ledgerId: opened.ledger, generation: opened.generation, input: { findings: list }, env: {}, host: 'claude', now: closedAt, resolveLevel: closeLevel });
       await settle(wf, { id, register: false, at: [registered, settledAt] });
       round.closed = closed;
       return id;
