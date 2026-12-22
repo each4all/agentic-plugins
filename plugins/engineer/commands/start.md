@@ -342,6 +342,12 @@ resumed or abandoned there before anything else is edited (ADR-0073 Decision
 7, item 3). A `refine-cap` gate stays pending through the resume: only the
 reference's Owner decision step clears it.
 
+The block ends first what an interrupted continuation left, and prints
+`RESUME_POSITION` with the phase: `completed` when that phase had made its
+last write and the next one was not entered, `open` when the lifecycle goes on
+inside it. `core/skills/_shared/references/phase-boundary.md` § Take a
+lifecycle up again says what follows each.
+
 ```bash
 ROOT_OVERRIDE="$(printenv 'AGENTIC_ENGINEER_ROOT' || true)"
 CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
@@ -358,8 +364,10 @@ WF_JSON="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" read --workflow-path "$A
 WF_TYPE="$(printf '%s' "$WF_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{try{process.stdout.write(JSON.parse(s).workflow_type||"verb-chain")}catch{process.stdout.write("verb-chain")}})')"
 # Resuming into the lifecycle clears the next step the last phase recorded, so
 # a phase that stops before its own last write leaves none behind (ADR-0063
-# D6); the position (verb, phase, next action) is kept. Any other workflow is
-# refused, unwritten: the lifecycle never takes a single-verb workflow into
+# D6); the position (verb, phase, next action) is kept, and so is a next step
+# that is the owner's (a judgment left to them, the end they chose at a gate, or
+# the verb they chose at a critique's), which the next phase's entry clears.
+# Any other workflow is refused, unwritten: the lifecycle never takes a single-verb workflow into
 # its phase space (ADR-0020 §Sub-decision 4).
 # C109 — a start whose lifecycle ended (not yet archived) is refused too,
 # under the append's own lock, writing nothing: archive it, then start again;
@@ -371,10 +379,32 @@ set --
 if grep -q -e "'require-open'" "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" 2>/dev/null; then
   set -- --require-open true
 fi
+RESUME_POSITION=''
 if [ "$WF_TYPE" = start ]; then
+  # ADR-0074 Decision 4, item 3 (W1b) — before the resume's own write, which
+  # makes a phase's completion record stale: what an interrupted chain left
+  # is ended, and where the phase stood is read. Exit 2: another session holds
+  # the step, the workflow was written meanwhile, or the claim record cannot be
+  # read, and the resume's own write is not made.
+  # The resume's write below compares the workflow as this left it.
+  # Under an autopilot run the driver decides, and it answers so, reading
+  # nothing; whether AGENTIC_AUTOPILOT names a run in force is its to judge.
+  if grep -q -e "case 'continue-resume'" "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" 2>/dev/null; then
+    LEFT="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" continue-resume \
+      --workflow-path "$ACTIVE" --repo-root "$REPO_ROOT" --host "${AGENTIC_HOST:-claude}")" \
+      || { echo "✗ The lifecycle was not resumed: ${LEFT:-its continuation record cannot be read (the reason is above)}. The resume wrote no phase; a claim it ended or a budget it opened first is named in that answer (ended, budget)." >&2; exit 1; }
+    RESUME_POSITION="$(printf '%s' "$LEFT" | node -e 'let r;try{r=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(1)}process.stdout.write(!r.phase?"":(r.position==="completed"?"completed ":"open ")+r.phase)')" || exit $?
+    LEFT_BASIS="$(printf '%s' "$LEFT" | node -e 'let r;try{r=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(1)}process.stdout.write(r.digest?r.revision+" "+r.digest:"")')" || exit $?
+    [ -z "$LEFT_BASIS" ] || set -- "$@" --expect-revision "${LEFT_BASIS%% *}" --expect-digest "${LEFT_BASIS#* }"
+  elif [ $? -gt 1 ]; then
+    # Status 1 is an older install; anything above it, a search that failed.
+    echo "✗ The lifecycle was not resumed: whether the installed state.mjs has continue-resume could not be read. Nothing was written." >&2
+    exit 1
+  fi
   node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
     --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
     --clear-next-step true --event resumed "$@" || exit $?
+  [ -z "$RESUME_POSITION" ] || printf 'RESUME_POSITION=%s\n' "$RESUME_POSITION"
 else
   echo "✗ The active workflow on this branch is workflow_type=${WF_TYPE}, not start: /${PERSONA}:start does not take a single-verb workflow into its lifecycle." >&2
   echo "  Active workflow: $ACTIVE" >&2
@@ -487,8 +517,11 @@ sensitivity. The full sizing taxonomy lives in
 ## Phase boundaries (Phases 1–6)
 
 <!-- pipeline:begin start-phase-boundary -->
-Each phase boundary writes state via `state.mjs append --verb <verb>
---current-phase <phase> --next-action-file <file> --event updated` and
+Each phase is entered once with § Enter a phase of
+`core/skills/_shared/references/phase-boundary.md`, before it reads,
+dispatches or writes anything, and its last write is § Complete the phase
+there; § The boundary then checks whether the lifecycle goes on to the next
+phase without asking (ADR-0074 Decision 5, item 2). Between the two, the phase
 dispatches
 the per-phase peer ensemble per
 `core/skills/_shared/references/ensemble-protocol.md` (always-max). Every text
@@ -678,7 +711,11 @@ phase (ADR-0066 PC2b):
   --next-action-file <the next phase's action>`, and continue at that phase
   (never for `refine-cap`, which both commands refuse: only refine's own
   writer, in the release that adds it, records it and, in its Owner decision
-  step run in the lifecycle's refine phase, clears it). The
+  step run in the lifecycle's refine phase, clears it). That clear is not
+  `critique-cap`'s: a refine or a critique chosen there is refused without the
+  rounds granted (`--grant-critique-rounds`), so clear that gate with the
+  command of `core/skills/_shared/references/lifecycle-critique.md` § After
+  the phase, item 2. The
   verb's own resolving step (decide's Owner selection, refine's Owner
   decision), run inside the lifecycle, clears the gate and stops instead of
   making the verb's terminal write; resume the lifecycle from it. A
@@ -701,40 +738,15 @@ workflow's `verb` field at each sub-phase entry so SessionStart
 re-injection sees the active cognitive activity (intra-document
 execution, no recursive slash dispatch):
 
-```bash
-ROOT_OVERRIDE="$(printenv 'AGENTIC_ENGINEER_ROOT' || true)"
-CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
-[ -n "$CLAUDE_PLUGIN_ROOT" ] || CLAUDE_PLUGIN_ROOT="$(find ~/.claude/plugins/cache/agentic-plugins/'engineer' -mindepth 1 -maxdepth 1 -type d 2>/dev/null | grep -E '/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$' | sort -V | tail -1)"
-PERSONA='engineer'
-# A fresh shell: the workflow is found again here, never carried from an
-# earlier block.
-REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
-ACTIVE="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
-[ -n "$ACTIVE" ] || { echo "✗ No active ${PERSONA} workflow on this branch; nothing was written." >&2; exit 1; }
-# Sub-phase 1a — Investigate (option generation)
-node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
-  --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
-  --verb investigate \
-  --current-phase phase-1-brainstorm-investigate \
-  --next-action "Generate option candidates and gather supporting evidence" \
-  --event updated || exit $?
+1. **1a Investigate** (option generation): enter `phase-1-brainstorm-investigate`,
+   run it, complete it.
+2. **1b Frame** (5-perspective model): `phase-1-brainstorm-frame`, the same.
+3. **1c Decide** (recommend, then the owner's approval):
+   `phase-1-brainstorm-decide`, completed once the approval below is recorded.
 
-# Sub-phase 1b — Frame (5-perspective model)
-node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
-  --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
-  --verb frame \
-  --current-phase phase-1-brainstorm-frame \
-  --next-action "Frame options across 5 perspectives" \
-  --event updated || exit $?
-
-# Sub-phase 1c — Decide (recommend + user approval)
-node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
-  --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
-  --verb decide \
-  --current-phase phase-1-brainstorm-decide \
-  --next-action "Recommend direction and obtain user approval" \
-  --event updated || exit $?
-```
+Each is a phase of its own, entered with § Enter a phase of
+`core/skills/_shared/references/phase-boundary.md` when the one before it has
+completed, never ahead of it.
 
 Once the decide sub-phase has converged, record its result and ask the owner
 for the direction (ADR-0074 Decision 3, item 2; ADR-0020 §Sub-decision 2 as
@@ -863,56 +875,36 @@ fi
 
 **Do not proceed to Phase 2 until the user approves a direction.**
 
+The answer recorded, complete `phase-1-brainstorm-decide` and run its boundary:
+the check reads the approval record, never the setting alone, and goes on to
+Phase 2. With continuation off, on Codex, and under autopilot, the answer
+just given leads there: enter Phase 2 in this turn, with `CONTINUE_DIR` empty.
+A peer that gave nothing usable, or a conflict, follows `phase-boundary.md` § A
+phase that does not complete. Any other stop is a condition the answer does not
+settle (a run in flight, a gate, another session's claim): show it and end.
+
 ---
 
 ## Phase 2 — Explore codebase (investigate --profile=analysis)
 
-```bash
-ROOT_OVERRIDE="$(printenv 'AGENTIC_ENGINEER_ROOT' || true)"
-CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
-[ -n "$CLAUDE_PLUGIN_ROOT" ] || CLAUDE_PLUGIN_ROOT="$(find ~/.claude/plugins/cache/agentic-plugins/'engineer' -mindepth 1 -maxdepth 1 -type d 2>/dev/null | grep -E '/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$' | sort -V | tail -1)"
-PERSONA='engineer'
-# A fresh shell: the workflow is found again here, never carried from an
-# earlier block.
-REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
-ACTIVE="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
-[ -n "$ACTIVE" ] || { echo "✗ No active ${PERSONA} workflow on this branch; nothing was written." >&2; exit 1; }
-node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
-  --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
-  --verb investigate --profile analysis \
-  --current-phase phase-2-explore \
-  --next-action "Map current codebase state and integration points" \
-  --event updated || exit $?
-```
+Enter `phase-2-explore` (`phase-boundary.md` § Enter a phase): map the current
+codebase state and the integration points. Complete it with its last write, and
+run its boundary.
 
 ---
 
 ## Phase 3 — Plan-verify (compose --profile=plan + critique)
 
-```bash
-ROOT_OVERRIDE="$(printenv 'AGENTIC_ENGINEER_ROOT' || true)"
-CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
-[ -n "$CLAUDE_PLUGIN_ROOT" ] || CLAUDE_PLUGIN_ROOT="$(find ~/.claude/plugins/cache/agentic-plugins/'engineer' -mindepth 1 -maxdepth 1 -type d 2>/dev/null | grep -E '/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$' | sort -V | tail -1)"
-PERSONA='engineer'
-# A fresh shell: the workflow is found again here, never carried from an
-# earlier block.
-REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
-ACTIVE="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
-[ -n "$ACTIVE" ] || { echo "✗ No active ${PERSONA} workflow on this branch; nothing was written." >&2; exit 1; }
-node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
-  --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
-  --verb compose --profile plan \
-  --current-phase phase-3-plan \
-  --next-action "Produce plan artifact" \
-  --event updated || exit $?
+Two phases, each entered with `phase-boundary.md` § Enter a phase when the one
+before it has completed:
 
-node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
-  --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
-  --verb critique \
-  --current-phase phase-3-verify \
-  --next-action "Verify plan completeness and feasibility" \
-  --event updated || exit $?
-```
+1. `phase-3-plan` (compose, profile `plan`): produce the plan, dispatch its
+   plan-verify and settle it with `--phase compose` (the compose verb's own
+   review: it never counts toward the critique cap). Complete the phase, and
+   run its boundary.
+2. `phase-3-verify` (critique): take in the plan-verify's findings, then record
+   the plan and its mark, below. Complete the phase after the mark: its
+   completion reads the plan-verify that `phase-3-plan` settled.
 
 Surface the **multi-deliverable detection prompt** if the plan
 groups into 2+ deliverables (ADR-0020 §Sub-decision 6); user chooses
@@ -1035,77 +1027,33 @@ fi
    `core/skills/_shared/references/direction-approval.md`. A plan that
    groups into 2+ deliverables records no mark (`NONE`).
 
-**Do not proceed to Phase 4 until the user approves the plan.** The mark
-does not lift this stop today; under interactive continuation, once its
-check ships, a `HIGH` mark for the latest plan against the current
-approval, with the plan-verify after it passed or with concerns, lets the
-plan approval pass without another question.
+**Do not proceed to Phase 4 until the user approves the plan, unless the
+boundary goes on.** With continuation on, the boundary after `phase-3-verify`
+goes on without another question when the direction approval, a plan-verify
+after it that passed or had concerns, and a `HIGH` mark for the latest plan
+against that approval all hold (ADR-0074 Decision 3, item 2); where it stops,
+and with continuation off, ask.
 
 ---
 
 ## Phase 4 — Implement (compose --profile=code)
 
-```bash
-ROOT_OVERRIDE="$(printenv 'AGENTIC_ENGINEER_ROOT' || true)"
-CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
-[ -n "$CLAUDE_PLUGIN_ROOT" ] || CLAUDE_PLUGIN_ROOT="$(find ~/.claude/plugins/cache/agentic-plugins/'engineer' -mindepth 1 -maxdepth 1 -type d 2>/dev/null | grep -E '/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$' | sort -V | tail -1)"
-PERSONA='engineer'
-# A fresh shell: the workflow is found again here, never carried from an
-# earlier block.
-REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
-ACTIVE="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
-[ -n "$ACTIVE" ] || { echo "✗ No active ${PERSONA} workflow on this branch; nothing was written." >&2; exit 1; }
-node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
-  --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
-  --verb compose --profile code \
-  --current-phase phase-4-implement \
-  --next-action "RED-GREEN-REFACTOR loop per planned task" \
-  --event updated || exit $?
-```
+Enter `phase-4-implement` (`phase-boundary.md` § Enter a phase) and run the
+RED-GREEN-REFACTOR loop per planned task. Its ensemble is the Review point type
+(`review`): the plan was verified in Phase 3, and a `plan-verify` does not
+complete this phase. The confirmation between tasks passes
+only when the phase was entered with a `CONTINUE_DIR`. The phase settles its
+own review attempt, then completes and runs its boundary.
 
 ---
 
 ## Phase 5 — Review (critique --profile=parallel-review)
 
-```bash
-ROOT_OVERRIDE="$(printenv 'AGENTIC_ENGINEER_ROOT' || true)"
-CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
-[ -n "$CLAUDE_PLUGIN_ROOT" ] || CLAUDE_PLUGIN_ROOT="$(find ~/.claude/plugins/cache/agentic-plugins/'engineer' -mindepth 1 -maxdepth 1 -type d 2>/dev/null | grep -E '/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$' | sort -V | tail -1)"
-PERSONA='engineer'
-# A fresh shell: the workflow is found again here, never carried from an
-# earlier block.
-REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
-ACTIVE="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
-[ -n "$ACTIVE" ] || { echo "✗ No active ${PERSONA} workflow on this branch; nothing was written." >&2; exit 1; }
-# ADR-0073 Decision 6 (amendment of 2026-12-20) — one critique-run marker per
-# critique: the entry is written only where the lifecycle critique's stage
-# takes one (enter, or closed for a critique the owner asked for again), and
-# where nothing here applies (a workflow that is no lifecycle, an autopilot
-# run). A critique of this phase in progress goes on in the lifecycle critique
-# reference; a stage that takes no entry, or a stage that cannot be read,
-# stops the block. A state.mjs without the read writes as before.
-if grep -q -e "'lifecycle-critique-status'" "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" 2>/dev/null; then
-  CRITIQUE_STATUS="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" lifecycle-critique-status \
-    --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}")" || exit $?
-  CRITIQUE_STAGE="$(printf '%s' "$CRITIQUE_STATUS" | node -e 'let s;try{s=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(1)}process.stdout.write(String(s.stage))')" \
-    || { echo "✗ The lifecycle's critique stage cannot be read; nothing was written." >&2; exit 1; }
-  case "$CRITIQUE_STAGE" in
-    enter|closed|not-lifecycle|autopilot) ;;
-    scope|review|reconcile)
-      echo "→ The critique of this phase is in progress (stage $CRITIQUE_STAGE): nothing was written. Go on from the position block of core/skills/_shared/references/lifecycle-critique.md." >&2
-      exit 0 ;;
-    *)
-      echo "✗ The critique phase takes no entry at stage $CRITIQUE_STAGE (the position block of core/skills/_shared/references/lifecycle-critique.md says what comes next); nothing was written." >&2
-      exit 1 ;;
-  esac
-fi
-node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
-  --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
-  --verb critique --profile parallel-review \
-  --current-phase phase-5-review \
-  --next-action "Multi-perspective code review + Codex working-tree review" \
-  --event updated || exit $?
-```
+Enter `phase-5-review` (`phase-boundary.md` § Enter a phase; its block notes
+the critique run's one marker, and refuses while a critique of the phase is in
+progress). Once the critique is finished, complete the phase and run its
+boundary with `TO_PHASE` `phase-6-resolve`, or `end` when no finding is left
+for refine to carry.
 
 <!-- pipeline:begin start-critique-phase -->
 **The critique phase is recorded in the review ledger (ADR-0073 Decision 6).**
@@ -1136,36 +1084,25 @@ before, and settles at this phase's boundary.
 
 ## Phase 6 — Resolve (refine)
 
-```bash
-ROOT_OVERRIDE="$(printenv 'AGENTIC_ENGINEER_ROOT' || true)"
-CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
-[ -n "$CLAUDE_PLUGIN_ROOT" ] || CLAUDE_PLUGIN_ROOT="$(find ~/.claude/plugins/cache/agentic-plugins/'engineer' -mindepth 1 -maxdepth 1 -type d 2>/dev/null | grep -E '/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$' | sort -V | tail -1)"
-PERSONA='engineer'
-# A fresh shell: the workflow is found again here, never carried from an
-# earlier block.
-REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
-ACTIVE="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
-[ -n "$ACTIVE" ] || { echo "✗ No active ${PERSONA} workflow on this branch; nothing was written." >&2; exit 1; }
-node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
-  --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
-  --verb refine \
-  --current-phase phase-6-resolve \
-  --next-action "Address findings; converge or escalate same-finding recurrence" \
-  --event updated || exit $?
-```
+Enter `phase-6-resolve` (`phase-boundary.md` § Enter a phase). Once its refine
+run has completed and its note is written, complete the phase and run its
+boundary, which stops at the commit: Phase 7's confirmation is the owner's.
 
 <!-- pipeline:begin start-refine-phase -->
 **The refine phase is bounded and recorded (ADR-0073).** Run interactively,
 the refine phase is one refine run: two passes, plus one final pass only the
 owner grants, counted on the workflow so that a resume counts nothing twice.
-Once the phase's own write has made the workflow a refine (where this text
-gives no block for it, the reference's § Enter the refine phase), follow
+Once the phase's entry (`phase-boundary.md` § Enter a phase) has made the
+workflow a refine, follow
 `${CLAUDE_PLUGIN_ROOT}/core/skills/_shared/references/bounded-refine.md` from its position block, which prints `MODE=lifecycle`.
 It starts or resumes the run (reading the review ledger's carry when the
 critique phase left a ledger), keeps refine Step 1's confirmation of which
 findings to address, and applies each pass's revisions as one batch the owner
 confirms once, after applying and before its refine-verify, in place of the
-confirmation of each change; a re-critique-only pass has no batch. It settles
+confirmation of each change; a re-critique-only pass has no batch.
+Entered by the continuation check, the phase passes both without a question
+(`phase-boundary.md` § What a continued phase passes).
+It settles
 every pass, the last included, judges each against the budget and the
 recurring-finding gate, sets the `refine-cap` gate when the run cannot
 complete, and records the run's end (§ Finalize in a lifecycle). No pass

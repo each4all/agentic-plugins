@@ -50,10 +50,21 @@ follows the same operational sequence inline, in this order, using the same
    branch), then `state.mjs find-active --repo-root <root>`, then
    `state.mjs autopilot-preflight --workflow-path <found> --host codex`
    before any write: it reports a pending owner gate and writes nothing.
-2. **Active-workflow branching.** `workflow_type` `start` → resume:
+2. **Active-workflow branching.** `workflow_type` `start` → resume. First,
+   outside an autopilot run and when the `state.mjs` usage names it,
+   `state.mjs continue-resume --workflow-path <found> --repo-root <root>
+   --host codex`: it ends what an interrupted continuation left, or exits 2
+   when another session holds the lifecycle's step, and then the start stops
+   there. A step held before the resume wrote anything leaves nothing written;
+   one another session took while the resume ended a gone claim keeps what the
+   resume did (its `ended` and `budget` say it): report those. Its `position` and `phase` say where the
+   lifecycle stood (`../_shared/references/phase-boundary.md` § Take a
+   lifecycle up again). Then
    `state.mjs append --workflow-path <found> --host codex --clear-next-step
-   true --event resumed --require-open true` (the last flag only when the
-   `state.mjs` usage names `--require-open`; an older one resumes without it).
+   true --event resumed --require-open true --expect-revision <its revision>
+   --expect-digest <its digest>` (the last two only after a
+   `continue-resume`; `--require-open` only when the `state.mjs` usage names
+   it; an older one resumes without it).
    It refuses, under its own lock and writing nothing, a start whose
    lifecycle has ended and is not yet archived (C109: Phase 7 recorded its
    commit or closed without one or, without a commit surface, the last write
@@ -155,7 +166,13 @@ matches what execute commits).
 
 **Inside the lifecycle** (both hosts, ADR-0066 PC2b): Phase 0 runs
 `state.mjs autopilot-preflight` once, before any write, and a resumed start
-workflow clears the next step it carried. Each phase writes the texts of its
+workflow clears the next step it carried, unless that step is the owner's (a
+judgment left to them, or what they chose at a gate). Each phase is entered
+once with §
+Enter a phase of `../_shared/references/phase-boundary.md`, ends with its §
+Complete the phase, and is followed by its § The boundary; on Codex, which
+takes no claim, the boundary changes nothing and the lifecycle goes on as its
+text says (ADR-0074 Decision 5, item 2). Each phase writes the texts of its
 own writes (the phase note, the next action, the settle's summary, an
 owner's decision) into a private text directory of its own, made and marked
 with this block (ADR-0059 Decision 9); note the path it prints. Fill
@@ -319,7 +336,10 @@ pauses, and continues at the next phase once the owner's decision clears it
 (`state.mjs awaiting-owner-clear` with that phase as the next step and its
 action as the next action). Both refuse `refine-cap`: only refine's own
 writer, in the release that adds it, records and clears that gate, in the
-lifecycle's refine phase.
+lifecycle's refine phase. The `critique-cap` gate takes a clear of its own: a
+refine or a critique chosen there is refused without the rounds granted, so
+use the command of `../_shared/references/lifecycle-critique.md` § After the
+phase, item 2.
 <!-- pipeline:end start-command-intro -->
 
 State writes at each phase boundary (`state.mjs append --verb …`)
@@ -407,9 +427,11 @@ presentation + ensemble protocol within this runbook context.
   `core/skills/decide/SKILL.md` to converge on a single direction and
   surface it to the user for approval.
 
-Rotate the workflow's `verb` field at each sub-phase entry so
-SessionStart re-injection and audit tooling see the active cognitive
-activity. The opposite-host `brainstorm` ensemble dispatch follows
+Each sub-phase is a phase of its own, entered when the one before it has
+completed (`../_shared/references/phase-boundary.md` § Enter a phase, which
+rotates the workflow's `verb`, so SessionStart re-injection and audit tooling
+see the active cognitive activity): `phase-1-brainstorm-investigate`,
+`phase-1-brainstorm-frame`, `phase-1-brainstorm-decide`. The opposite-host `brainstorm` ensemble dispatch follows
 the always-max policy (ADR-0020 §Sub-decision 3) — never ask whether
 to invoke the peer; the verb skills' own ensemble protocol handles
 launch-and-collect automatically.
@@ -429,12 +451,14 @@ the note and the answer written with the file tool (ADR-0059): `append --phase-l
 one answer, recorded the same way. Founder's and designer's direction
 approvals are unchanged.
 
-**Do not proceed to Phase 2 until the user approves a direction.**
+**Do not proceed to Phase 2 until the user approves a direction.** The answer
+recorded, complete `phase-1-brainstorm-decide` and run its boundary; with
+continuation off and on Codex the answer itself leads to Phase 2.
 
 ### Phase 2 — Explore codebase (investigate --profile=analysis)
 
-Map the current codebase state and integration points affected by the
-chosen direction. Execute `core/skills/investigate/SKILL.md` command-
+Enter `phase-2-explore`. Map the current codebase state and integration points
+affected by the chosen direction. Execute `core/skills/investigate/SKILL.md` command-
 invoked semantics with `--profile=analysis`. The opposite-host
 `explore` ensemble runs in parallel per ADR-0020 §Sub-decision 3
 (Independence Rule honored — local + peer build independent maps
@@ -442,9 +466,11 @@ before synthesis).
 
 ### Phase 3 — Plan-verify (compose --profile=plan + critique)
 
-Execute `core/skills/compose/SKILL.md` with `--profile=plan` to produce
-the plan artifact, then `core/skills/critique/SKILL.md` to verify
-completeness and feasibility.
+Two phases. In `phase-3-plan`, execute `core/skills/compose/SKILL.md` with
+`--profile=plan` to produce the plan artifact, and dispatch and settle its
+plan-verify (`--phase compose`). In `phase-3-verify`, execute
+`core/skills/critique/SKILL.md` to verify completeness and feasibility on what
+the plan-verify returned; it completes after the plan's mark below.
 
 The opposite-host `plan-verify` ensemble runs at this phase boundary;
 this is the documented **Independence Rule exception** (ADR-0020
@@ -469,13 +495,20 @@ command's Phase 3 blocks; `../_shared/references/direction-approval.md`;
 on Codex, the same calls inline through those blocks, as in Phase 1:
 `append --phase-label 'Phase 3: Plan (synthesized)' --phase-note-file`,
 `direction-context` into a fresh `context.json`, then `direction-mark --confidence HIGH|MEDIUM|NONE
---context-file`). The mark does not lift the plan approval today.
+--context-file`).
 
-**Do not proceed to Phase 4 until the user approves the plan.**
+**Do not proceed to Phase 4 until the user approves the plan, unless the
+boundary goes on.** With continuation on, on Claude, the boundary after
+`phase-3-verify` goes on without another question when the direction approval,
+a plan-verify after it that passed or had concerns, and a `HIGH` mark for the
+latest plan against that approval all hold (ADR-0074 Decision 3, item 2); where
+it stops, with continuation off and on Codex, ask.
 
 ### Phase 4 — Implement (compose --profile=code)
 
-Execute `core/skills/compose/SKILL.md` with `--profile=code`. RED-GREEN-
+Enter `phase-4-implement`. Its ensemble is the Review point type (`review`): the
+plan was verified in Phase 3, and a `plan-verify` does not complete it. Execute `core/skills/compose/SKILL.md` with
+`--profile=code`. RED-GREEN-
 REFACTOR per planned task — write a failing test first, implement
 minimally to pass, then clean up while keeping tests green. In
 projects without a test framework, skip the cycle, implement
@@ -490,8 +523,8 @@ resuming.
 
 ### Phase 5 — Review (critique --profile=parallel-review)
 
-Execute `core/skills/critique/SKILL.md` with `--profile=parallel-review`
-for multi-perspective code review across the diff. The opposite-host
+Enter `phase-5-review`. Execute `core/skills/critique/SKILL.md` with
+`--profile=parallel-review` for multi-perspective code review across the diff. The opposite-host
 `review --scope working-tree` ensemble runs in parallel per ADR-0020
 §Sub-decision 3 — the two reviews catch complementary findings
 (per-file correctness vs runbook system patterns) per the doctrine
@@ -524,21 +557,25 @@ before, and settles at this phase's boundary.
 
 ### Phase 6 — Resolve (refine)
 
-Execute `core/skills/refine/SKILL.md` to address Phase 5 findings,
+Enter `phase-6-resolve`. Execute `core/skills/refine/SKILL.md` to address
+Phase 5 findings,
 each pass re-reviewed by a peer refine-verify under a fresh `run_id`.
 
 <!-- pipeline:begin start-refine-phase -->
 **The refine phase is bounded and recorded (ADR-0073).** Run interactively,
 the refine phase is one refine run: two passes, plus one final pass only the
 owner grants, counted on the workflow so that a resume counts nothing twice.
-Once the phase's own write has made the workflow a refine (where this text
-gives no block for it, the reference's § Enter the refine phase), follow
+Once the phase's entry (`phase-boundary.md` § Enter a phase) has made the
+workflow a refine, follow
 `../_shared/references/bounded-refine.md` from its position block, which prints `MODE=lifecycle`.
 It starts or resumes the run (reading the review ledger's carry when the
 critique phase left a ledger), keeps refine Step 1's confirmation of which
 findings to address, and applies each pass's revisions as one batch the owner
 confirms once, after applying and before its refine-verify, in place of the
-confirmation of each change; a re-critique-only pass has no batch. It settles
+confirmation of each change; a re-critique-only pass has no batch.
+Entered by the continuation check, the phase passes both without a question
+(`phase-boundary.md` § What a continued phase passes).
+It settles
 every pass, the last included, judges each against the budget and the
 recurring-finding gate, sets the `refine-cap` gate when the run cannot
 complete, and records the run's end (§ Finalize in a lifecycle). No pass
@@ -703,7 +740,8 @@ waits. Full contract: `core/skills/_shared/references/session-handoff.md`
 - Skipping the Phase 1 brainstorm composite or the Phase 3 user-
   approval gate. The composite + approval is what distinguishes
   `start` from a bare `compose --profile=plan`; auto-proceeding past
-  either gate is a protocol violation.
+  either gate is a protocol violation, except where the boundary's own
+  check passes the plan approval (ADR-0074 Decision 3, item 2).
 - Silent multi-deliverable splitting. When Phase 3 surfaces the
   Multi-deliverable Detection Prompt, the user — not the runbook —
   decides whether to abort and restart with `/orchestrator:plan`.

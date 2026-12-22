@@ -211,17 +211,21 @@ printf '%s\n' "$MADE_DIR"
 
 Write `advice.json` there, then run this block with `--host` set to the
 host you run on (`claude` or `codex`), `BOUNDARY` set to `verb` at a verb's
-end (after its finalize, and after a plan's within-direction mark),
+end (after its finalize, and after a plan's within-direction mark), to
+`start-phase` once a phase of a `/engineer:start` lifecycle has recorded its
+completion (`phase-boundary.md`; with `TO_PHASE` where the phase leads to more
+than one),
 to `close-done` after a close without a commit (with `CLOSE_DIR` set to
 the directory the close printed as `CLOSE_DIR=`, which holds its result),
-and empty at any other stop, and `ENTERED_DIR` set to the `CONTINUE_DIR` this
+to `interrupted` when the owner cuts a lifecycle phase short (its claim then ends
+stopped), and empty at any other stop, and `ENTERED_DIR` set to the `CONTINUE_DIR` this
 step was entered with (empty when the owner typed its command). A question the
 step asks before its last write (a plan's confirmation, the commit plan's
 choice between commit and close) is no stop: do not run the block there, as it
 would end the claim the step's own write still needs; run it once the step
 ends.
 
-At a verb's end, with a `state.mjs` that takes it, the block runs the
+At a verb's end and at a lifecycle phase's, with a `state.mjs` that takes it, the block runs the
 continuation check (ADR-0074 Decisions 4 and 5): it first ends the claim of
 the step it was entered with (`done`), then checks whether the next step goes
 on. At a stop it prints the field's two lines, as below, after the reason
@@ -231,7 +235,8 @@ the chain stopped, and releases the directory. When the next step goes on
 the step's claim and written the basis its first write compares, and keeps
 the directory: invoke that command now, in this turn, with its arguments
 from `args.json` in that directory, and set its Phase 0's `CONTINUE_DIR` to
-the path.
+the path. A lifecycle phase (`continue: phase:<id>`) has no command: enter it
+now with `phase-boundary.md` § Enter a phase and that `CONTINUE_DIR`.
 After a close it prints the macro's done, with the macro's basis in the
 command, and no `CONTINUE_DIR`: invoke it as printed; the close's directory
 is kept for it (it reads the result there), and released otherwise.
@@ -244,7 +249,8 @@ says so, and the proposal fills the field by the rules above.
 
 ```bash
 TEXT_DIR='<the directory holding advice.json>'
-BOUNDARY='<verb at a verb end; close-done after a close without a commit; empty at any other stop>'
+BOUNDARY='<verb at a verb end; start-phase after a lifecycle phase recorded its completion; close-done after a close without a commit; interrupted when the owner cuts a lifecycle phase short; empty at any other stop>'
+TO_PHASE='<with start-phase, the phase id chosen where the phase leads to more than one, or end; empty otherwise>'
 CLOSE_DIR='<the directory a close printed as CLOSE_DIR=; empty otherwise>'
 ENTERED_DIR='<the CONTINUE_DIR this step was entered with; empty when the owner typed its command>'
 CONTINUE_HOST='<claude|codex>'
@@ -252,10 +258,14 @@ case "$TEXT_DIR" in
   ''|'<'*) echo "✗ TEXT_DIR is empty or not filled in; nothing was computed." >&2; exit 1 ;;
 esac
 case "$BOUNDARY" in
-  ''|verb) ;;
+  ''|verb|start-phase|interrupted) ;;
   close-done) [ -n "$CLOSE_DIR" ] || { echo "✗ BOUNDARY is close-done, but CLOSE_DIR is empty; nothing was computed." >&2; exit 1; } ;;
-  *) echo "✗ BOUNDARY is not verb, close-done or empty; nothing was computed." >&2; exit 1 ;;
+  *) echo "✗ BOUNDARY is not verb, start-phase, close-done, interrupted or empty; nothing was computed." >&2; exit 1 ;;
 esac
+case "$TO_PHASE" in
+  *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) echo "✗ TO_PHASE is not a phase id, end or empty; nothing was computed." >&2; exit 1 ;;
+esac
+[ -z "$TO_PHASE" ] || [ "$BOUNDARY" = start-phase ] || { echo "✗ TO_PHASE goes with BOUNDARY start-phase only; nothing was computed." >&2; exit 1; }
 case "$CONTINUE_HOST" in
   claude|codex) ;;
   *) echo "✗ CONTINUE_HOST is not claude or codex; nothing was computed." >&2; exit 1 ;;
@@ -273,6 +283,8 @@ REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
 if [ -n "$ENTERED_DIR" ]; then
   CLAIM_DIR="$ENTERED_DIR"
   RELEASE_OUTCOME=done
+  # An interrupted phase made no last write: its claim ends stopped.
+  [ "$BOUNDARY" != interrupted ] || RELEASE_OUTCOME=stopped
   # W1a (ADR-0074 Decision 4, item 3): end the claim of the continued step
   # whose directory CLAIM_DIR names (its basis.json), RELEASE_OUTCOME done
   # after the step's last write, stopped on a failure after the take. Cleanup
@@ -288,6 +300,7 @@ if [ -n "$ENTERED_DIR" ]; then
     fi
   fi
 fi
+[ "$BOUNDARY" != interrupted ] || BOUNDARY=''
 # grep exits 0 on a match, 1 on none, and 2 when it cannot read the file.
 grep -q -e "'continue-step'" "<plugin-root>/scripts/state.mjs" 2>/dev/null && CONT_RC=0 || CONT_RC=$?
 GOES_ON=''
@@ -301,6 +314,7 @@ if [ -n "$BOUNDARY" ] && [ "$CONT_RC" -eq 0 ]; then
   else
     ACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
     [ -z "$ACTIVE" ] || set -- --workflow-path "$ACTIVE"
+    [ -z "$ACTIVE" ] || [ -z "$TO_PHASE" ] || set -- "$@" --to "$TO_PHASE"
   fi
 fi
 if [ "$#" -gt 0 ]; then
