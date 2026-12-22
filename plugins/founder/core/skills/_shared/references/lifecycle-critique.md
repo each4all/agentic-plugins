@@ -66,7 +66,7 @@ Take the row of the stage printed:
 | `scope` | The entry is noted; the ledger holds no generation of this critique (none yet, one abandoned, or none at all) | § Where the draft is, then § Review scope; with `recorded: false` there, the review, then § Finish the phase |
 | `review` | This critique's generation is open | The review, if it was cut short; § Close the critique, then § Finish the phase |
 | `reconcile` | This critique's generation is closed | § Finish the phase, with the ledger and generation printed here (it reconciles, settles and writes the note) |
-| `closed` | The phase's note follows the critique's marker, and nothing has moved the lifecycle on since | § After the phase. Enter again only when the owner's decision asks for the critique again, or the refine phase cannot start for want of a completed critique (§ After the phase): that is a new critique. With `DECIDED=yes` an owner's gate was resolved after the note: its `### Owner gate resolved` note says what the owner chose (a resume clears the next step it recorded), and when that is the critique again, enter |
+| `closed` | The phase's note follows the critique's marker, and nothing has moved the lifecycle on since | § After the phase. Enter again only when the owner's decision asks for the critique again, or the refine phase cannot start for want of a completed critique (§ After the phase): that is a new critique. With `DECIDED=yes` an owner's gate was resolved after the note: its `### Owner gate resolved` note says what the owner chose (a resume keeps the next step it recorded), and when that is the critique again, enter |
 | `other-critique` | A critique at a phase that does not feed the refine phase (the engineer's Phase 3 plan-verify) | Nothing here: that phase's own text; never enter from it |
 | `owner-gate` | An owner gate is pending | Answer it first, as the lifecycle's text says; then run this block again |
 | `refine-hold` | A refine run left a follow-up hold the owner has not taken | The owner leaves it first (`refine-hold --to …`, the refine phase's text); then run this block again |
@@ -135,9 +135,11 @@ the phase the position printed (`phase-5-review` in an engineer lifecycle,
 `phase-3-critique` in a designer's or founder's, keeping the engineer's
 `parallel-review` profile in the workflow's metadata), and notes the critique
 run's marker. The block refuses unless the stage is `enter` or `closed`, so a
-critique in progress is never entered twice. In an engineer lifecycle on
-Claude the start command's Phase 5 block makes the same write and makes the
-same check; elsewhere make it here.
+critique in progress is never entered twice. The entry block of
+`phase-boundary.md` makes the same write and the same check, and a lifecycle
+that reaches the phase in its order enters it there, a continued one always;
+make it here when the critique comes back to be entered anew (§ After the
+phase, a hold or an owner's decision left to it).
 
 ```bash
 HOST='<claude or codex, the host you run on>'
@@ -438,7 +440,12 @@ Make a text directory (§ A text directory, whose block runs `state.mjs tmpdir-m
 its reason and the generation, or `recorded: false` and why), and the close's
 `### Left open`, `### Known limits (deferred)` and `### Known limits reopened`
 lists where they have entries. With no peer run, also write `subject.json`
-(`{"shown": [...], "covered": [...]}`, what the local reviewers read).
+(`{"shown": [...], "covered": [...]}`, what the local reviewers read). For a
+critique `critique-scope` did not record, also write `critique-findings.json`,
+every finding still open in the shape the critique command's finalize takes
+(`/founder:critique`): the interactive critique cap is judged on it. From the
+cap on, an open MAJOR is deferred there with its one-line `limit`, and in the
+ledger's close for a document (ADR-0074 Decision 4, item 1).
 
 - `DISPATCH_DIR`: the directory the phase's dispatch ran with; empty when no
   run launched; the run's own ledger directory when that directory is gone.
@@ -604,6 +611,34 @@ fi
     printf '%s' "$SETTLED" | node -e 'let r;try{r=JSON.parse(require("fs").readFileSync(0,"utf8").trim().split("\n").at(-1))}catch{process.exit(1)}process.exit(typeof r.attempt_id==="string"&&r.attempt_id!==""&&typeof r.outcome==="string"&&r.outcome!==""?0:1)' \
       || { echo "✗ The settle recorded no review attempt, or no outcome for it, for this critique (its warning, if any, is above): fix what it names and run this block again. The note is not written." >&2; exit 1; }
   fi
+  # ADR-0074 Decision 4, item 1 — interactively, ADR-0072 Decision 2 at the
+  # interactive critique cap, as the critique command's finalize applies it:
+  # the attempt just settled is judged once, on the ledger generation this
+  # critique closed or, with none, on critique-findings.json. off, below-cap
+  # and deferred go on; gate set critique-cap, which the lifecycle ends on
+  # after the note; a refusal stops before the note. An older state.mjs has
+  # no such judgment, and a conflict ends on its own gate.
+  CAP_GATE=''
+  if [ "$VERDICT" != conflict ] && grep -q -e "'attempt-type' in flags" "<plugin-root>/scripts/state.mjs" 2>/dev/null; then
+    DISPOSE_FINDINGS=''
+    if [ -z "$GENERATION" ] && [ -f "$TEXT_DIR/critique-findings.json" ]; then
+      DISPOSE_FINDINGS="$TEXT_DIR/critique-findings.json"
+    fi
+    if [ -n "$PEER_RUN_ID" ]; then
+      set -- --settled-run-id "$PEER_RUN_ID"
+    else
+      set -- --attempt-key "$ACTIVE.lifecycle-critique.$ENTRIES" --attempt-type review
+    fi
+    DISPOSED="$(node "<plugin-root>/scripts/state.mjs" critique-cap-dispose \
+      --workflow-path "$ACTIVE" --host "$HOST" --repo-root "$REPO_ROOT" \
+      --findings-file "$DISPOSE_FINDINGS" "$@")" \
+      || { echo "✗ The settle is recorded, but the interactive critique cap refused this round, for the reason above; the note is not written. At the cap every open MAJOR is deferred as a known limit: in the ledger's close for a document, else in critique-findings.json (state deferred, with its limit) and under ### Known limits (deferred) in note.md. Then run this block again from the same directory." >&2; exit 1; }
+    # "gate" for a critique-cap gate that stands, "resolved" for one the owner
+    # has answered since (this block run again after an interruption), "on" to
+    # go on.
+    CAP_GATE="$(node -e 'let r;try{r=JSON.parse(process.argv[1])}catch{process.exit(1)}if(!r||!/^(off|below-cap|deferred|gate|conflict)$/.test(r.disposition))process.exit(1);process.stdout.write(r.disposition!=="gate"?"on":r.resolved===true?"resolved":"gate")' "$DISPOSED")" \
+      || { echo "✗ critique-cap-dispose printed no disposition it names; the note is not written. Run this block again from the same directory." >&2; exit 1; }
+  fi
   # A run of this phase still pending (a review begun again whose earlier run
   # was never settled) is settled first: the note never leaves one behind.
   PENDING="$(node "<plugin-root>/scripts/state.mjs" read --workflow-path "$ACTIVE" | node -e 'let w;try{w=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(1)}const f=w.frontmatter??w;process.stdout.write((f.pending_ensemble??[]).filter((e)=>e&&e.phase==="critique").map((e)=>String(e.run_id)).join(" "))')" \
@@ -616,11 +651,22 @@ fi
     conflict) NEXT_ACTION='The critique ended in conflict: its peer-conflict gate comes before the refine phase' ;;
     *) NEXT_ACTION='Go on from the critique: the refine phase, or the owner gate the critique met' ;;
   esac
+  # A gate that stands is the owner's to decide: that is the next step. One the
+  # owner answered already keeps the step and the action their answer recorded
+  # (the commit, the end or the rounds they chose).
+  set -- --next-action "$NEXT_ACTION" --clear-next-step true
+  if [ "$CAP_GATE" = gate ]; then
+    NEXT_ACTION='Owner: the critique cap is reached with a finding that is never deferred open; grant rounds, or accept the findings as known limits'
+    set -- --next-action "$NEXT_ACTION" --next-step-kind owner-decision --next-step-confidence HIGH
+    echo "critique cap: the owner gate critique-cap is set; the lifecycle pauses for the owner (grant rounds, or accept the findings as known limits)." >&2
+  elif [ "$CAP_GATE" = resolved ]; then
+    set --
+    echo "critique cap: the owner answered this round's gate already; the note keeps the next step their answer recorded." >&2
+  fi
   node "<plugin-root>/scripts/state.mjs" append \
     --workflow-path "$ACTIVE" --host "$HOST" \
     --phase-label 'Lifecycle critique closed' --phase-note-file "$TEXT_DIR/note.md" \
-    --next-action "$NEXT_ACTION" \
-    --clear-next-step true --event updated || exit $?
+    --event updated "$@" || exit $?
 fi
 # ADR-0059 Decision 10, item 1 — the attempt is settled and the note written:
 # no block, rerun or continuation reads either directory again.
@@ -669,13 +715,25 @@ The lifecycle goes on from the critique's record, in this order:
    ensemble-synthesis --run-id <that run id>` (the lifecycle's phase boundary
    rules). The owner's decision names the next step: the refine phase, or the
    critique again (a new critique, from § Enter the critique phase).
-2. **Every gate the critique's findings keep.** A recurring finding, a veto
+2. **The `critique-cap` gate, when the finish set it.** The interactive count
+   of critiques reached its cap with a finding open that no round defers (a
+   CRITICAL, a recurring, a peer-contested or a veto finding): the owner grants
+   rounds or accepts the findings, and the gate's own clear records which:
+   `state.mjs awaiting-owner-clear --workflow-path <the workflow> --host <host>
+   --gate critique-cap --next-step-confidence HIGH --next-action-file <a file
+   naming the step chosen, in place of the gate's question>` with, for a grant,
+   `--grant-critique-rounds <n> --next-step-kind verb --next-step-verb refine`
+   (`critique` for another review first) or, for an acceptance,
+   `--next-step-kind commit --resolution-file <a file naming the findings
+   accepted>`, the lifecycle's end. Nothing here goes on before.
+3. **Every gate the critique's findings keep.** A recurring finding, a veto
    (the designer's accessibility gate, the founder's regulatory or safety
    gate) and a CRITICAL keep their gates and are refine's work, deferred by no
    round; a finding a peer contested stays contested.
-3. **Otherwise the refine phase.** Make its entry (`bounded-refine.md` §
-   Enter the refine phase, or the lifecycle's own phase block where its text
-   has one) and follow that reference: it reads the ledger's carry, every
+4. **Otherwise the refine phase.** Complete the phase and run its boundary
+   (`phase-boundary.md`), then enter it with that reference's § Enter a phase
+   (with the `CONTINUE_DIR` the boundary printed, empty when it stopped) and
+   follow `bounded-refine.md` from its position block: it reads the ledger's carry, every
    CRITICAL and MAJOR open in the ledger. `converged: true` (nothing CRITICAL
    or MAJOR open) means the ledger holds nothing for refine to fix; the
    persona's own conditions still hold (the designer's convergence, its
@@ -704,6 +762,29 @@ The lifecycle goes on from the critique's record, in this order:
   there may move that ledger aside, the reconcile's binding with it.
 - A finish run again from a fresh text directory, not the one it kept its
   run in, is not held to that run.
+- A finish cut short between the cap's gate and its note keeps the owner's
+  answer when it is run again from its text directory. Taken up without it,
+  the stage reads `scope` where no ledger holds the critique: the review runs
+  again and counts as one more, so it uses up a round the owner granted. With
+  none left the owner is asked again, but only while a finding no round defers
+  is still open.
+- The gate a finish set is known by the judgment its note names. A
+  `critique-cap` gate set by hand (for a review that answered nothing, say)
+  carries none, so a finish run again after a grant clears the step the answer
+  recorded: name that step again. A note that repeats the judgment's heading
+  and line outside a code fence reads as one.
+- The step at this phase is read as the owner's by its kind and by the absence
+  of a verb's terminal marker, not by who wrote it: one recorded by hand with
+  `append`, or by an autopilot run's critique, is taken as chosen.
+- An owner's answer another session records between the finish's judgment and
+  its note loses its next step to that note; the decision's own note stays. No
+  lock spans the two.
+- An engineer's findings too large to record refuse a finish run again after a
+  grant; the answer stays on the workflow.
+- The closing note names the review attempt settled last when it is written,
+  not the one the finish judged at the cap: a review another session settles
+  between the finish's judgment and its note is named, and the phase completes
+  without that review's own judgment at the cap. No lock spans the two writes.
 - A draft that is not a document in the checkout (§ Where the draft is) has
   no ledger, so its deferrable findings cannot be deferred to Known limits in
   the lifecycle, and the refine phase's exit (b) is not open to them.

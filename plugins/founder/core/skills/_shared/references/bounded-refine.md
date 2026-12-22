@@ -100,7 +100,7 @@ that stopped between two passes: in both, run the Start block first, which
 takes the workflow back and resumes the open run, then read the table. In a
 lifecycle at `phase-7-commit`, on either host, once the commit is known to have
 stopped, make the refine phase's own write first (§ Enter the refine phase,
-or the lifecycle's own phase block where its text has one), which moves the
+or the entry block of `phase-boundary.md`), which moves the
 lifecycle back to its refine phase keeping the run and its count, then run
 the Start block.
 
@@ -195,11 +195,10 @@ printf '%s\n' "$MADE_DIR"
 
 A lifecycle's refine phase begins with its own write, which makes the
 workflow a refine at the phase: § Start the run refuses a lifecycle whose
-verb is not `refine`. Where no block of the lifecycle's text makes that write
-(on Codex, whose start skill runs no phase block, and in a lifecycle whose
-text gives the phase boundary's `append` only in prose), make it with this
-block: once, when the lifecycle reaches its refine phase, and again only when
-its commit step is known to have stopped and the refine phase resumes. `PHASE`
+verb is not `refine`. The entry block of `phase-boundary.md` makes that write
+when the lifecycle reaches the phase, on both hosts, and a continued phase is
+entered by it alone. Make it with this block when the refine phase resumes
+after the commit step is known to have stopped. `PHASE`
 is the refine phase's id in the lifecycle (`phase-6-resolve` in an engineer
 lifecycle, `phase-4-refine` in a designer's or founder's). Then run the
 position block.
@@ -244,7 +243,7 @@ Run this after Phase 0 on Claude (the position block came before it), and
 first on Codex. It makes the workflow a refine, clears the terminal marker an
 earlier verb left, and starts the run or resumes the open one. In a lifecycle
 it runs once the refine phase's own write has been made (§ Enter the refine
-phase, or the lifecycle's own phase block; the workflow's `verb` is then
+phase, or the entry of `phase-boundary.md`; the workflow's `verb` is then
 `refine`), and starts or resumes the run only: that write made the workflow a
 refine at the lifecycle's phase, which this one leaves. Never run it
 while a commit of this workflow runs in another session. A request that
@@ -274,7 +273,7 @@ WORKFLOW_JSON="$(node "<plugin-root>/scripts/state.mjs" read --workflow-path "$A
 MODE="$(printf '%s' "$WORKFLOW_JSON" | node -e 'let w;try{w=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(1)}const f=w.frontmatter??w;if(process.argv[1])process.exit(1);if(f.workflow_type!=="start"){process.stdout.write("recorded");process.exit(0)}if(f.verb!=="refine"||f.current_phase==="phase-7-commit"||f.current_phase==="phase-0-resume")process.exit(4);process.stdout.write("lifecycle")' "$AUTOPILOT")" && MODE_RC=0 || MODE_RC=$?
 case "$MODE_RC" in
   0) ;;
-  4) echo "✗ This lifecycle is not at its refine phase (its verb is not refine, its commit step began, or a single verb's resume moved it): make the refine phase's own write first (§ Enter the refine phase, or the lifecycle's own phase block where its text has one), and after a commit step only once that commit is known to have stopped. Nothing was written." >&2; exit 1 ;;
+  4) echo "✗ This lifecycle is not at its refine phase (its verb is not refine, its commit step began, or a single verb's resume moved it): make the refine phase's own write first (the entry block of phase-boundary.md, or § Enter the refine phase), and after a commit step only once that commit is known to have stopped. Nothing was written." >&2; exit 1 ;;
   *) echo "✗ This workflow is an autopilot run's, or cannot be read: an autopilot run settles its passes as before, and no refine run is recorded. Nothing was written." >&2; exit 1 ;;
 esac
 # On Codex no Phase 0 write moves the workflow on from a commit that stopped;
@@ -319,7 +318,8 @@ Show the owner the changes and have each confirmed (Step 2 of the refine
 skill) before the pass opens: one with no change confirmed is not opened. In
 a lifecycle no change is confirmed one by one: Step 1's confirmation of which
 findings to address stays, and the pass's whole batch is confirmed once,
-after it is applied (§ The batch). Show
+after it is applied (§ The batch).
+Show
 then what stays open, and the owner decides: other changes, a re-critique
 alone, or to stop here (§ Stop with the run open). When every change is
 declined with the pass open already, make no edit: check each finding against
@@ -532,7 +532,9 @@ node "<plugin-root>/scripts/state.mjs" refine-batch \
 (the rows the owner rejects, one id a line, in `reject.txt`, written in the
 batch directory with your file-writing tool; the rows that depend on one go with it) or `abandon` (every row
 rejected, whether or not the table was shown: the owner's way out of a batch
-interrupted before its decision). A decision is recorded once: the same one
+interrupted before its decision). `CONTINUED` stays empty when the owner
+decided.
+ A decision is recorded once: the same one
 again changes nothing, another is refused. Accepted, the block releases the
 batch directory, and the pass goes on to its refine-verify. With rows
 rejected it prints the rollback as the next step.
@@ -541,6 +543,7 @@ rejected it prints the rollback as the next step.
 TEXT_DIR='<the batch directory>'
 PASS_ID='<the open pass id, rr-….p<n>>'
 DECISION='<accept, reject or abandon>'
+CONTINUED='<yes when a continued refine phase accepts the batch without the owner; empty when the owner decided>'
 HOST='<claude or codex, the host you run on>'
 case "$HOST" in
   claude|codex) ;;
@@ -563,6 +566,10 @@ esac
 REPO_ROOT="$(git rev-parse --show-toplevel)" || exit 1
 ACTIVE="$(node "<plugin-root>/scripts/state.mjs" find-active --repo-root "$REPO_ROOT")" || exit $?
 [ -n "$ACTIVE" ] || { echo "✗ No active workflow on this branch; nothing was written." >&2; exit 1; }
+case "$CONTINUED" in
+  '') ;;
+  *) echo "✗ CONTINUED is not a value this lifecycle takes (empty when the owner decided); nothing was written." >&2; exit 1 ;;
+esac
 DECIDED="$(node "<plugin-root>/scripts/state.mjs" refine-batch \
   --workflow-path "$ACTIVE" --host "$HOST" --repo-root "$REPO_ROOT" \
   --action decide --pass-id "$PASS_ID" "$@")" || exit $?
