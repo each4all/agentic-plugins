@@ -343,6 +343,12 @@ resumed or abandoned there before anything else is edited (ADR-0073 Decision
 7, item 3). A `refine-cap` gate stays pending through the resume: only the
 reference's Owner decision step clears it.
 
+The block ends first what an interrupted continuation left, and prints
+`RESUME_POSITION` with the phase: `completed` when that phase had made its
+last write and the next one was not entered, `open` when the lifecycle goes on
+inside it. `core/skills/_shared/references/phase-boundary.md` § Take a
+lifecycle up again says what follows each.
+
 ```bash
 ROOT_OVERRIDE="$(printenv 'AGENTIC_DESIGNER_ROOT' || true)"
 CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
@@ -359,8 +365,10 @@ WF_JSON="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" read --workflow-path "$A
 WF_TYPE="$(printf '%s' "$WF_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{try{process.stdout.write(JSON.parse(s).workflow_type||"verb-chain")}catch{process.stdout.write("verb-chain")}})')"
 # Resuming into the lifecycle clears the next step the last phase recorded, so
 # a phase that stops before its own last write leaves none behind (ADR-0063
-# D6); the position (verb, phase, next action) is kept. Any other workflow is
-# refused, unwritten: the lifecycle never takes a single-verb workflow into
+# D6); the position (verb, phase, next action) is kept, and so is a next step
+# that is the owner's (a judgment left to them, the end they chose at a gate, or
+# the verb they chose at a critique's), which the next phase's entry clears.
+# Any other workflow is refused, unwritten: the lifecycle never takes a single-verb workflow into
 # its phase space (ADR-0020 §Sub-decision 4).
 # C109 — a start whose lifecycle ended (not yet archived) is refused too,
 # under the append's own lock, writing nothing: archive it, then start again;
@@ -372,10 +380,30 @@ set --
 if grep -q -e "'require-open'" "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" 2>/dev/null; then
   set -- --require-open true
 fi
+RESUME_POSITION=''
 if [ "$WF_TYPE" = start ]; then
+  # ADR-0074 Decision 4, item 3 (W1b) — before the resume's own write, which
+  # makes a phase's completion record stale: what an interrupted chain left
+  # is ended, and where the phase stood is read. Exit 2: another session holds
+  # the step, the workflow was written meanwhile, or the claim record cannot be
+  # read, and the resume's own write is not made.
+  # The resume's write below compares the workflow as this left it.
+  if grep -q -e "case 'continue-resume'" "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" 2>/dev/null; then
+    LEFT="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" continue-resume \
+      --workflow-path "$ACTIVE" --repo-root "$REPO_ROOT" --host "${AGENTIC_HOST:-claude}")" \
+      || { echo "✗ The lifecycle was not resumed: ${LEFT:-its continuation record cannot be read (the reason is above)}. The resume wrote no phase; a claim it ended or a budget it opened first is named in that answer (ended, budget)." >&2; exit 1; }
+    RESUME_POSITION="$(printf '%s' "$LEFT" | node -e 'let r;try{r=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(1)}process.stdout.write(!r.phase?"":(r.position==="completed"?"completed ":"open ")+r.phase)')" || exit $?
+    LEFT_BASIS="$(printf '%s' "$LEFT" | node -e 'let r;try{r=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(1)}process.stdout.write(r.digest?r.revision+" "+r.digest:"")')" || exit $?
+    [ -z "$LEFT_BASIS" ] || set -- "$@" --expect-revision "${LEFT_BASIS%% *}" --expect-digest "${LEFT_BASIS#* }"
+  elif [ $? -gt 1 ]; then
+    # Status 1 is an older install; anything above it, a search that failed.
+    echo "✗ The lifecycle was not resumed: whether the installed state.mjs has continue-resume could not be read. Nothing was written." >&2
+    exit 1
+  fi
   node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
     --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
     --clear-next-step true --event resumed "$@" || exit $?
+  [ -z "$RESUME_POSITION" ] || printf 'RESUME_POSITION=%s\n' "$RESUME_POSITION"
 else
   echo "✗ The active workflow on this branch is workflow_type=${WF_TYPE}, not start: /${PERSONA}:start does not take a single-verb workflow into its lifecycle." >&2
   echo "  Active workflow: $ACTIVE" >&2
@@ -493,19 +521,19 @@ Follow `${CLAUDE_PLUGIN_ROOT}/core/skills/start/SKILL.md` for the cognitive runb
    `/orchestrator:plan` when the real work is implementing an already-settled
    design; a single `/designer:<verb>` for one verb.
 2. **Phase 1 — discover+frame+decide** (investigate design-brief → frame →
-   decide). Rotate `verb`. The accessibility veto gate is checked FIRST.
+   decide): `phase-1-discover`, `phase-1-frame`, `phase-1-decide`. The accessibility veto gate is checked FIRST.
    **APPROVE direction** before Phase 2.
-3. **Phase 2 — compose** (spec / flow / wireframe), every element annotated
+3. **Phase 2 — compose** (`phase-2-compose`; spec / flow / wireframe), every element annotated
    with its accessibility + consistency acceptance criteria. Plan-verify peer
    ensemble (Independence-Rule exception). Generated imagery is an
    `image:compose` artifact handoff, never drawn here (ADR-0042 SD5).
    **APPROVE spec** before Phase 3. Surface the multi-surface prompt if the
    spec splits.
-4. **Phase 3 — critique** (usability / a11y / conversion / consistency, all
+4. **Phase 3 — critique** (`phase-3-critique`; usability / a11y / conversion / consistency, all
    held to `core/skills/critique/references/quality-criteria.md`; an unmitigated
    accessibility veto gate is CRITICAL; a11y findings are candidate-level per
    ADR-0042 Non-Goal 6). Post-code, the rendered screen is read host-direct.
-5. **Phase 4 — refine** to convergence in a **bounded** loop (two passes,
+5. **Phase 4 — refine** (`phase-4-refine`) to convergence in a **bounded** loop (two passes,
    plus one final pass the owner grants): apply → Refine-verify → re-critique. A revision must
    not open a new accessibility barrier. designer does **not** run the
    frontend build; when the re-rendered screen is unavailable the vision
@@ -514,8 +542,11 @@ Follow `${CLAUDE_PLUGIN_ROOT}/core/skills/start/SKILL.md` for the cognitive runb
    load-bearing unverified claim).
 
 <!-- pipeline:begin start-phase-boundary -->
-Each phase boundary writes state via `state.mjs append --verb <verb>
---current-phase <phase> --next-action-file <file> --event updated` and
+Each phase is entered once with § Enter a phase of
+`core/skills/_shared/references/phase-boundary.md`, before it reads,
+dispatches or writes anything, and its last write is § Complete the phase
+there; § The boundary then checks whether the lifecycle goes on to the next
+phase without asking (ADR-0074 Decision 5, item 2). Between the two, the phase
 dispatches
 the per-phase peer ensemble per
 `core/skills/_shared/references/ensemble-protocol.md` (always-max). Every text
@@ -705,7 +736,11 @@ phase (ADR-0066 PC2b):
   --next-action-file <the next phase's action>`, and continue at that phase
   (never for `refine-cap`, which both commands refuse: only refine's own
   writer, in the release that adds it, records it and, in its Owner decision
-  step run in the lifecycle's refine phase, clears it). The
+  step run in the lifecycle's refine phase, clears it). That clear is not
+  `critique-cap`'s: a refine or a critique chosen there is refused without the
+  rounds granted (`--grant-critique-rounds`), so clear that gate with the
+  command of `core/skills/_shared/references/lifecycle-critique.md` § After
+  the phase, item 2. The
   verb's own resolving step (decide's Owner selection, refine's Owner
   decision), run inside the lifecycle, clears the gate and stops instead of
   making the verb's terminal write; resume the lifecycle from it. A
@@ -762,14 +797,15 @@ critique runs as it always has.
 **The refine phase is bounded and recorded (ADR-0073).** Run interactively,
 the refine phase is one refine run: two passes, plus one final pass only the
 owner grants, counted on the workflow so that a resume counts nothing twice.
-Once the phase's own write has made the workflow a refine (where this text
-gives no block for it, the reference's § Enter the refine phase), follow
+Once the phase's entry (`phase-boundary.md` § Enter a phase) has made the
+workflow a refine, follow
 `${CLAUDE_PLUGIN_ROOT}/core/skills/_shared/references/bounded-refine.md` from its position block, which prints `MODE=lifecycle`.
 It starts or resumes the run (reading the review ledger's carry when the
 critique phase left a ledger), keeps refine Step 1's confirmation of which
 findings to address, and applies each pass's revisions as one batch the owner
 confirms once, after applying and before its refine-verify, in place of the
-confirmation of each change; a re-critique-only pass has no batch. It settles
+confirmation of each change; a re-critique-only pass has no batch.
+It settles
 every pass, the last included, judges each against the budget and the
 recurring-finding gate, sets the `refine-cap` gate when the run cannot
 complete, and records the run's end (§ Finalize in a lifecycle). No pass
@@ -793,12 +829,16 @@ names the **artifact handoff** explicitly: the saved spec is the input to
 `/engineer:start` (single surface) or `/orchestrator:plan` (multi-deliverable
 frontend program), and the rendered result comes back to `/designer:critique`
 for the post-code quality pass. Write terminal state **only when Phase 4
-converged**:
+converged**, or when the owner accepted the open findings at the critique's
+gate:
 
 <!-- pipeline:begin start-terminal-convergent -->
 This lifecycle closes only once Phase 4 converged
-(`terminal_requires_convergence`). Set `CONVERGED` in the block to `yes` only
-when the Phase 4 re-critique converged; anything else, an unset value
+(`terminal_requires_convergence`), or once the owner accepted the open findings
+at the critique's `critique-cap` gate and the boundary led from there to `end`
+with no refine phase. Set `CONVERGED` in the block to `yes` only in those two
+cases, and in the second list the accepted findings with the saved deliverable
+as its known limits; anything else, an unset value
 included, reads as not converged. Converged, the last write is `finish-verb`.
 Not converged, the last write is an `append` that records the next step
 resolving the flagged item (`refine`, `decide` or `investigate`) and turns off
@@ -900,8 +940,9 @@ ACTIVE="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" find-active --repo-root "
 grep -q '[^[:space:]]' "$TEXT_DIR/next-action.txt" 2>/dev/null || { echo "✗ next-action.txt in TEXT_DIR ($TEXT_DIR) is missing or blank; write it with the file tool first. Nothing was written." >&2; exit 1; }
 # FAIL-CLOSED: shell state does not survive between Bash calls, so a
 # CONVERGED set in the Phase 4 block is gone here, and an unset value reads as
-# not converged, never as success. Assign it here, from the Phase 4 result.
-CONVERGED="<yes|no — from the Phase 4 re-critique verdict; unset means no>"
+# not converged, never as success. Assign it here, from the Phase 4 result or
+# the end the owner chose at the critique's gate.
+CONVERGED="<yes|no — from the Phase 4 re-critique verdict, or yes for the owner's acceptance at the critique's gate; unset means no>"
 if [ "${CONVERGED:-no}" = "yes" ]; then
   # ADR-0029 §1 / completion-output contract §2 — next-action.txt holds the
   # COMPACT form (selected_next + one-line why + next_command), which the write
