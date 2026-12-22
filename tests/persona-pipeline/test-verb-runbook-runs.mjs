@@ -62,6 +62,7 @@ import {
 import { MANIFEST } from './_personas.mjs';
 
 const shell = 'bash';
+const RUNTIME = join(REPO_ROOT, 'plugins', 'runtime');
 // A profiled resume's TEXT_DIR line, the directory holding profile.txt or empty (C133).
 const PROFILE_DIR_LINE = "TEXT_DIR='<directory from step 1, or empty>'";
 
@@ -576,7 +577,12 @@ for (const persona of PERSONAS) {
               strictEqual(r.status, 1, r.stderr);
               ok(r.stderr.includes("set it to the run's ledger directory"), r.stderr);
               strictEqual(await readFile(other, 'utf8'), held, 'gone: nothing was written');
-              r = runBlock(shell, dir, await finalize(verb, { runDir: ledgerOf(`${type}-a`) }), vars);
+              // With continuation off, set here: on, the default, a critique's
+              // interactive cap first asks for the other pending run's settle.
+              const home = join(ok_, 'home');
+              await mkdir(join(home, '.agentic-plugins'), { recursive: true });
+              await writeFile(join(home, '.agentic-plugins', 'config.toml'), 'interactive_continue = "off"\n');
+              r = runBlock(shell, dir, await finalize(verb, { runDir: ledgerOf(`${type}-a`) }), { ...vars, HOME: home, AGENTIC_RUNTIME_ROOT: RUNTIME });
               strictEqual(r.status, 0, r.stderr);
               got = await results(other);
               deepStrictEqual([got.results.map((e) => [e.run_id, e.verdict]), got.pending.filter((e) => e.phase === verb).map((e) => e.run_id)], [[[`${type}-a`, 'agreed']], [`${type}-b`]]);
