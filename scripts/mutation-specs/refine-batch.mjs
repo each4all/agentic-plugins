@@ -192,7 +192,7 @@ export const MUTATIONS = [
   },
   {
     id: 'R7', file: STATE, tests: [T],
-    from: "        cliTmpdirOnly(flags, ['workflow-path', 'repo-root', 'action', 'pass-id', 'host', 'baseline', 'row-file', 'table-file', 'reject-file', 'abandon', 'restored', 'kept-unreviewed-file']);\n",
+    from: "        cliTmpdirOnly(flags, ['workflow-path', 'repo-root', 'action', 'pass-id', 'host', 'baseline', 'row-file', 'table-file', 'reject-file', 'abandon', 'restored', 'kept-unreviewed-file', 'continued']);\n",
     to: "",
     why: 'a misspelt decision flag is ignored, and the batch is recorded accepted',
   },

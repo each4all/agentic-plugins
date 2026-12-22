@@ -1876,3 +1876,144 @@ against `plugin-engineer-v0.48.0`).**
 - `ensemble_results` takes any non-empty run id. A run settled by hand
   under an id outside the peer runner's grammar, or longer than 512 bytes,
   cannot be recorded, and the writer refuses it rather than truncating.
+
+## Amendment 2026-12-21 — Decision 5, item 2: the start lifecycle wired (W1b)
+
+**Why.** W1b0 shipped the reader of `phase_done`; this slice writes it and
+wires `/<persona>:start` to the check. It is also where the shipped default
+of Decision 1, item 2 takes effect (Decision 7, item 3): an unset
+`interactive_continue` is now `local`.
+
+**What changed.** Decision 5, item 2 says what records a phase as completed.
+ADR-0073 Decision 6 says when a pass's confirmation passes.
+
+**The entry and the completion.** `lib/phase-done.mjs` decides both, in
+process. An `append` that names a declared phase with its verb writes an entry
+note: the phase, the revision, and the last run, review attempt and refine run
+recorded before it. `append --phase-done` reads the evidence after that note
+and records the phase, or records nothing and says why (the write lands
+either way, and the lifecycle goes on by hand). A note whose earlier row the
+ledger has since pruned gives no window, and the completion refuses. The
+check reads the record, which a later write to the workflow makes stale, and
+accounts for the revisions since it: its own claims, never another write.
+
+**What the code review changed** (`review-20261221T090558Z-406fbd`). Each was a
+way to go on over evidence that was not the phase's, reproduced by the peer:
+- The entry note also names the runs in flight, whose results stay an earlier
+  phase's whenever they settle, and the direction approval recorded, which
+  answers no decision made again.
+- A plan verification entered again needs a plan-verify of its own. A
+  `plan-verify` completes neither a critique nor the implementation.
+- The critique phase completes only after its finish, so a round the critique
+  cap refused leads nowhere.
+- A CRITICAL recorded in the plan's verification stops the plan approval.
+- The accept of a batch without the owner is judged inside the write that
+  records it: the claim, its phase, no owner gate, and a batch begun since.
+- The resume's write compares the workflow as `continue-resume` left it, and
+  the direct Codex start runs that command too.
+
+**What the critique changed** (`review-20261221T103230Z-272601`).
+- Text a caller appends cannot begin a phase: a quoted entry marker is broken.
+- An approval is refused when a phase was entered since its context was read.
+- A `refine-verify` completes no compose and no critique phase.
+- The resume checks the revision each of its writes leaves, so a write another
+  session makes between them stops it.
+- A next step left to the owner is asked before a resumed phase counts as
+  completed; one that names the commit or the end, as the critique cap's exits
+  do, leads to the end and never to refine. The start's resume keeps these
+  (it cleared every next step before), and a phase's entry clears them. Only
+  an autopilot run the resume acts on clears them: a variable a Codex resume
+  ignores does not. The critique's finish, run again after the owner answered
+  its cap gate, keeps the step and the action the answer recorded:
+  `critique-cap-dispose` reports a gate its attempt set before it asks the
+  continuation level or a limit a grant raised since.
+- The critique's closing note names the review attempt its finish settled. A
+  review settled after it completes nothing: the phase is entered again, so the
+  critique cap judges it.
+- A phase the owner cuts short ends its claim stopped (`BOUNDARY`
+  `interrupted`).
+- The runbook says what leads on from a phase that does not complete, and that
+  founder's and designer's Terminal step follows `owner-publish` in the same
+  turn.
+
+One finding was not taken: a review that leaves an open CRITICAL leads to
+refine. Refine is where a CRITICAL is resolved (Decision 3 carries it there),
+and the commit after it stops while one is open.
+
+**The plan's verification.** Engineer's Phase 3 is two phases, `phase-3-plan`
+(compose) and `phase-3-verify` (critique). The plan-verify settles under
+compose, so it does not count toward the critique cap, and the second phase
+completes on it.
+
+**One reference for six start surfaces.** `phase-boundary.md` holds the entry
+block, the completion block, what a continued phase passes and what a resume
+does. Its table is held equal to each `persona.json` lifecycle
+(`test-lifecycle-runbook-parity.mjs`). The founder's and designer's lifecycles
+now declare the three phases of their Phase 1 separately, since each verb has
+its own evidence. A plan step of kind `phase` has no command: the lifecycle
+enters it in the same turn, with the basis directory.
+
+**What passes.** Only a phase entered with a claim passes a confirmation. With
+the setting off, on Codex and under autopilot the lifecycle goes on as its
+text says. Founder's and designer's lifecycles go on through their evidence
+phases and stop at the direction, the deliverable's approval and refine's
+choice of findings.
+
+**The critique cap in a lifecycle.** The critique phase's finish now runs
+`critique-cap-dispose` after its settle (Decision 4, item 1), which until now
+only the standalone critique did. The step the owner chooses at its gate
+stands through a resume. The end leads past the refine phase in every persona,
+declared or not, and the designer's Terminal step, which otherwise needs Phase
+4 to converge, closes on it; another critique enters the critique phase again.
+
+**The resume.** `state.mjs continue-resume` runs before the resumed write. It
+ends this session's claim or a gone session's, opens the owner's new budget,
+and says whether the phase had made its last write. Another live session's
+claim, or one that cannot be judged, stops the resume with nothing written.
+Where `AGENTIC_AUTOPILOT` names a run the command does not act on (on Codex,
+or in a persona that is no dispatch target), the claim operations refuse, so
+the record is only read: a claim on it stops the resume, and no budget is
+opened.
+
+**Known limits.**
+- A phase an older release entered has no entry note: its completion records
+  nothing, and the check stops once.
+- A completion judges what the workflow records. It cannot see work the agent
+  left undone after the phase's settle.
+- A record that a review of the phase was skipped, or that no peer was
+  available, completes the phase, as it settles the phase today.
+- Times are recorded to the second: a change to the approval or the mark in
+  the same second as an earlier claim or budget write is not told apart.
+- The check trusts a well-formed `phase_done` record. One written by hand is
+  not judged against the evidence again.
+- Only `append`'s notes and headings have a quoted entry marker broken. Another
+  writer of the body, or a hand edit, that carries one is read as an entry.
+- A conflict the owner settles without a consensus round stays unresolved for
+  the check: the lifecycle goes on by hand from there. So does a phase whose
+  peer could not answer.
+- The level is the runtime's. A persona rolled back beside this runtime keeps
+  reading `local`: set `off` first.
+- The critique's closing note names the review settled last when it is
+  written. A review another session settles between the finish's cap judgment
+  and its note is named, and the phase completes without that review's own
+  judgment at the cap.
+- A lifecycle whose critique an older release closed has no closing marker:
+  its critique phase records no completion, and the lifecycle goes on by hand.
+- A finish cut short between the cap's gate and its note, then taken up
+  without its text directory, runs the review again where no ledger holds the
+  critique. That uses up a round the owner granted; with none left they are
+  asked again while a finding no round defers is still open. The window is
+  inside one block.
+- A `critique-cap` gate set by hand names no judgment, so a finish run again
+  after a grant clears the step the grant recorded. A note that repeats the
+  judgment's heading and line outside a fence reads as one.
+- The step at the critique is read as the owner's by its kind and the absence
+  of a verb's terminal marker, not by its writer.
+- An owner's answer another session records between the finish's judgment and
+  its note loses its next step to that note; the decision's own note stays.
+- An engineer's findings too large to record refuse a finish run again after a
+  grant.
+- A batch begun in the second a claim was taken counts as under it, and a
+  claim taken and released before its phase was entered leaves the phase before
+  it to be completed again.
+- A resume of an ended lifecycle can open a budget before it is refused.

@@ -163,42 +163,225 @@ for (const persona of personasFor('scripts/lib/continue-check.mjs')) {
       deepStrictEqual([a.reason, a.transition], ['close-result-missing', 'done']);
     });
 
-    it('between lifecycle phases reads the declared phase and its edges, and reads no phase complete (W1a records it)', async (t) => {
+    it('between lifecycle phases goes on only from the record the phase\'s last write left (W1b)', async (t) => {
       const lifecycle = P.declaration.lifecycle;
       const first = lifecycle.phases[0];
       const c = await checkout(t, { workflowType: 'start' });
-      await S.appendPhase({ workflowPath: c.workflowPath, host: 'claude', event: 'updated', verb: first.verb, currentPhase: first.id, env: noEnv() });
-      const entryRevision = S.parseWorkflowFile(readFileSync(c.workflowPath, 'utf8')).frontmatter.revision;
+      const read = () => S.parseWorkflowFile(readFileSync(c.workflowPath, 'utf8'));
+      const append = (o) => S.appendPhase({ workflowPath: c.workflowPath, host: 'claude', event: 'updated', env: noEnv(), now: NOW, ...o });
+      const settle = async (id, verdict) => {
+        await S.recordPendingEnsemble({ workflowPath: c.workflowPath, phase: first.verb, ensemble_type: 'brainstorm', run_id: id, env: noEnv() });
+        await S.commitEnsemble({ workflowPath: c.workflowPath, run_id: id, phase: first.verb, ensemble_type: 'brainstorm', verdict, summary: 'done', completed_at: '2026-12-10T05:00:00Z', env: noEnv() });
+      };
+      await append({ verb: first.verb, currentPhase: first.id });
+      const entry = read().frontmatter.revision;
+      // A note or a heading that quotes the marker begins no phase again (C1-F3).
+      const marker = `<!-- agentic: phase entry ${readFileSync(c.workflowPath, 'utf8').split('<!-- agentic: phase entry ')[1].split('\n')[0]}`;
+      await append({ phaseLabel: `Quoted ${marker}`, phaseNote: `A review quotes ${marker}` });
+      strictEqual(readFileSync(c.workflowPath, 'utf8').split('<!-- agentic: phase entry ').length - 1, 1);
       strictEqual((await check(c, 'start-phase')).reason, 'step-incomplete');
-      // A settled result of the phase's verb is no proof its last write succeeded.
-      await S.recordPendingEnsemble({ workflowPath: c.workflowPath, phase: first.verb, ensemble_type: 'brainstorm', run_id: 'brainstorm-20261210T050000Z-0001', env: noEnv() });
-      await S.commitEnsemble({ workflowPath: c.workflowPath, run_id: 'brainstorm-20261210T050000Z-0001', phase: first.verb, ensemble_type: 'brainstorm', verdict: 'agreed', summary: 'done', completed_at: '2026-12-10T05:00:00Z', env: noEnv() });
+      // A completion with no evidence lands, records nothing and says why.
+      const early = await append({ phaseDone: first.id });
+      deepStrictEqual([early.phaseDone.recorded, read().frontmatter.phase_done], [false, undefined]);
+      match(early.phaseDone.why, /no investigate run settled/);
+      // A failed run settles a result too, and completes nothing.
+      await settle('brainstorm-20261210T050000Z-0001', 'failed');
+      match((await append({ phaseDone: first.id })).phaseDone.why, /settled failed/);
+      // A settled result alone is no completion: the last write's record is.
+      await settle('brainstorm-20261210T050000Z-0002', 'agreed');
+      strictEqual((await check(c, 'start-phase')).reason, 'step-incomplete');
+      const done = await append({ phaseDone: first.id });
+      strictEqual(done.phaseDone.recorded, true, done.phaseDone.why);
+      const doc = JSON.parse(read().frontmatter.phase_done);
+      deepStrictEqual([doc.phase, doc.verb, doc.entry_revision, doc.revision, doc.result], [first.id, first.verb, entry, read().frontmatter.revision, { run: 'brainstorm-20261210T050000Z-0002', verdict: 'agreed' }]);
       const a = await check(c, 'start-phase');
-      deepStrictEqual([a.decision, a.reason, a.evidence.phase], ['stop', 'step-incomplete', first.id]);
-      // Nor is a current phase_done: this release reads the record and writes
-      // none, and the check never takes it as the phase's completion
-      // (ADR-0063 D6, readers a release before writers; W1b0).
-      {
-        const { frontmatter, body } = S.parseWorkflowFile(readFileSync(c.workflowPath, 'utf8'));
-        strictEqual(frontmatter.phase_done, undefined, 'no write of this release records it');
-        const done = { v: 1, phase: first.id, verb: first.verb, entry_revision: entryRevision, revision: frontmatter.revision, result: { run: 'brainstorm-20261210T050000Z-0001', verdict: 'agreed' }, digest: S.publicationDigest(frontmatter, body), recorded_at: '2026-12-10T05:00:00Z' };
-        writeFileSync(c.workflowPath, S.assembleWorkflowFile({ ...frontmatter, phase_done: JSON.stringify(done) }, body));
-        const r = S.parseWorkflowFile(readFileSync(c.workflowPath, 'utf8'));
-        strictEqual(S.continuationProjection(r.frontmatter, r.body).phase_done.state, 'current');
-        const b = await check(c, 'start-phase');
-        deepStrictEqual([b.decision, b.reason], ['stop', 'step-incomplete']);
-        // A claim moves the revision and no digest: the record stays current.
-        const taken = await S.continueClaim({ op: 'take', workflowPath: c.workflowPath, repoRoot: c.repoRoot, transition: 'verb:frame', expectRevision: r.frontmatter.revision, expectDigest: done.digest, env: noEnv(), now: NOW, resolveLevel: ON, ...seams });
-        const after = S.parseWorkflowFile(readFileSync(c.workflowPath, 'utf8'));
-        ok(JSON.parse(after.frontmatter.continue_claim).claim, JSON.stringify(taken));
-        strictEqual(after.frontmatter.revision, r.frontmatter.revision + 1);
-        strictEqual(S.continuationProjection(after.frontmatter, after.body).phase_done.state, 'current');
-      }
+      deepStrictEqual([a.decision, a.reason, a.transition], ['continue', 'admitted', `phase:${first.next[0]}`], JSON.stringify(a.detail));
+      // The claim a continued step takes keeps it current; the next entry does not.
+      await S.continueClaim({ op: 'take', workflowPath: c.workflowPath, repoRoot: c.repoRoot, transition: a.transition, expectRevision: a.revision, expectDigest: a.digest, env: noEnv(), now: NOW, resolveLevel: ON, ...seams });
+      const held = await check(c, 'start-phase');
+      deepStrictEqual([held.decision, held.transition], ['continue', a.transition], JSON.stringify(held.detail));
       // An edge the phase does not lead to is read before completion.
       strictEqual((await check(c, 'start-phase', { to: 'phase-9-elsewhere' })).reason, 'boundary-mismatch');
-      await S.appendPhase({ workflowPath: c.workflowPath, host: 'claude', event: 'updated', currentPhase: 'phase-9-unknown', env: noEnv() });
+      await append({});
+      strictEqual((await check(c, 'start-phase')).reason, 'step-incomplete', 'a write the claims do not account for');
+      await append({ currentPhase: 'phase-9-unknown' });
       strictEqual((await check(c, 'start-phase')).reason, 'phase-unrecognized');
       strictEqual((await check(c, 'verb')).reason, 'boundary-mismatch');
+    });
+
+    it('a next step left to the owner stops the boundary, and a commit the owner chose at the critique cap leads to the end only (C1-F8, C1-F9)', async (t) => {
+      const c = await checkout(t, { workflowType: 'start' });
+      const append = (o) => S.appendPhase({ workflowPath: c.workflowPath, host: 'claude', event: 'updated', env: noEnv(), now: NOW, ...o });
+      const first = P.declaration.lifecycle.phases[0];
+      await append({ verb: first.verb, currentPhase: first.id });
+      await append({ nextStep: { kind: 'owner-decision', confidence: 'HIGH' } });
+      strictEqual((await append({ phaseDone: first.id, phaseNoRun: 'local-only' })).phaseDone.recorded, true);
+      strictEqual((await check(c, 'start-phase')).reason, 'owner-decision');
+      const phases = P.declaration.lifecycle.phases;
+      const refine = phases.find((p) => p.verb === 'refine').id;
+      const both = phases.find((p) => p.verb === 'critique' && p.next.includes(refine));
+      strictEqual(both.next.includes('end'), engineer);
+      await append({ verb: both.verb, currentPhase: both.id, clearNextStep: true });
+      const why = async (to) => { const a = await check(c, 'start-phase', { to }); return /recorded next step is the (commit|end)/.test(JSON.stringify(a)) ? a.reason : null; };
+      strictEqual(await why(refine), null, 'the control: no next step recorded');
+      // Where the phase declares no end, one no owner chose is refused (C2-F3).
+      if (!engineer) strictEqual((await check(c, 'start-phase', { to: 'end' })).reason, 'boundary-mismatch');
+      for (const kind of ['commit', 'done']) {
+        await append({ nextStep: { kind, confidence: 'HIGH' } });
+        strictEqual(await why(refine), 'boundary-mismatch', kind);
+        strictEqual(await why('end'), null, kind);
+        // Named or not, the end is the step in every persona (C2-F3).
+        for (const to of ['end', undefined]) {
+          const a = await check(c, 'start-phase', { to });
+          strictEqual(['boundary-mismatch', 'next-step-missing'].includes(a.reason), false, `${kind} ${to}: ${a.reason}`);
+        }
+        // The start's resume keeps what the owner chose (F23).
+        await append({ clearNextStep: true, requireOpen: true });
+        strictEqual(await why(refine), 'boundary-mismatch', `${kind}, resumed`);
+      }
+      // Another critique they chose is kept too, and leads to no refine phase:
+      // the critique's stage takes its entry (C2-F1).
+      const stage = async () => (await S.readLifecycleCritique({ workflowPath: c.workflowPath, env: noEnv(), host: 'claude' })).stage;
+      await append({ phaseLabel: 'Lifecycle critique closed', phaseNote: 'n', clearNextStep: true });
+      strictEqual(await stage(), 'closed', 'the control');
+      const mismatch = async (to) => /another critique/.test(JSON.stringify(await check(c, 'start-phase', { to })));
+      strictEqual(await mismatch(refine), false, 'the control');
+      await append({ nextStep: { kind: 'verb', verb: 'critique', confidence: 'HIGH' } });
+      await append({ clearNextStep: true, requireOpen: true });
+      deepStrictEqual([await stage(), await mismatch(refine), await mismatch(undefined)], ['enter', true, true]);
+      // The refine they chose is not the end (P1-N6).
+      await append({ nextStep: { kind: 'verb', verb: 'refine', confidence: 'HIGH' } });
+      const toEnd = async () => /recorded next step is the refine phase/.test(JSON.stringify(await check(c, 'start-phase', { to: 'end' })));
+      strictEqual((await check(c, 'start-phase', { to: 'end' })).reason, 'boundary-mismatch');
+      if (engineer) strictEqual(await toEnd(), true);
+      // An autopilot run the resume ignores (on Codex) keeps the owner's
+      // decision; one it acts on clears it (F31).
+      const kind = () => S.parseWorkflowFile(readFileSync(c.workflowPath, 'utf8')).frontmatter.next_step_kind;
+      const run = { ...noEnv(), AGENTIC_AUTOPILOT: 'autopilot-20261222T000000Z-abcdef' };
+      await append({ nextStep: { kind: 'owner-decision', confidence: 'HIGH' } });
+      await append({ clearNextStep: true, requireOpen: true, host: 'codex', env: run });
+      strictEqual(kind(), 'owner-decision', 'ignored');
+      await append({ clearNextStep: true, requireOpen: true, env: run });
+      strictEqual(kind(), P.capabilities.dispatch_target === true ? undefined : 'owner-decision', 'acted on where the persona is a dispatch target');
+      // What a verb's own finish left mid-lifecycle is no owner's choice.
+      // A commit left so ends the lifecycle where there is no commit surface.
+      for (const nextStep of [{ kind: 'verb', verb: 'critique', confidence: 'HIGH' }, ...(engineer ? [{ kind: 'commit', confidence: 'HIGH' }] : [])]) {
+        await S.finishVerb({ workflowPath: c.workflowPath, host: 'claude', nextAction: 'x', nextStep, env: noEnv() });
+        await append({ currentPhase: both.id, clearNextStep: true, requireOpen: true });
+        strictEqual(kind(), undefined, nextStep.kind);
+      }
+    });
+
+    it('a completed critique goes on to the lifecycle\'s end the owner chose at its gate, named or not (C2-F3, P1-N7)', async (t) => {
+      const c = await checkout(t, { workflowType: 'start' });
+      const append = (o) => S.appendPhase({ workflowPath: c.workflowPath, host: 'claude', event: 'updated', env: noEnv(), now: NOW, ...o });
+      const phases = P.declaration.lifecycle.phases;
+      const refine = phases.find((p) => p.verb === 'refine').id;
+      const critique = phases.find((p) => p.verb === 'critique' && p.next.includes(refine));
+      const D = await import(pathToFileURL(join(P.root, 'scripts/lib/phase-done.mjs')).href);
+      const attempts = [];
+      const at = async (nextStep, to) => {
+        await append({ verb: 'critique', currentPhase: critique.id, clearNextStep: true });
+        const id = `review-20261210T0400${String(attempts.length).padStart(2, '0')}Z-0001`;
+        attempts.push({ id, phase: 'critique', type: 'review', state: 'closed', outcome: 'concerns', run_id: id, tree: null, tree_reason: 'not-isolated', registered_at: NOW.toISOString(), recorded_at: NOW.toISOString() });
+        setKey(c, 'review_attempts', { v: 1, attempts, coverage: { history_incomplete: false, reasons: [] } });
+        // The engineer's end reads the current critique's outcome.
+        if (engineer) setKey(c, 'critique_outcome', { v: 1, run: attempts.length, attempt: null, round: 1, limit: 3, status: 'recorded', source: 'findings', review_attempt: id, settled_run_id: id, findings_digest: 'f'.repeat(64), open_critical: 0, open_major: 0, deferred: [], tree: { head: 'a'.repeat(40), worktree_tree: 'a'.repeat(40) }, since: { after: null, truncated: 0, orphans: [], gaps: [] }, recorded_at: NOW.toISOString() });
+        const text = readFileSync(c.workflowPath, 'utf8');
+        writeFileSync(c.workflowPath, `${text.trimEnd()}\n\n### Lifecycle critique closed\n\n${D.critiqueClosedMarker(S.parseWorkflowFile(text).frontmatter)}\n`);
+        if (nextStep) await append({ nextStep });
+        const { recorded, why } = (await append({ phaseDone: critique.id })).phaseDone;
+        strictEqual(recorded, true, why);
+        const a = await check(c, 'start-phase', { to });
+        return [a.reason, a.transition];
+      };
+      const refining = await at(null, refine);
+      strictEqual(refining[1], `phase:${refine}`, `the control: ${refining}`);
+      for (const kind of ['commit', 'done']) {
+        for (const to of ['end', undefined]) {
+          const got = await at({ kind, confidence: 'HIGH' }, to);
+          deepStrictEqual(got, engineer ? ['review-binding-inactive', 'commit'] : ['owner-publish', 'none'], `${kind} ${to}`);
+        }
+      }
+      // The refine they chose there is not the end, completed or not (P2-F1).
+      const step = { kind: 'verb', verb: 'refine', confidence: 'HIGH' };
+      strictEqual((await at(step, 'end'))[0], 'boundary-mismatch');
+      strictEqual((await at(step, refine))[1], `phase:${refine}`);
+    });
+
+    if (engineer) {
+      it('a commit left at the plan verification is no end of the lifecycle (P1-N3)', async (t) => {
+        const c = await checkout(t, { workflowType: 'start' });
+        const append = (o) => S.appendPhase({ workflowPath: c.workflowPath, host: 'claude', event: 'updated', env: noEnv(), now: NOW, ...o });
+        await append({ verb: 'critique', currentPhase: 'phase-3-verify' });
+        const next = P.declaration.lifecycle.phases.find((p) => p.id === 'phase-3-verify').next[0];
+        for (const nextStep of [{ kind: 'commit', confidence: 'HIGH' }, { kind: 'verb', verb: 'critique', confidence: 'HIGH' }]) {
+          await append({ nextStep });
+          for (const to of [undefined, next]) {
+            const a = await check(c, 'start-phase', { to });
+            deepStrictEqual([a.reason === 'boundary-mismatch', a.transition], [false, `phase:${next}`], `${nextStep.kind} ${to}: ${a.reason}`);
+          }
+          strictEqual((await check(c, 'start-phase', { to: 'end' })).reason, 'boundary-mismatch');
+        }
+      });
+
+      it('a critique outcome that cannot be read is no plan verification without an open CRITICAL (C2-F8)', async (t) => {
+        const c = await checkout(t, { workflowType: 'start' });
+        await S.appendPhase({ workflowPath: c.workflowPath, host: 'claude', event: 'updated', env: noEnv(), now: NOW, verb: 'critique', currentPhase: 'phase-3-verify' });
+        await S.appendPhase({ workflowPath: c.workflowPath, host: 'claude', event: 'updated', env: noEnv(), now: NOW, phaseDone: 'phase-3-verify' });
+        const outcome = async () => JSON.stringify(await check(c, 'start-phase')).includes('the critique outcome');
+        strictEqual(await outcome(), false, 'the control');
+        for (const doc of [{ v: 1 }, { v: 99 }]) {
+          setKey(c, 'critique_outcome', doc);
+          const a = await check(c, 'start-phase');
+          deepStrictEqual([a.decision, a.reason, await outcome()], ['stop', 'unreadable', true], JSON.stringify(a));
+        }
+      });
+
+      it('a decide phase entered again needs an answer of its own, though the note and the answer read the same', async (t) => {
+        const c = await checkout(t, { workflowType: 'start' });
+        const read = () => S.parseWorkflowFile(readFileSync(c.workflowPath, 'utf8'));
+        const append = (o) => S.appendPhase({ workflowPath: c.workflowPath, host: 'claude', event: 'updated', env: noEnv(), now: NOW, ...o });
+        const decide = async () => {
+          await append({ verb: 'decide', currentPhase: 'phase-1-brainstorm-decide' });
+          await append({ phaseLabel: 'Phase 1: Decide (synthesized)', phaseNote: 'Direction: A' });
+        };
+        const approve = async () => S.directionApprove({ workflowPath: c.workflowPath, host: 'claude', direction: 'A', shown: 'A, then T1', context: await S.directionContext({ workflowPath: c.workflowPath }), env: noEnv(), now: NOW });
+        const stop = () => { const w = read(); return S.approvalFact(w.frontmatter, w.body, { completedVerb: 'decide', gate: 'direction-approval' })?.reason ?? null; };
+        await decide();
+        strictEqual(stop(), 'direction-approval');
+        strictEqual((await approve()).written, true);
+        strictEqual(stop(), null);
+        strictEqual((await approve()).written, false, 'a retry records nothing');
+        const asked = await S.directionContext({ workflowPath: c.workflowPath });
+        await decide();
+        strictEqual(stop(), 'direction-approval', 'the earlier answer');
+        // The context the owner answered before this entry is not this question's (C1-F5).
+        const bytes = readFileSync(c.workflowPath, 'utf8');
+        await rejects(S.directionApprove({ workflowPath: c.workflowPath, host: 'claude', direction: 'A', shown: 'A, then T1', context: asked, env: noEnv(), now: NOW }), /entered since the context was read/);
+        strictEqual(readFileSync(c.workflowPath, 'utf8'), bytes, 'nothing was written');
+        strictEqual((await approve()).written, true);
+        strictEqual(stop(), null);
+      });
+    }
+
+    it('a phase completion names a declared phase, never beside an entry, and none under an autopilot run', async (t) => {
+      const first = P.declaration.lifecycle.phases[0];
+      const c = await checkout(t, { workflowType: 'start' });
+      const append = (o, env = noEnv()) => S.appendPhase({ workflowPath: c.workflowPath, host: 'claude', event: 'updated', env, now: NOW, ...o });
+      const bytes = readFileSync(c.workflowPath, 'utf8');
+      await rejects(append({ phaseDone: 'phase-9-unknown' }), /not a phase/);
+      await rejects(append({ phaseDone: first.id, verb: first.verb, currentPhase: first.id }), /enters a phase .* or completes one/);
+      await rejects(append({ phaseNoRun: 'local-only' }), /goes with the phase it completes/);
+      strictEqual(readFileSync(c.workflowPath, 'utf8'), bytes, 'nothing was written');
+      await append({ verb: first.verb, currentPhase: first.id });
+      if (engineer) {
+        const auto = await append({ phaseDone: first.id, phaseNoRun: 'local-only' }, { ...noEnv(), AGENTIC_AUTOPILOT: 'autopilot-20261210T050000Z-abcdef' }).catch((err) => ({ phaseDone: { why: err.message } }));
+        match(auto.phaseDone.why, /autopilot/);
+      }
+      strictEqual((await append({ phaseDone: first.id, phaseNoRun: 'local-only' })).phaseDone.recorded, true);
+      const { frontmatter } = S.parseWorkflowFile(readFileSync(c.workflowPath, 'utf8'));
+      deepStrictEqual(JSON.parse(frontmatter.phase_done).result, { no_run: 'local-only' });
     });
 
     it('stops a standalone refine, a critique a persona records no outcome of, and a checkout on another branch (Codex review of C2)', async (t) => {

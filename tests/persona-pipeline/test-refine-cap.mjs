@@ -194,6 +194,7 @@ for (const persona of personasFor('scripts/lib/refine-cap.mjs')) {
     it('routes exit (c) to the declared phases, and a follow-up to the hold phase', () => {
       deepStrictEqual(C.routePosition({ route: 'decide', persona: 'engineer', start: true }), { verb: 'decide', phase: 'phase-1-brainstorm-decide' });
       deepStrictEqual(C.routePosition({ route: 'investigate', persona: 'founder', start: true }), { verb: 'investigate', phase: 'phase-1-discover' });
+      deepStrictEqual(C.routePosition({ route: 'decide', persona: 'designer', start: true }), { verb: 'decide', phase: 'phase-1-decide' });
       deepStrictEqual(C.routePosition({ route: 'follow-up', persona: 'designer', start: true }), { verb: 'refine', phase: C.HOLD_PHASE });
       deepStrictEqual(C.routePosition({ route: 'decide', persona: 'engineer', start: false }), { verb: 'decide', phase: null });
       // Every persona declares each phase a route can move a start workflow to.
@@ -380,7 +381,7 @@ for (const persona of personasFor('scripts/lib/refine-cap.mjs')) {
         await call(workflowPath, { action: 'judge', classification, evidencePass: PASS(2) });
         await call(workflowPath, { action: 'clear', gateId: GATE, exit: 'c', route: 'decide' });
         const after = fm(workflowPath);
-        deepStrictEqual([after.verb, after.current_phase, after.next_step_verb], ['decide', 'phase-1-discover', 'decide']);
+        deepStrictEqual([after.verb, after.current_phase, after.next_step_verb], ['decide', 'phase-1-decide', 'decide']);
       });
 
       it('the follow-up hold closes as a manual handoff (K-1), which only it writes', async (t) => {
@@ -408,7 +409,7 @@ for (const persona of personasFor('scripts/lib/refine-cap.mjs')) {
         await call(workflowPath, { action: 'judge', classification: cls([pblocker('F2')], { deliverable }), evidencePass: PASS(2) });
         await call(workflowPath, { action: 'clear', gateId: GATE, exit: 'c', route: 'follow-up', followUp: 'Owner reworks the flow.' });
         await S.writeRefineHold({ workflowPath, runId: RUN, gateId: GATE, to: 'critique', env: noEnv() });
-        deepStrictEqual([fm(workflowPath).verb, fm(workflowPath).current_phase, fm(workflowPath).terminal_marker], ['critique', 'phase-1-discover', false]);
+        deepStrictEqual([fm(workflowPath).verb, fm(workflowPath).current_phase, fm(workflowPath).terminal_marker], ['critique', 'phase-3-critique', false]);
       });
     }
 

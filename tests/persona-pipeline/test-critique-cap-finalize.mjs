@@ -143,11 +143,11 @@ for (const persona of PERSONAS) {
           strictEqual((await front(wf)).current_phase, 'summary-complete');
         });
         await withRepo(async (dir) => {
-          // Off: no HOME config, so no level; the same open MAJOR passes as
-          // it does today.
+          // Off, set in the config: the same open MAJOR passes. Unset is no longer
+          // off (the default level is local).
           const wf = createWorkflow(dir, 'critique');
           seed(wf, 2);
-          const { r } = await critique(dir, wf, companions, { AGENTIC_RUNTIME_ROOT: RUNTIME, HOME: await on(t, null) }, [OPEN('C1-F1', 'MAJOR')]);
+          const { r } = await critique(dir, wf, companions, { AGENTIC_RUNTIME_ROOT: RUNTIME, HOME: await on(t, 'off') }, [OPEN('C1-F1', 'MAJOR')]);
           strictEqual(r.status, 0, r.stderr);
           const fm = await front(wf);
           deepStrictEqual([fm.current_phase, fm.awaiting_owner_gate], ['summary-complete', undefined]);

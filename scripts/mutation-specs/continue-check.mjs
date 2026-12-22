@@ -244,7 +244,7 @@ export const MUTATIONS = [
   },
   {
     id: 'K37', file: STATE, tests: [TCLI],
-    from: "  if (proposedVerb === 'critique') {",
+    from: "  if (proposedVerb === 'critique' && target.phase?.gate !== 'plan-approval') {",
     to: '  if (false) {',
     why: 'the refine-critique loop loses its interactive cap (critique 3 C3-F5)',
   },
@@ -256,7 +256,7 @@ export const MUTATIONS = [
   },
   {
     id: 'K39', file: STATE, tests: [TCLI],
-    from: "    if (engineer && directionBinding(fm, body).approval.state === 'current') return null;",
+    from: "    if (approval?.state === 'current' && approval.doc.id !== before) return null;",
     to: '    if (engineer) return null;',
     why: 'compose runs after decide with no direction approval on record (critique 3 C3-F5)',
   },

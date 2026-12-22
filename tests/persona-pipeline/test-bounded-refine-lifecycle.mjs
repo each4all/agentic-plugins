@@ -7,10 +7,11 @@
 // test-bounded-refine-lifecycle-e2e.mjs (large tier).
 
 import { describe, it } from 'node:test';
-import { deepStrictEqual, match, ok, strictEqual } from 'node:assert/strict';
+import { deepStrictEqual, match, ok, rejects, strictEqual } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { bounded, cls, row } from './_bounded-refine-fixture.mjs';
 
@@ -222,11 +223,58 @@ describe('engineer: the lifecycle batch (medium)', () => {
       writeFileSync(join(dir, 'a.txt'), 'changed\n');
       D.good('batchRow', { TEXT_DIR: d, PASS_ID: p });
       D.good('batchPresent', { TEXT_DIR: d, PASS_ID: p });
+      // CONTINUED accepts only for the session that holds the phase's claim,
+      // and never rejects (ADR-0074 Decision 3; W1b): none is held here.
+      for (const [decision, why] of [['accept', /no claim of a continued refine phase is held/], ['abandon', /goes with accept only|goes with a decide that accepts the whole batch/]]) {
+        const c = D.run('batchDecide', { TEXT_DIR: d, PASS_ID: p, DECISION: decision, CONTINUED: 'yes' });
+        strictEqual(c.status, 1, c.stdout);
+        match(c.stderr, why);
+      }
+      strictEqual(openPass(R, wf).batch.state, 'presented');
       writeFileSync(join(d, 'reject.txt'), '\uFEFF\n');
-      const r = D.run('batchDecide', { TEXT_DIR: d, PASS_ID: p, DECISION: 'reject' });
+      const r = D.run('batchDecide', { TEXT_DIR: d, PASS_ID: p, DECISION: 'reject', CONTINUED: '' });
       strictEqual(r.status, 1, r.stdout);
       match(r.stderr, /names no row/);
       strictEqual(openPass(R, wf).batch.state, 'presented');
+    });
+  });
+
+  it('a continued batch is accepted by its own write alone: this session\'s claim of the phase, no owner gate, the whole batch', async () => {
+    const R = await bounded('engineer');
+    const S = await import(pathToFileURL(R.F.P.path('scripts/state.mjs')).href);
+    await R.F.withRepo(async (dir) => {
+      commitFiles(dir, { 'a.txt': 'a\n' });
+      const wf = R.F.createWorkflow(dir, 'refine', { type: 'start' });
+      R.F.state('append', '--workflow-path', wf, '--host', 'claude', '--current-phase', 'phase-6-resolve');
+      const read = () => S.parseWorkflowFile(readFileSync(wf, 'utf8'));
+      const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('AGENTIC_')));
+      const me = (session) => ({ host: 'claude', session, pid: 4242, fingerprint: { kind: 'linux_proc_starttime', starttime: '100', command: 'claude', clock: null } });
+      const seams = (session) => ({ executorOf: async () => ({ ok: true, executor: me(session) }) });
+      const D = R.drive(dir);
+      const id = D.start();
+      const before = read();
+      const took = await S.continueClaim({
+        op: 'take', workflowPath: wf, repoRoot: dir, transition: 'phase:phase-6-resolve', expectRevision: before.frontmatter.revision, expectDigest: S.publicationDigest(before.frontmatter, before.body),
+        env, resolveLevel: async () => ({ level: 'local', reason: null, detail: null, stepBudget: 3 }), livenessOf: async () => 'live', ...seams('sess-me'),
+      });
+      ok(took.claim, JSON.stringify(took));
+      const p = D.open(id);
+      D.good('batchBegin', { PASS_ID: p, BASELINE: 'git' });
+      const d = await D.texts({ 'row.json': { id: 'F1' }, 'table.txt': '| F1 | MAJOR | fix |' });
+      writeFileSync(join(dir, 'a.txt'), 'changed\n');
+      D.good('batchRow', { TEXT_DIR: d, PASS_ID: p });
+      D.good('batchPresent', { TEXT_DIR: d, PASS_ID: p });
+      const decide = (session = 'sess-me', over = {}) => S.writeRefineBatch({ workflowPath: wf, repoRoot: dir, host: 'claude', action: 'decide', passId: p, continued: true, env, ...seams(session), ...over });
+      await rejects(decide('sess-me', { reject: ['F1'] }), /rejecting or abandoning rows is the owner's/);
+      await rejects(decide('sess-other'), /this session holds no claim of the refine phase/);
+      // A gate raised after the table was shown is the owner's.
+      const presented = readFileSync(wf, 'utf8');
+      writeFileSync(wf, presented.replace('\n---\n', '\nawaiting_owner_gate: scope-routing\nawaiting_owner_since: "2026-12-21T10:00:00Z"\nawaiting_owner_pointer: "docs/scope.md#open"\n---\n'));
+      await rejects(decide(), /the owner gate scope-routing is pending: the batch is the owner's/);
+      writeFileSync(wf, presented);
+      strictEqual(openPass(R, wf).batch.state, 'presented');
+      await decide();
+      strictEqual(openPass(R, wf).batch.state, 'accepted');
     });
   });
 

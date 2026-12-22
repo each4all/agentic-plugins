@@ -3010,3 +3010,20 @@ Known limits, on rarer paths than the ones fixed (the owner rule of
   read as JavaScript normalizes it.
 - Exit (b) with no pass settled still needs a critique recorded before the
   run; a first run with none has no evidence, and the builder says so.
+
+## Amendment 2026-12-21 — Decision 6: the batch under interactive continuation (ADR-0074, W1b)
+
+**Why.** ADR-0074 Decision 3 passes refine's choice of findings and its one
+confirmation per pass for engineer, where a refine-verify reviews the code,
+and lists this amendment in its Decision 7, item 5.
+
+**What changed.** Decision 6 states when the confirmation passes and what
+stays recorded. The batch's record, its rollback and every refusal are
+unchanged: only who gives the accept differs.
+
+**How it is built.** The decision block of `bounded-refine.md` takes
+`CONTINUED`. `yes` goes with accept alone, and the block reads the claim
+(`continue-claim --op status --check-executor true`): it must be this
+session's, for `phase:phase-6-resolve`. A phase the owner's answer or a resume
+led to holds no such claim, so its batch is asked about. The founder's and the
+designer's block has no such value.

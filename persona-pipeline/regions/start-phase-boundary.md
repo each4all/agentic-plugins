@@ -1,5 +1,8 @@
-Each phase boundary writes state via `state.mjs append --verb <verb>
---current-phase <phase> --next-action-file <file> --event updated` and
+Each phase is entered once with § Enter a phase of
+`core/skills/_shared/references/phase-boundary.md`, before it reads,
+dispatches or writes anything, and its last write is § Complete the phase
+there; § The boundary then checks whether the lifecycle goes on to the next
+phase without asking (ADR-0074 Decision 5, item 2). Between the two, the phase
 dispatches
 the per-phase peer ensemble per
 `core/skills/_shared/references/ensemble-protocol.md` (always-max). Every text
@@ -124,7 +127,11 @@ phase (ADR-0066 PC2b):
   --next-action-file <the next phase's action>`, and continue at that phase
   (never for `refine-cap`, which both commands refuse: only refine's own
   writer, in the release that adds it, records it and, in its Owner decision
-  step run in the lifecycle's refine phase, clears it). The
+  step run in the lifecycle's refine phase, clears it). That clear is not
+  `critique-cap`'s: a refine or a critique chosen there is refused without the
+  rounds granted (`--grant-critique-rounds`), so clear that gate with the
+  command of `core/skills/_shared/references/lifecycle-critique.md` § After
+  the phase, item 2. The
   verb's own resolving step (decide's Owner selection, refine's Owner
   decision), run inside the lifecycle, clears the gate and stops instead of
   making the verb's terminal write; resume the lifecycle from it. A

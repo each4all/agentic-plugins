@@ -14687,6 +14687,539 @@
         ]
       },
       "why": "ADR-0074 Decision 4, item 3 (W1a): a continued step enters with CONTINUE_DIR; the resume checks its basis (continue-step --op basis) and passes it to the append as --expect-revision/--expect-digest (\"$@\"), and ends the claim stopped (continue-step --op release) when the basis is refused, the append fails, or it did not check the basis"
+    },
+    {
+      "runbooks": [
+        "designer/start",
+        "engineer/start",
+        "founder/start"
+      ],
+      "op": "insert-call",
+      "where": "call:state.mjs read",
+      "from": "state.mjs append",
+      "to": {
+        "script": "state.mjs",
+        "sub": "continue-resume",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ]
+        ]
+      },
+      "why": "ADR-0074 Decision 4, item 3 (W1b): before the resume's own write, continue-resume ends what an interrupted continuation left, opens the owner's budget and reads where the phase stood; the append then compares the workflow as it left it (--expect-revision/--expect-digest, in \"$@\"), so a claim another session takes in between refuses the write"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "remove-call",
+      "where": "call:state.mjs append#2",
+      "from": {
+        "script": "state.mjs",
+        "sub": "append",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--verb",
+            "investigate"
+          ],
+          [
+            "--current-phase",
+            "phase-1-brainstorm-investigate"
+          ],
+          [
+            "--next-action",
+            "Generate option candidates and gather supporting evidence"
+          ],
+          [
+            "--event",
+            "updated"
+          ]
+        ]
+      },
+      "to": null,
+      "why": "ADR-0074 Decision 5, item 2 (W1b): each phase is entered once with the phase-boundary reference's Enter block, which makes this same append with the phase's entry marker; the command's own append is gone, so a phase has one entry"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "remove-call",
+      "where": "call:state.mjs append#2",
+      "from": {
+        "script": "state.mjs",
+        "sub": "append",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--verb",
+            "frame"
+          ],
+          [
+            "--current-phase",
+            "phase-1-brainstorm-frame"
+          ],
+          [
+            "--next-action",
+            "Frame options across 5 perspectives"
+          ],
+          [
+            "--event",
+            "updated"
+          ]
+        ]
+      },
+      "to": null,
+      "why": "ADR-0074 Decision 5, item 2 (W1b): each phase is entered once with the phase-boundary reference's Enter block, which makes this same append with the phase's entry marker; the command's own append is gone, so a phase has one entry"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "remove-call",
+      "where": "call:state.mjs append#2",
+      "from": {
+        "script": "state.mjs",
+        "sub": "append",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--verb",
+            "decide"
+          ],
+          [
+            "--current-phase",
+            "phase-1-brainstorm-decide"
+          ],
+          [
+            "--next-action",
+            "Recommend direction and obtain user approval"
+          ],
+          [
+            "--event",
+            "updated"
+          ]
+        ]
+      },
+      "to": null,
+      "why": "ADR-0074 Decision 5, item 2 (W1b): each phase is entered once with the phase-boundary reference's Enter block, which makes this same append with the phase's entry marker; the command's own append is gone, so a phase has one entry"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "remove-call",
+      "where": "call:state.mjs find-active#4",
+      "from": {
+        "script": "state.mjs",
+        "sub": "find-active",
+        "args": [
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ]
+        ]
+      },
+      "to": null,
+      "why": "ADR-0074 Decision 5, item 2 (W1b): each phase is entered once with the phase-boundary reference's Enter block, which makes this same append with the phase's entry marker; the command's own append is gone, so a phase has one entry"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "remove-call",
+      "where": "call:state.mjs append#3",
+      "from": {
+        "script": "state.mjs",
+        "sub": "append",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--verb",
+            "investigate"
+          ],
+          [
+            "--profile",
+            "analysis"
+          ],
+          [
+            "--current-phase",
+            "phase-2-explore"
+          ],
+          [
+            "--next-action",
+            "Map current codebase state and integration points"
+          ],
+          [
+            "--event",
+            "updated"
+          ]
+        ]
+      },
+      "to": null,
+      "why": "ADR-0074 Decision 5, item 2 (W1b): each phase is entered once with the phase-boundary reference's Enter block, which makes this same append with the phase's entry marker; the command's own append is gone, so a phase has one entry"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "remove-call",
+      "where": "call:state.mjs find-active#5",
+      "from": {
+        "script": "state.mjs",
+        "sub": "find-active",
+        "args": [
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ]
+        ]
+      },
+      "to": null,
+      "why": "ADR-0074 Decision 5, item 2 (W1b): each phase is entered once with the phase-boundary reference's Enter block, which makes this same append with the phase's entry marker; the command's own append is gone, so a phase has one entry"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "remove-call",
+      "where": "call:state.mjs append#3",
+      "from": {
+        "script": "state.mjs",
+        "sub": "append",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--verb",
+            "compose"
+          ],
+          [
+            "--profile",
+            "plan"
+          ],
+          [
+            "--current-phase",
+            "phase-3-plan"
+          ],
+          [
+            "--next-action",
+            "Produce plan artifact"
+          ],
+          [
+            "--event",
+            "updated"
+          ]
+        ]
+      },
+      "to": null,
+      "why": "ADR-0074 Decision 5, item 2 (W1b): each phase is entered once with the phase-boundary reference's Enter block, which makes this same append with the phase's entry marker; the command's own append is gone, so a phase has one entry"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "remove-call",
+      "where": "call:state.mjs append#3",
+      "from": {
+        "script": "state.mjs",
+        "sub": "append",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--verb",
+            "critique"
+          ],
+          [
+            "--current-phase",
+            "phase-3-verify"
+          ],
+          [
+            "--next-action",
+            "Verify plan completeness and feasibility"
+          ],
+          [
+            "--event",
+            "updated"
+          ]
+        ]
+      },
+      "to": null,
+      "why": "ADR-0074 Decision 5, item 2 (W1b): each phase is entered once with the phase-boundary reference's Enter block, which makes this same append with the phase's entry marker; the command's own append is gone, so a phase has one entry"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "remove-call",
+      "where": "call:state.mjs find-active#5",
+      "from": {
+        "script": "state.mjs",
+        "sub": "find-active",
+        "args": [
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ]
+        ]
+      },
+      "to": null,
+      "why": "ADR-0074 Decision 5, item 2 (W1b): each phase is entered once with the phase-boundary reference's Enter block, which makes this same append with the phase's entry marker; the command's own append is gone, so a phase has one entry"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "remove-call",
+      "where": "call:state.mjs append#4",
+      "from": {
+        "script": "state.mjs",
+        "sub": "append",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--verb",
+            "compose"
+          ],
+          [
+            "--profile",
+            "code"
+          ],
+          [
+            "--current-phase",
+            "phase-4-implement"
+          ],
+          [
+            "--next-action",
+            "RED-GREEN-REFACTOR loop per planned task"
+          ],
+          [
+            "--event",
+            "updated"
+          ]
+        ]
+      },
+      "to": null,
+      "why": "ADR-0074 Decision 5, item 2 (W1b): each phase is entered once with the phase-boundary reference's Enter block, which makes this same append with the phase's entry marker; the command's own append is gone, so a phase has one entry"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "remove-call",
+      "where": "call:state.mjs find-active#6",
+      "from": {
+        "script": "state.mjs",
+        "sub": "find-active",
+        "args": [
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ]
+        ]
+      },
+      "to": null,
+      "why": "ADR-0074 Decision 5, item 2 (W1b): each phase is entered once with the phase-boundary reference's Enter block, which makes this same append with the phase's entry marker; the command's own append is gone, so a phase has one entry"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "remove-call",
+      "where": "call:state.mjs lifecycle-critique-status",
+      "from": {
+        "script": "state.mjs",
+        "sub": "lifecycle-critique-status",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ]
+        ]
+      },
+      "to": null,
+      "why": "ADR-0074 Decision 5, item 2 (W1b): each phase is entered once with the phase-boundary reference's Enter block, which makes this same append with the phase's entry marker; the command's own append is gone, so a phase has one entry"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "remove-call",
+      "where": "call:state.mjs append#4",
+      "from": {
+        "script": "state.mjs",
+        "sub": "append",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--verb",
+            "critique"
+          ],
+          [
+            "--profile",
+            "parallel-review"
+          ],
+          [
+            "--current-phase",
+            "phase-5-review"
+          ],
+          [
+            "--next-action",
+            "Multi-perspective code review + Codex working-tree review"
+          ],
+          [
+            "--event",
+            "updated"
+          ]
+        ]
+      },
+      "to": null,
+      "why": "ADR-0074 Decision 5, item 2 (W1b): each phase is entered once with the phase-boundary reference's Enter block, which makes this same append with the phase's entry marker; the command's own append is gone, so a phase has one entry"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "remove-call",
+      "where": "call:state.mjs find-active#6",
+      "from": {
+        "script": "state.mjs",
+        "sub": "find-active",
+        "args": [
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ]
+        ]
+      },
+      "to": null,
+      "why": "ADR-0074 Decision 5, item 2 (W1b): each phase is entered once with the phase-boundary reference's Enter block, which makes this same append with the phase's entry marker; the command's own append is gone, so a phase has one entry"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "remove-call",
+      "where": "call:state.mjs append#4",
+      "from": {
+        "script": "state.mjs",
+        "sub": "append",
+        "args": [
+          [
+            "--workflow-path",
+            "$ACTIVE"
+          ],
+          [
+            "--host",
+            "${AGENTIC_HOST:-claude}"
+          ],
+          [
+            "--verb",
+            "refine"
+          ],
+          [
+            "--current-phase",
+            "phase-6-resolve"
+          ],
+          [
+            "--next-action",
+            "Address findings; converge or escalate same-finding recurrence"
+          ],
+          [
+            "--event",
+            "updated"
+          ]
+        ]
+      },
+      "to": null,
+      "why": "ADR-0074 Decision 5, item 2 (W1b): each phase is entered once with the phase-boundary reference's Enter block, which makes this same append with the phase's entry marker; the command's own append is gone, so a phase has one entry"
+    },
+    {
+      "runbooks": [
+        "engineer/start"
+      ],
+      "op": "remove-call",
+      "where": "call:state.mjs find-active#6",
+      "from": {
+        "script": "state.mjs",
+        "sub": "find-active",
+        "args": [
+          [
+            "--repo-root",
+            "$REPO_ROOT"
+          ]
+        ]
+      },
+      "to": null,
+      "why": "ADR-0074 Decision 5, item 2 (W1b): each phase is entered once with the phase-boundary reference's Enter block, which makes this same append with the phase's entry marker; the command's own append is gone, so a phase has one entry"
     }
   ],
   "runbooks": {

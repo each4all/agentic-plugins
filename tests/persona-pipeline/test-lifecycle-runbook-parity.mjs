@@ -1,13 +1,13 @@
-// ADR-0074 Decision 5, item 2 (C2-continue-check, owner decision O1 of
-// 2026-12-10): the start lifecycle a persona declares (persona.json
-// `lifecycle`, format 1.5) is the one its start runbook records. Small: text.
+// ADR-0074 Decision 5, item 2 (W1b): the start lifecycle a persona declares
+// (persona.json `lifecycle`) is the one its phase boundary reference tables
+// and its start runbooks enter. Small: text.
 //
-// Each `state.mjs append` in commands/start.md that names a literal
-// `--current-phase` and `--verb` records a declared phase with that verb, and
-// each declared phase is recorded so by the runbook, the bootstrap's
-// `create` included. Engineer's bootstrap marker (phase-1-discover, which
-// its brainstorm replaces in the next block) is no lifecycle phase. Codex
-// runs the same command text, so one runbook holds for both hosts.
+// Each phase is entered by the reference's one entry block, which reads the
+// verb from the declaration, so what can drift is the table (phase, verb,
+// what it goes on to) and a runbook that never names a phase. A runbook's own
+// `state.mjs append` that records a phase with a verb would be a second
+// entry. Engineer's bootstrap marker (phase-1-discover, which its brainstorm
+// replaces) is no lifecycle phase.
 
 import { describe, it } from 'node:test';
 import { deepStrictEqual, ok } from 'node:assert/strict';
@@ -36,19 +36,24 @@ for (const persona of personasFor('scripts/state.mjs')) {
     const runbook = readFileSync(join(REPO_ROOT, 'plugins', persona, 'commands', 'start.md'), 'utf8');
     const calls = recorded(runbook);
 
-    it('records each declared phase with its verb, and no other phase with a verb', () => {
-      ok(calls.length > 0, 'the runbook records a phase (guards a vacuous pass)');
-      const declared = new Map(lifecycle.phases.map((p) => [p.id, p.verb]));
-      const bootstrap = calls.filter((c) => c.call === 'create');
-      deepStrictEqual(bootstrap.map((c) => [c.phase, c.verb]), [['phase-1-discover', 'investigate']]);
-      for (const c of calls) {
-        if (c.call === 'create' && !declared.has(c.phase)) continue;
-        deepStrictEqual([c.phase, declared.get(c.phase)], [c.phase, c.verb], `${c.call} records ${c.phase} with ${c.verb}`);
+    // The follow-up hold is recorded by refine's own writer at exit (c)
+    // (state.mjs refine-cap, ADR-0073 Decision 3), never entered.
+    const entered = lifecycle.phases.filter((p) => p.id !== 'phase-8-refine-cap-hold');
+
+    it('the reference tables each declared phase with its verb and where it goes on to', () => {
+      const reference = readFileSync(join(REPO_ROOT, 'plugins', persona, 'core/skills/_shared/references/phase-boundary.md'), 'utf8');
+      const rows = [...reference.matchAll(/^\| `(phase-[a-z0-9-]+)` \| ([a-z]+) \| ([^|]+) \|/gm)]
+        .map((m) => [m[1], m[2], [...m[3].matchAll(/`([a-z0-9-]+)`/g)].map((x) => x[1])]);
+      deepStrictEqual(rows, entered.map((p) => [p.id, p.verb, p.next]));
+    });
+
+    it('each start surface names every declared phase, and no block of its own enters one', () => {
+      const skill = readFileSync(join(REPO_ROOT, 'plugins', persona, 'core/skills/start/SKILL.md'), 'utf8');
+      for (const [label, text] of [['command', runbook], ['skill', skill]]) {
+        for (const p of entered) ok(text.includes(p.id), `${label}: ${p.id} is declared but never named`);
+        ok(text.includes('references/phase-boundary.md'), `${label} points to the reference`);
       }
-      const seen = new Set(calls.map((c) => c.phase));
-      // The follow-up hold is recorded by refine's own writer at exit (c)
-      // (state.mjs refine-cap, ADR-0073 Decision 3), not by a runbook call.
-      for (const p of lifecycle.phases) if (p.id !== 'phase-8-refine-cap-hold') ok(seen.has(p.id), `${p.id} is declared but the runbook never records it`);
+      deepStrictEqual(calls.map((c) => [c.call, c.phase, c.verb]), [['create', 'phase-1-discover', 'investigate']]);
     });
 
     it('ends at the commit with the commit surface, at the owner\'s publish without it', () => {

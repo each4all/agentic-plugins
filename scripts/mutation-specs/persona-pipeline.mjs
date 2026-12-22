@@ -2243,7 +2243,7 @@ export const MUTATIONS = [
   },
   {
     id: 'M68', tests: [T_CONTRACT],
-    prepare: (copy, tools) => templateDefect(copy, tools, { template: 'regions/start-phase-boundary.md', from: 'Each phase boundary writes state via', to: 'No phase boundary writes state via' }),
+    prepare: (copy, tools) => templateDefect(copy, tools, { template: 'regions/start-phase-boundary.md', from: '§ Enter a phase of', to: '§ Read a phase of' }),
     killed_by: templateCaught('regions/start-phase-boundary.md', /^start lifecycle: /),
     why: 'start stops writing state at its phase boundaries',
   },
@@ -3129,7 +3129,7 @@ export const MUTATIONS = [
   // gate is cleared on that branch only, never on a workflow start refuses.
   {
     id: 'G76', tests: [T_SKILL],
-    prepare: (copy, tools) => templateDefect(copy, tools, { template: 'regions/skill-start-command-intro.md', from: '2. **Active-workflow branching.** `workflow_type` `start` → resume:', to: '2. **Active-workflow branching.** `workflow_type` `verb-chain` → resume:' }),
+    prepare: (copy, tools) => templateDefect(copy, tools, { template: 'regions/skill-start-command-intro.md', from: '2. **Active-workflow branching.** `workflow_type` `start` → resume. First,', to: '2. **Active-workflow branching.** `workflow_type` `verb-chain` → resume. First,' }),
     killed_by: templateCaught('regions/skill-start-command-intro.md', /^the Codex entry runs the command's Phase 0 in its order$/),
     why: 'the start skill resumes a single-verb workflow into the lifecycle (the predicate the order check alone did not see)',
   },

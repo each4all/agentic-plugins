@@ -140,7 +140,8 @@ printf '%s\n' "$CONTEXT"
 ```
 
 3. Set `CONFIDENCE` to `HIGH` only when the approval is `current`, no
-   finding the plan took in changes the direction, the plan neither adds nor
+   finding the plan took in changes the direction, no CRITICAL its plan-verify
+   raised is still open in the plan as recorded, the plan neither adds nor
    drops a deliverable, and no owner gate is pending (outside a start
    lifecycle, the proposal you recorded must also be `HIGH`); to `MEDIUM` when the plan stays within the direction but you
    are not sure of it. A plan that changes the direction, or adds or drops a

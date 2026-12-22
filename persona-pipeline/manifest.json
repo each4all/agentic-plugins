@@ -18,6 +18,17 @@
       "requires": []
     },
     {
+      "id": "lib-phase-done",
+      "source": "files/scripts/lib/phase-done.mjs",
+      "dest": "scripts/lib/phase-done.mjs",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "requires": []
+    },
+    {
       "id": "lib-cli-entry",
       "source": "files/scripts/lib/cli-entry.mjs",
       "dest": "scripts/lib/cli-entry.mjs",
@@ -4295,6 +4306,26 @@
       "substitutions": {
         "persona": {
           "field": "name",
+          "context": "markdown"
+        }
+      }
+    },
+    {
+      "id": "phase-boundary",
+      "template": "regions/phase-boundary.md",
+      "dest": "core/skills/_shared/references/phase-boundary.md",
+      "personas": [
+        "designer",
+        "engineer",
+        "founder"
+      ],
+      "substitutions": {
+        "persona": {
+          "field": "name",
+          "context": "markdown"
+        },
+        "deliverable_noun": {
+          "field": "deliverable_noun",
           "context": "markdown"
         }
       }

@@ -1770,7 +1770,7 @@ describe('runbook regions: the contracts hold for every enrolled persona', { con
             // that a verb's own finish-verb never runs inside the lifecycle.
             it('start lifecycle: each phase boundary writes state and dispatches its ensemble, settles each attempt by run id, records and clears owner gates, and never runs a verb\'s finish-verb, before the terminal block', () => {
               const boundary = squash(region(text, 'start-phase-boundary'));
-              ok(boundary.includes('Each phase boundary writes state via `state.mjs append --verb <verb> --current-phase <phase> --next-action-file <file> --event updated`'), 'the state write at each boundary');
+              ok(boundary.includes('Each phase is entered once with § Enter a phase of `core/skills/_shared/references/phase-boundary.md`') && boundary.includes('its last write is § Complete the phase there; § The boundary then checks'), 'the state writes at each boundary (W1b)');
               // Contract (ADR-0059, amendment of 2026-10-10): the agent writing at a
               // boundary — every text a write carries is a file it wrote.
               ok(boundary.includes('Every text a write carries (a phase note, a next action, a summary, an owner\'s decision) reaches `state.mjs` and `peer-runner.mjs` as a file, never the text in a command') && boundary.includes('With the file-writing tool, write each text of the phase\'s own writes into it'), 'the boundary writes take files');
@@ -1782,7 +1782,7 @@ describe('runbook regions: the contracts hold for every enrolled persona', { con
               ok(boundary.includes('so once that settle has succeeded, release the directory with this block, a run launched or not') && boundary.includes('runs it once per attempt'), 'each attempt\'s dispatch directory is released after its settle');
               ok(boundary.includes("DISPATCH_TEXT_DIR='<the dispatch directory of the attempt whose settle succeeded>' ") && boundary.includes("TEXT_DIR='<the text directory of the phase>' "), 'the attempt release and the phase release are blocks of their own');
               ok(!boundary.includes('for RELEASE_PATH in "$TEXT_DIR" "$DISPATCH_TEXT_DIR"; do'), 'the phase release no longer stands for the last attempt only');
-              ok(boundary.includes('and dispatches the per-phase peer ensemble'), 'the per-phase ensemble');
+              ok(boundary.includes('the phase dispatches the per-phase peer ensemble'), 'the per-phase ensemble');
               for (const rule of [
                 '`peer-runner.mjs settle --phase <verb> --run-id <that attempt\'s run id>`',
                 'A repeated phase dispatches under a new run id.',

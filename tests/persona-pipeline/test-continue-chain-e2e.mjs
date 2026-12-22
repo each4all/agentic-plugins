@@ -26,7 +26,8 @@ import { PERSONAS, REPO_ROOT, SHELLS, TEXT_DIR_LINE, fill, verbRunbookFixture } 
 
 const RUNTIME = join(REPO_ROOT, 'plugins', 'runtime');
 const ADVICE_LINE = "TEXT_DIR='<the directory holding advice.json>'";
-const BOUNDARY_LINE = "BOUNDARY='<verb at a verb end; close-done after a close without a commit; empty at any other stop>'";
+const BOUNDARY_LINE = "BOUNDARY='<verb at a verb end; start-phase after a lifecycle phase recorded its completion; close-done after a close without a commit; interrupted when the owner cuts a lifecycle phase short; empty at any other stop>'";
+const TO_PHASE_LINE = "TO_PHASE='<with start-phase, the phase id chosen where the phase leads to more than one, or end; empty otherwise>'";
 const ENTERED_LINE = "ENTERED_DIR='<the CONTINUE_DIR this step was entered with; empty when the owner typed its command>'";
 const HOST_LINE = "CONTINUE_HOST='<claude|codex>'";
 const CLOSE_LINE = "CLOSE_DIR='<the directory a close printed as CLOSE_DIR=; empty otherwise>'";
@@ -59,6 +60,7 @@ for (const persona of PERSONAS) {
   async function boundary({ boundary = 'verb', entered = '', host = 'claude' } = {}) {
     let b = completion.replaceAll('<plugin-root>', P.root);
     b = fill(b, BOUNDARY_LINE, `BOUNDARY='${boundary}'`);
+    b = fill(b, TO_PHASE_LINE, "TO_PHASE=''");
     b = fill(b, ENTERED_LINE, `ENTERED_DIR='${entered}'`);
     b = fill(b, HOST_LINE, `CONTINUE_HOST='${host}'`);
     b = fill(b, CLOSE_LINE, "CLOSE_DIR=''");

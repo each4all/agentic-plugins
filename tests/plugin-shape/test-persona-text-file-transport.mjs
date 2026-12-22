@@ -212,6 +212,10 @@ const PLACEHOLDER_VARS = new Set(['TEXT_DIR', 'ARGS_DIR', 'DISPATCH_DIR', 'DISPA
   // the host, enums held by a `case`, and the directories a continue block or
   // a close printed (ENTERED_DIR, CLOSE_DIR), refused unfilled by a `case`.
   'BOUNDARY', 'CONTINUE_HOST', 'ENTERED_DIR', 'CLOSE_DIR',
+  // The start lifecycle's boundary (W1b): the phase chosen where one leads to
+  // two, a phase id's grammar held by a `case`; why a phase launched no peer
+  // and whether a continued phase accepts its batch, enums held by a `case`.
+  'TO_PHASE', 'NO_RUN', 'CONTINUED', 'CONTINUE_DIR',
   // The lifecycle critique's close (ADR-0073 Decision 6, amendment of
   // 2026-12-20): the ledger id and generation critique-scope printed, held to
   // lowercase hex and to digits by a `case`; and the reason no review run
@@ -225,6 +229,7 @@ const ALLOWED_INLINE = [
   ['--next-action', '"Run ${VERB} skill"'],
   ['--next-action', '"Run Phase 1 discover+frame+decide composite"'],
   ['--next-action', '"$NEXT_ACTION"'],
+  ['--next-action', '"Address findings; converge or escalate same-finding recurrence"'],
   ['--next-action', '"Owner decision, after a bounded consensus round: $PROPOSED"'],
   ['--next-action', '"Commit the confirmed staging set with /${PERSONA}:commit"'],
   ['--next-action', "'Commit the refined change; the recurring finding is deferred'"],
@@ -236,15 +241,6 @@ const ALLOWED_INLINE = [
   ['--next-action', "'Compose the flows/specs for the chosen direction (/designer:compose)'"],
   ['--next-action', "'Compose the planning artifact for the chosen direction'"],
   // engineer's authored start: each phase's fixed next action.
-  ['--next-action', '"Generate option candidates and gather supporting evidence"'],
-  ['--next-action', '"Frame options across 5 perspectives"'],
-  ['--next-action', '"Recommend direction and obtain user approval"'],
-  ['--next-action', '"Map current codebase state and integration points"'],
-  ['--next-action', '"Produce plan artifact"'],
-  ['--next-action', '"Verify plan completeness and feasibility"'],
-  ['--next-action', '"RED-GREEN-REFACTOR loop per planned task"'],
-  ['--next-action', '"Multi-perspective code review + Codex working-tree review"'],
-  ['--next-action', '"Address findings; converge or escalate same-finding recurrence"'],
   ['--phase-note', '"Resumed from prior verb."'],
   // A profiled resume's note: the expansion of the profile the block read
   // (AGENTIC_PROFILE, else profile.txt) and checked as one word before any
