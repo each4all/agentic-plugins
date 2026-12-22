@@ -49,10 +49,14 @@ function layers(t, { user = null, repo = null } = {}) {
 const load = ({ home, repoRoot }, env = CLEAN_ENV) => loadInteractiveContinueConfig({ repoRoot, homeDir: home, env });
 
 describe('interactive_continue precedence (ADR-0074 Decision 1, item 3)', () => {
-  it('unset in both layers is off, not yet enabled (the rollout default)', (t) => {
-    strictEqual(INTERACTIVE_CONTINUE_UNSET_LEVEL, 'off');
+  it('unset in both layers is local, the shipped default (Decision 1, item 2; W1b), and either layer turns it off', (t) => {
+    strictEqual(INTERACTIVE_CONTINUE_UNSET_LEVEL, 'local');
     const r = load(layers(t));
-    deepStrictEqual([r.ok, r.level, r.reason], [true, 'off', 'not-yet-enabled']);
+    deepStrictEqual([r.ok, r.level, r.reason], [true, 'local', 'default']);
+    const user = load(layers(t, { user: 'interactive_continue = "off"\n' }));
+    deepStrictEqual([user.level, user.reason], ['off', 'set-by-user']);
+    const repo = load(layers(t, { repo: 'interactive_continue = "off"\n' }));
+    deepStrictEqual([repo.level, repo.reason], ['off', 'lowered-by-repo']);
   });
 
   it('the report declares the continued-step budget, whatever the level (ADR-0074 Decision 4, item 3)', (t) => {
@@ -79,7 +83,7 @@ describe('interactive_continue precedence (ADR-0074 Decision 1, item 3)', () => 
     deepStrictEqual([r.level, r.reason, r.repo_raise_ignored], ['local', 'set-by-user', true]);
     ok(r.ignored_repo_keys.includes('interactive_continue'));
     const unset = load(layers(t, { repo: 'interactive_continue = "land"\n' }));
-    deepStrictEqual([unset.level, unset.repo_raise_ignored], ['off', true]);
+    deepStrictEqual([unset.level, unset.repo_raise_ignored], ['local', true]);
   });
 
   it("grants in a repository's file are ignored and reported", (t) => {
@@ -311,7 +315,7 @@ describe('the land grant resolver (ADR-0074 Decision 1, items 4 and 5)', () => {
       ['not listed', { user: 'interactive_continue = "land"\ninteractive_continue_land_grants = "github.com/acme/other"\n' }, {}, {}, 'not-listed'],
       ['no list', { user: 'interactive_continue = "land"\n' }, {}, {}, 'not-listed'],
       ['level local', { user: 'interactive_continue = "local"\ninteractive_continue_land_grants = "github.com/acme/app"\n' }, {}, {}, 'level-local'],
-      ['unset level', { user: 'interactive_continue_land_grants = "github.com/acme/app"\n' }, {}, {}, 'level-off'],
+      ['unset level', { user: 'interactive_continue_land_grants = "github.com/acme/app"\n' }, {}, {}, 'level-local'],
       ['raised by the repo file', { user: 'interactive_continue = "local"\ninteractive_continue_land_grants = "github.com/acme/app"\n', repo: 'interactive_continue = "land"\n' }, {}, {}, 'level-local'],
       ['lowered by the repo file', { user: GRANTED_USER, repo: 'interactive_continue = "local"\n' }, {}, {}, 'level-local'],
       ['invalid list', { user: 'interactive_continue = "land"\ninteractive_continue_land_grants = "acme/app"\n' }, {}, {}, 'grants-invalid'],

@@ -16,7 +16,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { bounded, cls } from './_bounded-refine-fixture.mjs';
-import { blocks } from './_verb-runbook-fixture.mjs';
+import { phaseBoundary } from './_phase-boundary-fixture.mjs';
 
 const SHELLS = ['bash', 'zsh'].filter((sh) => spawnSync(sh, ['-c', 'true']).status === 0);
 
@@ -25,14 +25,12 @@ describe('engineer: a lifecycle refine phase, end to end (large)', () => {
     it(`${shell}: one pass, one batch confirmation, the run complete, the lifecycle still open`, async () => {
       const R = await bounded('engineer');
       await R.F.withRepo(async (dir) => {
-        // The lifecycle at its critique phase; the start command's own Phase 6
+        // The lifecycle at its critique phase; the phase boundary's entry
         // block makes it a refine at its refine phase.
         const wf = R.F.createWorkflow(dir, 'critique', { type: 'start' });
         const D = R.drive(dir, { shell });
         strictEqual(D.run('start').status, 1, 'no run before the refine phase');
-        const startText = readFileSync(R.F.P.path('commands/start.md'), 'utf8');
-        const phase6 = blocks(startText.slice(startText.indexOf('## Phase 6 — Resolve (refine)'), startText.indexOf('## Phase 7')))[0];
-        const entered = R.F.runBlock(shell, dir, phase6);
+        const entered = phaseBoundary(R.F).enter(shell, dir, 'phase-6-resolve');
         strictEqual(entered.status, 0, entered.stderr);
         const before = await R.fm(wf);
         deepStrictEqual([before.verb, before.current_phase], ['refine', 'phase-6-resolve']);

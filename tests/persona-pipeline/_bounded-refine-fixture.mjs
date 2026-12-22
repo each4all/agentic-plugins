@@ -108,7 +108,7 @@ export async function bounded(persona) {
       writeFileSync(join(d, 'table.txt'), `${rows.map((r) => `| ${r.id} | MAJOR | fix |`).join('\n')}\n`);
       good('batchPresent', { TEXT_DIR: d, PASS_ID: passId });
       if (reject.length > 0) writeFileSync(join(d, 'reject.txt'), `${reject.join('\n')}\n`);
-      return { dir: d, decided: good('batchDecide', { TEXT_DIR: d, PASS_ID: passId, DECISION: decision }) };
+      return { dir: d, decided: good('batchDecide', { TEXT_DIR: d, PASS_ID: passId, DECISION: decision, CONTINUED: '' }) };
     };
     const lifecycleFinalize = async (id) => run('lifecycleFinalize', { TEXT_DIR: await texts({ 'note.md': 'What this refine phase did.' }), REFINE_RUN_ID: id });
     return { run, good, texts, json, passDir, start, open, settle, judge, pass, finalize, noRun, batch, lifecycleFinalize };

@@ -1,5 +1,7 @@
 This lifecycle closes only once Phase 4 converged
-(`terminal_requires_convergence`). Not converged, it leaves the workflow open
+(`terminal_requires_convergence`), or once the owner accepted the open findings
+at the critique's `critique-cap` gate and the boundary led from there to `end`
+(the accepted findings go with the saved deliverable as its known limits). Not converged, it leaves the workflow open
 and prints no footer: the last write is an `append` that records the next step
 resolving the flagged item (`refine`, `decide` or `investigate`) and turns off
 a terminal marker an earlier write left (`--clear-terminal-marker true`), so

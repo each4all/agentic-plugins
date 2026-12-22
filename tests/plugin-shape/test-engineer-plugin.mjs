@@ -1007,41 +1007,6 @@ describe('plugins/engineer — hand-written workflow writes, run in a fresh shel
     '--original-request', 'fresh-shell fixture');
   const fm = (state, wf) => JSON.parse(state('read', '--workflow-path', wf));
 
-  it("start's Phase 1–6 blocks each find the workflow and advance it; with none found they write nothing", async () => {
-    const text = await readFile(resolve(PLUGIN_ROOT, 'commands/start.md'), 'utf8');
-    const phases = [['## Phase 1 ', 'phase-1-brainstorm-decide'], ['## Phase 2 ', 'phase-2-explore'], ['## Phase 3 ', 'phase-3-verify'],
-      ['## Phase 4 ', 'phase-4-implement'], ['## Phase 5 ', 'phase-5-review'], ['## Phase 6 ', 'phase-6-resolve']];
-    const blockOf = (heading) => {
-      const at = text.indexOf(heading);
-      ok(at >= 0, heading);
-      // The hand-written block: a generated region's blocks (Phase 1's and
-      // Phase 3's notes, ADR-0074 Decision 3, item 2) are held by their own
-      // region contracts.
-      const section = text.slice(at, text.indexOf('\n## ', at + heading.length))
-        .replace(/<!-- pipeline:begin ([\w-]+) -->[\s\S]*?<!-- pipeline:end \1 -->/g, '');
-      const found = bashBlocks(section);
-      strictEqual(found.length, 1, `one hand-written block under ${heading}`);
-      return found[0];
-    };
-    for (const shell of SHELLS) {
-      withWorkflow((ctx) => {
-        const wf = create(ctx);
-        for (const [heading, phase] of phases) {
-          const r = ctx.run(shell, blockOf(heading));
-          strictEqual(r.status, 0, `${shell} ${heading}: ${r.stderr}`);
-          strictEqual(fm(ctx.state, wf).current_phase, phase, `${shell} ${heading}`);
-        }
-      });
-    }
-    withWorkflow((ctx) => {
-      for (const [heading] of phases) {
-        const r = ctx.run('bash', blockOf(heading));
-        strictEqual(r.status, 1, `${heading}: ${r.stderr}`);
-        ok(r.stderr.includes('✗ No active engineer workflow on this branch; nothing was written.'), r.stderr);
-      }
-    });
-  });
-
   // K5: these two are core skills, which Codex reads too, so the snippet runs
   // `<plugin-root>` — the root the skill was read from — and never Claude's
   // root lookup (AGENTIC_ENGINEER_ROOT, $CLAUDE_PLUGIN_ROOT, the newest

@@ -10,14 +10,16 @@
 import { describe, it } from 'node:test';
 import { deepStrictEqual, match, ok, strictEqual } from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { tmpDir } from '../_tmp.mjs';
 import { cls, row } from './_bounded-refine-fixture.mjs';
+import { phaseBoundary } from './_phase-boundary-fixture.mjs';
 import { LC_REF, MARKER, lifecycleCritique } from './_lifecycle-critique-fixture.mjs';
-import { AUTOPILOT_RUN_ID, REPO_ROOT, blocks } from './_verb-runbook-fixture.mjs';
+import { AUTOPILOT_RUN_ID, REPO_ROOT } from './_verb-runbook-fixture.mjs';
 
 const PERSONAS = ['designer', 'engineer', 'founder'];
 const ledgerOf = (L, wf) => JSON.parse(L.F.state('review-status', '--workflow-path', wf));
@@ -73,7 +75,7 @@ describe('the stage reader (small)', () => {
     // The note: closed, and a second entry there is a new critique only by the owner's decision.
     strictEqual(at(fm(), closedBody, { ledger: gen('closed') }), 'closed');
     strictEqual(at(fm({ next_step_kind: 'verb', next_step_verb: 'critique' }), closedBody), 'enter');
-    // A founder's follow-up hold to critique: verb critique at phase-1-discover,
+    // A founder's follow-up hold to critique as an earlier release left it: verb critique at phase-1-discover,
     // the hold's note after the close; a resume clears the next step, not the note.
     const held = `${closedBody}\n### Refine run rr-20261219T000000Z-abcdef finalized\n\n### Owner decision: leave the refine-cap hold (rc-20261219T000000Z-abcdef) to critique at 2026-12-19T00:00:00Z\n\nx\n`;
     strictEqual(at(fm({ current_phase: 'phase-1-discover' }), held), 'enter');
@@ -217,7 +219,7 @@ describe('founder: the lifecycle critique and the ledger (medium)', () => {
       writeFileSync(join(bd, 'table.txt'), `| ${f1} | MAJOR | fix |\n| ${f2} | MAJOR | fix |\n`);
       D.good('batchPresent', { TEXT_DIR: bd, PASS_ID: p1 });
       writeFileSync(join(bd, 'reject.txt'), `${f2}\n`);
-      D.good('batchDecide', { TEXT_DIR: bd, PASS_ID: p1, DECISION: 'reject' });
+      D.good('batchDecide', { TEXT_DIR: bd, PASS_ID: p1, DECISION: 'reject', CONTINUED: '' });
       D.good('batchRollback', { TEXT_DIR: bd, PASS_ID: p1, RESTORED: 'false' });
       const byId = Object.fromEntries(ledgerOf(L, wf).findings.map((f) => [f.id, f.targeted_by]));
       deepStrictEqual([byId[f1].length, byId[f2]], [1, []], 'the rejected row\'s target is withdrawn');
@@ -240,8 +242,8 @@ describe('founder: the lifecycle critique and the ledger (medium)', () => {
       strictEqual(r.status, 1, r.stdout);
       strictEqual(L.markers(wf), 1);
       D.good('hold', { TEXT_DIR: await D.texts({ 'note.txt': 'Critique it again.' }), REFINE_RUN_ID: id, GATE_ID: gate, HOLD_TO: 'critique' });
-      // The hold's own representation: a founder's critique at phase-1-discover.
-      deepStrictEqual([(await L.R.fm(wf)).verb, (await L.R.fm(wf)).current_phase, C.stage()], ['critique', 'phase-1-discover', 'enter']);
+      // The hold's own representation: a founder's critique at its critique phase.
+      deepStrictEqual([(await L.R.fm(wf)).verb, (await L.R.fm(wf)).current_phase, C.stage()], ['critique', 'phase-3-critique', 'enter']);
       // A resume clears the next step, never the note the stage reads.
       L.F.state('append', '--workflow-path', wf, '--host', 'codex', '--clear-next-step', 'true', '--event', 'resumed');
       strictEqual(C.stage(), 'enter');
@@ -439,23 +441,22 @@ describe('designer: the ledger converged, the convergence still the designer\'s 
 });
 
 describe('engineer: Phase 5 and autopilot (medium)', () => {
-  it('the start command\'s Phase 5 block enters once; under autopilot nothing here applies', async () => {
+  it('the shared entry block enters the critique phase once; under autopilot nothing here applies', async () => {
     const L = await lifecycleCritique('engineer');
     await L.F.withRepo(async (dir) => {
-      const text = readFileSync(L.F.P.path('commands/start.md'), 'utf8');
-      const phase5 = blocks(text.slice(text.indexOf('## Phase 5 — Review'), text.indexOf('## Phase 6')))[0];
+      const phase5 = () => phaseBoundary(L.F).enter('bash', dir, 'phase-5-review');
       const wf = L.F.createWorkflow(dir, 'compose', { type: 'start' });
-      let r = L.F.runBlock('bash', dir, phase5);
+      let r = phase5();
       strictEqual(r.status, 0, r.stderr);
       deepStrictEqual([(await L.R.fm(wf)).profile, L.status(wf).stage, L.markers(wf)], ['parallel-review', 'scope', 1]);
       // Run again in progress: nothing written.
-      r = L.F.runBlock('bash', dir, phase5);
+      r = phase5();
       strictEqual(r.status, 0, r.stderr);
       strictEqual(L.markers(wf), 1, 'a critique in progress takes no second entry');
       match(r.stderr, /in progress \(stage scope\)/);
       // A pending owner gate: the entry stops, and writes nothing.
       L.F.state('awaiting-owner-set', '--workflow-path', wf, '--host', 'claude', '--gate', 'pr-handling', '--anchor', 'pr-handling');
-      r = L.F.runBlock('bash', dir, phase5);
+      r = phase5();
       strictEqual(r.status, 1, r.stdout);
       match(r.stderr, /no entry at stage owner-gate/);
       strictEqual(L.markers(wf), 1);
@@ -471,11 +472,103 @@ describe('engineer: Phase 5 and autopilot (medium)', () => {
       strictEqual(under.stage, 'autopilot');
       r = C.run('enter', { HOST: 'claude' }, { AGENTIC_AUTOPILOT: AUTOPILOT_RUN_ID });
       strictEqual(r.status, 1, r.stdout);
-      // A workflow that is no lifecycle: Phase 5 writes as before.
+      // A workflow that is no lifecycle has no phase to enter.
       L.F.archive(dir, wf);
       const single = L.F.createWorkflow(dir, 'compose');
-      strictEqual(L.F.runBlock('bash', dir, phase5).status, 0);
-      strictEqual(L.markers(single), 1);
+      strictEqual(phase5().status, 1);
+      strictEqual(L.markers(single), 0);
     });
   });
+});
+
+// ADR-0074 Decision 4, item 1 (W1b) — a lifecycle's critique counts toward the
+// interactive cap as a standalone one does, and its finish judges it.
+describe('the interactive critique cap in a lifecycle\'s critique phase (medium)', () => {
+  for (const persona of ['engineer', 'founder']) {
+    it(`${persona}: at the cap an open MAJOR stops the finish before its note, a deferred one goes on, and a CRITICAL sets the gate its next step keeps`, async (t) => {
+      const L = await lifecycleCritique(persona);
+      const K = await import(pathToFileURL(L.F.P.path('scripts/lib/continuation-records.mjs')).href);
+      const KEY = 'critique_rounds_interactive';
+      const home = tmpDir(t, `${persona}-lifecycle-cap-home-`);
+      mkdirSync(join(home, '.agentic-plugins'));
+      writeFileSync(join(home, '.agentic-plugins', 'config.toml'), 'interactive_continue = "local"\n');
+      const env = { HOME: home, AGENTIC_RUNTIME_ROOT: join(REPO_ROOT, 'plugins', 'runtime') };
+      const phase = persona === 'engineer' ? 'phase-5-review' : 'phase-3-critique';
+      // Two rounds of three counted before this one.
+      const atCap = (dir) => {
+        const wf = L.F.createWorkflow(dir, 'compose', { type: 'start' });
+        const doc = { v: K.CONTINUATION_VERSION, since: '2026-12-20T00:00:00Z', limit: 3, counted: [0, 1].map((i) => ({ attempt: `review-20261220T00000${i}Z-00000${i}`, at: '2026-12-20T00:00:00Z' })) };
+        const text = readFileSync(wf, 'utf8');
+        const end = text.indexOf('\n---\n', 4);
+        writeFileSync(wf, `${text.slice(0, end)}\n${KEY}: ${JSON.stringify(K.encodeDocument(KEY, doc))}${text.slice(end)}`);
+        strictEqual(phaseBoundary(L.F).enter('bash', dir, phase, { env }).status, 0);
+        return wf;
+      };
+      const finish = async (dir, companions, wf, findings) => {
+        const runId = `review-20261221T00000${findings.length}Z-abcdef`;
+        const launched = L.F.launch(dir, wf, 'critique', 'review', runId, companions);
+        strictEqual(launched.status, 0, launched.stderr);
+        const C = L.driveCritique(dir);
+        const run = await L.F.dispatched(launched);
+        const d = await C.D.texts({ 'summary.txt': 'The synthesis.', 'note.md': 'AGREED: read.', 'critique-findings.json': { findings } });
+        const values = { TEXT_DIR: d, DISPATCH_DIR: run, DISPATCH_TEXT_DIR: run, VERDICT: 'concerns', NO_RUN_REASON: '', LEDGER: '', GENERATION: '' };
+        return { d, run: (more = {}) => C.run('finish', values, { ...env, ...more }) };
+      };
+      const companions = await L.F.stubCompanions();
+      try {
+        await L.F.withRepo(async (dir) => {
+          const wf = atCap(dir);
+          const f = await finish(dir, companions, wf, [{ id: 'C1-F1', severity: 'MAJOR', state: 'open' }]);
+          let r = f.run();
+          strictEqual(r.status, 1, r.stdout);
+          match(r.stderr, /interactive critique cap refused this round/);
+          strictEqual(L.R.count(wf, '### Lifecycle critique closed'), 0, 'no note');
+          strictEqual(K.decodeDocument(KEY, (await L.R.fm(wf))[KEY]).doc.counted.length, 3, 'the settle counted the round once');
+          writeFileSync(join(f.d, 'critique-findings.json'), JSON.stringify({ findings: [{ id: 'C1-F1', severity: 'MAJOR', state: 'deferred', limit: 'a hand-made file only' }] }));
+          r = f.run();
+          strictEqual(r.status, 0, r.stderr);
+          const fm = await L.R.fm(wf);
+          deepStrictEqual([L.R.count(wf, '### Lifecycle critique closed'), fm.awaiting_owner_gate, K.decodeDocument(KEY, fm[KEY]).doc.counted.length], [1, undefined, 3]);
+          match(readFileSync(wf, 'utf8'), /### Critique cap: known limits recorded/);
+        });
+        await L.F.withRepo(async (dir) => {
+          const wf = atCap(dir);
+          const r = (await finish(dir, companions, wf, [{ id: 'C1-F1', severity: 'CRITICAL', state: 'open' }])).run();
+          strictEqual(r.status, 0, r.stderr);
+          match(r.stderr, /owner gate critique-cap is set/);
+          const fm = await L.R.fm(wf);
+          deepStrictEqual([L.R.count(wf, '### Lifecycle critique closed'), fm.awaiting_owner_gate, fm.next_step_kind, fm.terminal_marker === true], [1, 'critique-cap', 'owner-decision', false]);
+        });
+        // Interrupted between the cap's judgment and its note, then answered:
+        // the finish run again keeps the step and the action the owner chose
+        // (F30), whatever the level or a granted limit is by then (F36, F38).
+        const off = tmpDir(t, `${persona}-lifecycle-off-home-`);
+        mkdirSync(join(off, '.agentic-plugins'));
+        writeFileSync(join(off, '.agentic-plugins', 'config.toml'), 'interactive_continue = "off"\n');
+        for (const [end, answer, later] of [
+          ['commit', ['--resolution', 'accept C1-F1'], {}],
+          ['done', ['--resolution', 'accept C1-F1'], { HOME: off }],
+          ['commit', ['--resolution', 'accept C1-F1'], { AGENTIC_AUTOPILOT: AUTOPILOT_RUN_ID }],
+          ['verb', ['--next-step-verb', 'refine', '--grant-critique-rounds', '1'], {}],
+        ]) {
+          await L.F.withRepo(async (dir) => {
+            const wf = atCap(dir);
+            const f = await finish(dir, companions, wf, [{ id: 'C1-F1', severity: 'CRITICAL', state: 'open' }]);
+            // The session ends at the note's write, after the cap's judgment.
+            const shim = tmpDir(t, `${persona}-interrupted-`);
+            writeFileSync(join(shim, 'node'), `#!/bin/sh\nfor a in "$@"; do [ "$a" = 'Lifecycle critique closed' ] && exit 9; done\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 });
+            let r = f.run({ PATH: `${shim}:${process.env.PATH}` });
+            strictEqual(r.status, 9, r.stderr);
+            deepStrictEqual([L.R.count(wf, '### Lifecycle critique closed'), (await L.R.fm(wf)).awaiting_owner_gate], [0, 'critique-cap']);
+            L.F.state('awaiting-owner-clear', '--workflow-path', wf, '--host', 'claude', '--gate', 'critique-cap', '--next-step-kind', end, '--next-step-confidence', 'HIGH', '--next-action', 'Owner: what was answered', ...answer);
+            r = f.run(later);
+            strictEqual(r.status, 0, r.stderr);
+            match(r.stderr, /answered this round's gate already/);
+            const fm = await L.R.fm(wf);
+            deepStrictEqual([L.R.count(wf, '### Lifecycle critique closed'), fm.awaiting_owner_gate, fm.next_step_kind, fm.next_action], [1, undefined, end, 'Owner: what was answered'], `${end} ${Object.keys(later)}`);
+          });
+        }
+      } finally { await rm(companions, { recursive: true, force: true }); }
+    });
+  }
 });

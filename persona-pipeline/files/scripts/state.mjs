@@ -228,6 +228,7 @@ import {
   NEXT_STEP_SESSION_KEY,
   PERSONA_CONTINUATION_KEYS,
   REVISION_KEY,
+  PHASE_DONE_KEY,
   WITHIN_CONFIDENCES,
   WITHIN_DIRECTION_KEY,
   abandonClaim,
@@ -243,6 +244,7 @@ import {
   openOwnerBudget,
   projectContinuation,
   projectNextStep,
+  projectPhaseDone,
   projectRevision,
   releaseClaim,
   sameExecutor,
@@ -260,6 +262,7 @@ import {
   planBinding,
   planVerifyState,
 } from './lib/direction-records.mjs';
+import { phaseCompletion, phaseEntries, critiqueClosedMarker, phaseEntryMarker, quoteEntryMarkers, unaccountedWrites } from './lib/phase-done.mjs';
 import { continuationOn, resolveContinuationLevel } from './lib/continuation-level.mjs';
 import { evidenceDigest, executorLiveness, headCommit, markedCommits, reconcileFacts, resolveExecutor } from './lib/continue-claim.mjs';
 import { sessionAdvice, sessionAdviceFromInput } from './lib/session-advice.mjs';
@@ -348,6 +351,7 @@ import {
   limitRemovals,
   lapseLimits,
   withdrawLimitDecision,
+  LIFECYCLE_CRITIQUE_CLOSED,
   proposeLimitDecision,
   recordRemovalDecision,
   settleLimitDecisions,
@@ -1077,7 +1081,8 @@ function unfencedBody(body) {
  * refused, by the digest its record or its note holds. With
  * continuation off (the level of `repoRoot`, which must be a checkout of the
  * workflow's branch holding it, read before the lock) it writes nothing
- * (`off`). An unreadable count, a findings file it cannot read, or findings it
+ * (`off`). An attempt whose gate was set already reports `gate` whatever the
+ * level or the limit is now, with `resolved` once the owner answered it. An unreadable count, a findings file it cannot read, or findings it
  * cannot judge at the cap stop it with nothing written. Refused under a named
  * autopilot run, whose own cap decides there. The verbs' runbooks call it from
  * ADR-0074's W1a and W1b on.
@@ -1123,7 +1128,21 @@ export async function disposeInteractiveCap({
   // The lock, the write and the ledger beside it all take the real path.
   workflowPath = real(workflowPath);
   const level = await resolveLevel({ repoRoot: checkout, autopilot: autopilotNamed(env), env });
-  if (!continuationOn(level.level)) return { workflowPath, disposition: 'off', level: level.level, reason: level.reason ?? null };
+  // The gate this attempt's judgment set, standing or answered by the owner
+  // since (its note names the attempt), or null. A rerun reports it before
+  // the level or a limit a grant raised is asked: neither, as it stands now,
+  // undoes what the owner decided.
+  const judgedGate = (frontmatter, body) => {
+    const latest = latestCritiqueAttempt(frontmatter);
+    if (!latest || (launched ? latest.run_id !== settledRunId : latest.id !== attemptId || typeof latest.run_id === 'string')) return null;
+    if (!`\n${unfencedBody(body)}`.includes(`\n### Critique cap reached\n\nCritique attempt ${latest.id} judged at the interactive cap.\n`)) return null;
+    return { attempt: latest.id, already: true, resolved: frontmatter.awaiting_owner_gate === undefined };
+  };
+  if (!continuationOn(level.level)) {
+    const { frontmatter, body } = parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+    const judged = judgedGate(frontmatter, body);
+    return { workflowPath, disposition: judged === null ? 'off' : 'gate', level: level.level, reason: level.reason ?? null, ...judged };
+  }
   let parsed = null;
   if (findingsBytes !== undefined && findingsBytes !== null) {
     try {
@@ -1150,7 +1169,10 @@ export async function disposeInteractiveCap({
     const counts = { rounds: cap.rounds, limit: cap.limit };
     const recordable = capabilityOn('dispatch_target');
     const done = (disposition, extra = {}) => ({ workflowPath, disposition, level: level.level, ...counts, ...extra });
-    if (!cap.at_cap && !recordable) return done('below-cap', { recorded: false });
+    if (!cap.at_cap && !recordable) {
+      const judged = judgedGate(frontmatter, body);
+      return judged === null ? done('below-cap', { recorded: false }) : done('gate', judged);
+    }
     if (frontmatter.verb !== 'critique') throw refuse(`only a critique judges its cap; this workflow's verb is ${frontmatter.verb}.`);
     const attempts = decodeReviewAttempts(frontmatter[REVIEW_ATTEMPTS_KEY]);
     const latest = latestCritiqueAttempt(frontmatter);
@@ -5131,6 +5153,15 @@ export async function appendPhase({
   // so a hold recorded after the early check refuses it (RefineHeldError),
   // writing nothing.
   admitRefine = false,
+  // ADR-0074 Decision 5, item 2 (W1b) — the last write of a start phase: the
+  // phase it completes, recorded as `phase_done` in this write when the
+  // workflow under its lock shows the phase completed (lib/phase-done.mjs).
+  // Where it does not, the write lands without the record and the result says
+  // why, so continue-check stops there and the lifecycle goes on by hand.
+  // `phaseNoRun` is why no run launched, for a phase whose verb dispatches no
+  // review.
+  phaseDone,
+  phaseNoRun,
   // The step's environment: under an autopilot run, every write of a
   // workflow is held to the attempt mark (withFileLock, ADR-0068 Decision 5).
   env = process.env,
@@ -5159,6 +5190,9 @@ export async function appendPhase({
   if (requireOpen && (openOperation !== undefined || closeOperation || childOperation !== undefined)) {
     throw new Error('a write that requires an open workflow opens, closes or joins no operation');
   }
+  if (phaseNoRun !== undefined && phaseDone === undefined) throw new Error('append: a no-run reason goes with the phase it completes (--phase-done)');
+  if (phaseDone !== undefined && lifecyclePhase(phaseDone) === null) throw new Error(`append: ${JSON.stringify(phaseDone)} is not a phase ${personaName()}'s lifecycle declares; nothing was written`);
+  if (phaseDone !== undefined && verb !== undefined) throw new Error('append: one write enters a phase (--verb) or completes one (--phase-done), not both; nothing was written');
   const nextStepWrite = resolveNextStepWrite(nextStep, clearNextStep);
   const detailPlan = recordDetail ? nextStepDetailPlan(nextStepWrite, nextStepDetail) : null;
   const expected = basisOf(basis);
@@ -5196,7 +5230,14 @@ export async function appendPhase({
     if (profile !== undefined) frontmatter.profile = profile;
     if (currentPhase !== undefined) frontmatter.current_phase = currentPhase;
     if (nextAction !== undefined) frontmatter.next_action = nextAction;
-    applyNextStepWrite(frontmatter, nextStepWrite, { dropVerify: dropVerifyRequest });
+    // A start's resume clears the next step a phase left, but not an owner's
+    // decision: one still to make, or the step chosen at a gate.
+    // The next phase's entry clears those. A verb's own finish mid-lifecycle
+    // (its terminal marker) decided nothing of the lifecycle's. Only an
+    // autopilot run this command acts on clears them: one it ignores (on
+    // Codex, or a persona that is no dispatch target) runs interactively.
+    const keepsStep = requireOpen && clearNextStep && !autopilotMode({ env, host }).active && frontmatter.workflow_type === 'start' && ownerStep(frontmatter);
+    if (!keepsStep) applyNextStepWrite(frontmatter, nextStepWrite, { dropVerify: dropVerifyRequest });
     if (gateFields?.awaiting_owner_gate === 'recurring-finding') refuseInsideRefineRun(frontmatter, 'set', 'refine-cap --action judge, which sets it');
     const replacedRunId = gateFields ? applyOwnerGate(frontmatter, gateFields) : null;
     // C109 — a requireOpen write that got here found the lifecycle open: a
@@ -5214,26 +5255,95 @@ export async function appendPhase({
       { host, at: nowIso, event },
     ];
 
-    const heading = phaseLabel ? `### ${phaseLabel}\n\n` : '';
-    const note = phaseNote ? `${phaseNote}\n\n` : '';
+    const heading = phaseLabel ? `### ${quoteEntryMarkers(phaseLabel)}\n\n` : '';
+    // The lifecycle critique's finish names the attempt it settled.
+    const finish = frontmatter.workflow_type === 'start' && phaseLabel === LIFECYCLE_CRITIQUE_CLOSED.slice('### '.length) ? `${critiqueClosedMarker(frontmatter)}\n\n` : '';
+    const note = `${finish}${phaseNote ? `${quoteEntryMarkers(phaseNote)}\n\n` : ''}`;
     // C120 — a write that names the critique verb starts a critique run, and
     // the review ledger counts the runs from this line (lib/review-scope.mjs
     // critiqueEntries), whether or not the run reached critique-scope.
     const run = verb === 'critique' ? `${CRITIQUE_RUN_MARKER}\n${heading === '' && note === '' ? '\n' : ''}` : '';
-    const newBody = appendToBody(body, `${run}${heading}${note}`);
+    // ADR-0074 Decision 5, item 2 (W1b) — an entry to a declared lifecycle
+    // phase notes where its evidence begins, before the results it dispatches.
+    // The marker moves the digest, so an earlier phase_done reads stale.
+    const entered = verb !== undefined && currentPhase !== undefined && frontmatter.workflow_type === 'start' ? lifecyclePhase(currentPhase) : null;
+    const entry = entered !== null && entered.verb === verb
+      ? `${phaseEntryMarker(frontmatter, { phase: entered.id, verb, revision: projectRevision(frontmatter) + 1 })}\n${run === '' && heading === '' && note === '' ? '\n' : ''}` : '';
+    const newBody = appendToBody(body, `${entry}${run}${heading}${note}`);
     // ADR-0072 groundwork — the critique run this write begins: its outcome
     // starts unrecorded, with where its review attempts begin.
     if (verb === 'critique') beginCritiqueOutcome(frontmatter, newBody, { env, host, now });
 
     const detail = await nextStepDetailFlags(frontmatter, detailPlan, { host, checkout: adviceCheckout, now });
-    await writeWorkflow(workflowPath, frontmatter, newBody, ownership, { nextStep: nextStepWrite !== null, detail });
+    const completion = phaseDone === undefined ? null : completionOf(frontmatter, newBody, { phaseDone, noRun: phaseNoRun ?? null, workflowPath, env, host, now });
+    await writeWorkflow(workflowPath, frontmatter, newBody, ownership, { nextStep: nextStepWrite !== null && !keepsStep, detail, completion });
     // ADR-0067 Decision 8 — a gate set again over itself that names another
     // run, or none, retires the task file of the run it replaced.
     const retired = replacedRunId === null
       ? { retired: null, warning: null }
       : await retireConsensusTask(workflowPath, frontmatter.workflow_id, replacedRunId, ownership);
-    return { frontmatter, workflowPath, retired, basisChecked: expected !== null };
+    return { frontmatter, workflowPath, retired, basisChecked: expected !== null, phaseDone: completion === null ? null : { recorded: completion.ok, why: completion.why ?? null } };
   }, { env, host, writer: writerOf(operation) }));
+}
+
+// Whether a lifecycle's recorded next step is the owner's: a judgment left to
+// them, the end they chose, or, at a critique, the verb they chose at the gate
+// it met (its finish clears the step, so only the gate's clear leaves one). A
+// verb's own finish leaves its marker with the step.
+const ownerStep = (fm) => fm.next_step_kind === 'owner-decision'
+  || (fm.terminal_marker !== true && (['commit', 'done'].includes(fm.next_step_kind) || (fm.verb === 'critique' && fm.next_step_kind === 'verb')));
+// Whether the step the owner chose at the gate a critique met is the
+// lifecycle's end, past any refine phase.
+const ownerChoseEnd = (fm) => fm.terminal_marker !== true && ['commit', 'done'].includes(fm.next_step_kind);
+
+// The phase `id` as the persona's lifecycle declares it, or null.
+function lifecyclePhase(id) {
+  return loadPersona().lifecycle?.phases.find((p) => p.id === id) ?? null;
+}
+
+// W1b — what completes the phase `phaseDone` on the workflow as this write
+// leaves it (lib/phase-done.mjs phaseCompletion). An autopilot run's driver
+// decides every step, and no record of it is read there: none is written.
+function completionOf(frontmatter, body, { phaseDone, noRun, workflowPath, env, host, now }) {
+  if (autopilotMode({ env, host }).active) return { ok: false, why: 'an autopilot run records no phase completion' };
+  const cap = decodeRefineCap(frontmatter[REFINE_CAP_KEY]);
+  const found = phaseCompletion(frontmatter, body, {
+    phase: lifecyclePhase(phaseDone),
+    lifecycle: loadPersona().lifecycle,
+    noRun,
+    conflictOpen: (rows) => rows.length >= ENSEMBLE_RESULTS_RETENTION_CAP || conflictFact(rows, frontmatter.workflow_id, workflowPath) !== null,
+    critiqueClosed: () => lifecycleCritiqueStage({ frontmatter, body, persona: personaName() }).stage === 'closed',
+    holdOpen: cap.state === 'unreadable' || (cap.state === 'ok' && outstandingHold(cap.doc) !== null),
+    feeding: (run) => {
+      const critiques = critiqueEvidence(frontmatter);
+      return (critiques === null ? undefined : feedingCritique(critiques, run.started_at))?.id ?? null;
+    },
+  });
+  return found.ok ? { ...found, at: isoUtc(now) } : found;
+}
+
+// workflowText's: the record of a completed phase, over the text this write
+// gives. A result the record cannot hold (a run id outside its grammar) is
+// left unrecorded, never cut to fit.
+function recordPhaseDone(frontmatter, body, completion) {
+  delete frontmatter[PHASE_DONE_KEY];
+  const read = parseWorkflowFile(assembleWorkflowFile(frontmatter, body));
+  try {
+    frontmatter[PHASE_DONE_KEY] = encodeDocument(PHASE_DONE_KEY, {
+      v: CONTINUATION_VERSION,
+      phase: frontmatter.current_phase,
+      verb: frontmatter.verb,
+      entry_revision: completion.entry_revision,
+      revision: projectRevision(frontmatter),
+      result: completion.result,
+      digest: publicationDigest(read.frontmatter, read.body),
+      recorded_at: completion.at,
+    });
+  } catch (err) {
+    if (!(err instanceof ContinuationRecordError)) throw err;
+    completion.ok = false;
+    completion.why = err.message;
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -6242,12 +6352,17 @@ export async function directionContext({ workflowPath }) {
 // scalar, or null when there is none, so any rewrite of it reads as another.
 const recordDigest = (raw) => (raw === undefined ? null : sha256Hex(typeof raw === 'string' ? raw : JSON.stringify(raw)));
 
+// The revision at which the lifecycle's phase was last entered; null where no
+// entry is noted (a verb chain, an older release's entry).
+const lastPhaseEntry = (frontmatter, body) => phaseEntries(body, { revision: projectRevision(frontmatter) }).at(-1)?.revision ?? null;
+
 function contextOf(frontmatter, body) {
   const binding = directionBinding(frontmatter, body);
   const review = planVerifyState(frontmatter);
   return {
     workflow_id: frontmatter.workflow_id,
     decide: binding.decide,
+    phase_entry: lastPhaseEntry(frontmatter, body),
     plan: binding.plan,
     plan_verify_attempt: review.attempt,
     plan_verify: { readable: review.readable, attempt: review.attempt, digest: review.digest, why: review.why },
@@ -6288,7 +6403,8 @@ function checkDirectionTarget(what, frontmatter, context) {
  * The owner's one answer to the direction and the plan outline shown with
  * it: `direction_approval`, bound to the decide result the context read
  * before the owner was asked. The same binding, shown digest and direction
- * again write nothing and return the recorded id.
+ * again write nothing and return the recorded id, except in a lifecycle
+ * phase entered since that approval, which is asked anew.
  */
 export async function directionApprove({
   workflowPath,
@@ -6325,7 +6441,11 @@ export async function directionApprove({
       throw new Error(`direction-approve: the recorded approval cannot be read by this version (${existing.diagnostic}); it is not replaced. Nothing was written.`);
     }
     const shownDigest = sha256Hex(shown);
-    if (existing.state === 'ok' && existing.doc.direction === direction && existing.doc.shown_digest === shownDigest && sameDecide(existing.doc.decide, decide)) {
+    // A lifecycle's decide phase entered again asks again: the approval it
+    // was entered with is no answer to it, so the same answer is a new record
+    // (approvalFact).
+    const askedAgain = existing.state === 'ok' && phaseEntries(body, { revision: projectRevision(frontmatter) }).at(-1)?.approval === existing.doc.id;
+    if (existing.state === 'ok' && !askedAgain && existing.doc.direction === direction && existing.doc.shown_digest === shownDigest && sameDecide(existing.doc.decide, decide)) {
       return { workflowPath, written: false, approval: existing.doc };
     }
     // An answer given against no approval, or another one, never replaces an
@@ -6334,6 +6454,11 @@ export async function directionApprove({
     const now_ = existing.state === 'ok' ? existing.doc.id : null;
     if (seen !== now_) {
       throw new Error(`direction-approve: an approval was recorded since the context was read (${now_ ?? 'none'}, the context saw ${seen ?? 'none'}); read the context again. Nothing was written.`);
+    }
+    // The same decide note stands when the phase is entered again: an answer
+    // given before that entry is no answer to the question it asks anew.
+    if ((context.phase_entry ?? null) !== lastPhaseEntry(frontmatter, body)) {
+      throw new Error('direction-approve: a phase of the lifecycle was entered since the context was read; read the context again and ask the owner. Nothing was written.');
     }
     const approval = {
       v: CONTINUATION_VERSION,
@@ -7816,11 +7941,30 @@ function critiqueBegunAfter(attempts, iso) {
  * Under an autopilot run every action is inert (Decision 1, item 6, and
  * Decision 6: the ceremony passes automatically there).
  */
+// Why a batch may not be accepted without its owner, or null: the persona's
+// refine is reviewed by a refine-verify (engineer's), no owner gate is set,
+// and this session holds the claim of the refine phase the workflow is at,
+// taken before the batch began.
+async function continuedAcceptStop({ frontmatter, batch, ownerGate, host, env, executorOf }) {
+  if (!capabilityOn('commit_surface')) return `${personaName()}'s refine changes claims the owner owns`;
+  if (ownerGate !== null) return `the owner gate ${ownerGate} is pending`;
+  const phase = lifecyclePhase(frontmatter.current_phase);
+  const { claim } = claimState(frontmatter[CONTINUE_CLAIM_KEY]);
+  if (phase?.verb !== 'refine' || frontmatter.verb !== 'refine' || claim?.transition !== `phase:${phase.id}`) return 'no claim of a continued refine phase is held';
+  const resolved = await executorOf({ host, env });
+  if (!resolved.ok || !sameExecutor(claim.executor, resolved.executor)) return 'this session holds no claim of the refine phase';
+  if (batch !== undefined && !(Date.parse(batch.begun_at) >= Date.parse(claim.claimed_at))) return 'the batch began before the phase was continued';
+  return null;
+}
 export const REFINE_BATCH_ACTIONS = Object.freeze(['begin', 'row', 'present', 'decide', 'rollback']);
 export async function writeRefineBatch({
   workflowPath, repoRoot = undefined, action, passId, baseline = 'git', rowId = undefined, dependsOn = [], table = undefined,
   reject = [], abandon = false, restored = false, keptUnreviewed = undefined, host = undefined, env = process.env, now = new Date(),
+  // ADR-0074 Decision 3 (W1b) — the accept a continued refine phase makes
+  // without the owner: judged under this write's lock.
+  continued = false, executorOf = resolveExecutor,
 }) {
+  if (continued && (action !== 'decide' || abandon || reject.length > 0)) throw new Error('refine-batch: --continued goes with a decide that accepts the whole batch: rejecting or abandoning rows is the owner\'s; nothing was written');
   if (!REFINE_BATCH_ACTIONS.includes(action)) throw new Error(`refine-batch: --action must be one of ${REFINE_BATCH_ACTIONS.join(', ')} (got ${JSON.stringify(action)})`);
   if (typeof passId !== 'string' || passId === '') throw new Error(`refine-batch --action ${action} needs --pass-id, the open pass's id`);
   if (action === 'begin' && baseline !== 'git' && baseline !== 'agent-copy') throw new Error(`refine-batch --action begin: --baseline must be git or agent-copy (got ${JSON.stringify(baseline)})`);
@@ -7892,6 +8036,10 @@ export async function writeRefineBatch({
         const afterTree = batch?.baseline.kind === 'git' && batch.state === 'applying' && ownerGate === null ? (await capture(batch.baseline)).tree : undefined;
         out = presentBatch(raw, { passId, now: nowIso, table, afterTree, ownerGate });
       } else if (action === 'decide') {
+        if (continued) {
+          const why = await continuedAcceptStop({ frontmatter, batch, ownerGate, host: writerHost, env, executorOf });
+          if (why !== null) throw fail(`${why}: the batch is the owner's to decide; show the table and ask. Nothing was written`, 'not-continued');
+        }
         const afterTree = abandon && batch?.baseline.kind === 'git' && batch.state === 'applying' && batch.decision === undefined ? (await capture(batch.baseline)).tree : undefined;
         const review = decodeReviewAttempts(frontmatter[REVIEW_ATTEMPTS_KEY]);
         const afterAttempt = typeof review.doc?.attempts?.at(-1)?.id === 'string' ? review.doc.attempts.at(-1).id : null;
@@ -10927,7 +11075,7 @@ export async function readLifecycleCritique({ workflowPath, env = process.env, h
       refineHold,
       // An unreadable record is no run it can show closed: never entered over.
       refineOpen: runs.state !== 'ok' && runs.state !== 'absent' ? true : runs.open_run !== null,
-      reentryPhase: holdLeavePhase('critique'),
+      reentryPhase: capabilityOn('commit_surface') ? holdLeavePhase('critique') : loadPersona().lifecycle?.phases[0]?.id ?? null,
       ledger,
     }),
   };
@@ -12795,6 +12943,8 @@ function workflowText(frontmatter, body, ownership, flags) {
   // ADR-0074 Decision 5, item 2 (C1) — the next step's detail, last: over the
   // body and every field as this write leaves them (recordNextStepDetail).
   if (flags?.detail) recordNextStepDetail(frontmatter, body, flags.detail);
+  // W1b — and the completed phase's record, over the same text.
+  if (flags?.completion?.ok) recordPhaseDone(frontmatter, body, flags.completion);
   const text = assembleWorkflowFile(frontmatter, body);
   if (flags?.detail) assertDetailFrontmatterBound(text);
   return text;
@@ -14300,12 +14450,86 @@ export async function continueClaim({
       throw refuse(`the claim would carry the frontmatter past the ${FRONTMATTER_READ_MAX_BYTES} bytes an entry brief reads (C2-F6).`);
     }
     await atomicWrite(workflowPath, text, ownership);
-    return { ...answer, revision: frontmatter[REVISION_KEY] };
+    return { ...answer, revision: frontmatter[REVISION_KEY], written: true };
   };
   // A status reads, unlocked, as every reader does.
   const reads = op === 'status';
   if (reads) return locked(null);
   return withFileLock(workflowPath, locked, { env, host, writer: LANE_WRITERS.plain });
+}
+
+/**
+ * W1b — a start lifecycle taken up again by its owner's typed command, before
+ * its first write (whose digest the resumed append moves): what the chain
+ * left is judged and ended. A claim another live executor holds, or one
+ * whose executor cannot be judged, is `held`: nothing is written, and the
+ * resume stops. It is `held` too when another session writes in between: what
+ * was done by then stays, and `ended` and `budget` say it. Any other claim ends (this session's released, a gone
+ * session's abandoned), and the owner's command opens a new budget where the
+ * chain had stopped and the level is on. Returns `{ state, position, phase,
+ * transition, ended, budget }`: `position` is `completed` when the phase the
+ * workflow is at had made its last write (the step after it was not entered,
+ * whether its claim was taken or not), else `open`. `revision` and `digest`
+ * are the workflow as this left it, which the resumed append compares: a claim
+ * another session takes in between refuses that write.
+ */
+export async function continueResume({ workflowPath, repoRoot, host, env = process.env, claim = continueClaim }) {
+  validateHost(host);
+  const at = { workflowPath, repoRoot, host, env };
+  if (autopilotMode({ env, host }).active) return { state: 'autopilot', position: null, phase: null, transition: null, ended: null, budget: null };
+  // A run this command does not act on, though the variable names one (on
+  // Codex, or in a persona that is no dispatch target): the resume is
+  // interactive, but every claim operation refuses under that name, so the
+  // record is only read. A claim it holds stops the resume.
+  const ignoredRun = autopilotNamed(env);
+  if (ignoredRun) claim = async () => {
+    const decoded = claimState((await readWorkflow(workflowPath)).frontmatter[CONTINUE_CLAIM_KEY]);
+    return { state: decoded.state === 'unreadable' ? 'unreadable' : 'read', claim: decoded.claim, diagnostic: decoded.diagnostic };
+  };
+  // Codex resolves no executor: its status reads the record without one.
+  let status = host === 'claude' && !ignoredRun ? await claim({ op: 'status', checkExecutor: true, ...at }) : null;
+  if (status === null || status.mine === undefined) status = await claim({ op: 'status', ...at });
+  const read = async () => parseWorkflowFile(await readFile(workflowPath, 'utf8'));
+  const { frontmatter: fm, body } = await read();
+  let expected = projectRevision(fm);
+  // Each operation below gives the revision it left: one more than before it
+  // when it wrote, the same when it did not. Any other says another session
+  // wrote in between, and the resume stops.
+  let moved = false;
+  const after = (r) => {
+    const next = expected + (r.written === true ? 1 : 0);
+    if (r.revision !== undefined && r.revision !== next) moved = true;
+    expected = r.revision ?? next;
+  };
+  const phase = fm.workflow_type === 'start' ? lifecyclePhase(fm.current_phase) : null;
+  const done = phase !== null && fm.verb === phase.verb ? projectPhaseDone(fm, { digest: publicationDigest(fm, body) }) : null;
+  // A next step left to the owner (a gate's clear that named one) is asked
+  // before the phase is completed again; the resume's own write keeps it.
+  const completed = done?.state === 'current' && unaccountedWrites(fm, done.doc) === null && fm.next_step_kind !== 'owner-decision';
+  const out = { state: 'resumed', position: completed ? 'completed' : 'open', phase: fm.current_phase ?? null, transition: status.claim?.transition ?? null, ended: null, budget: null, revision: null, digest: null };
+  if (status.state === 'unreadable') return { ...out, state: 'unreadable', diagnostic: status.diagnostic };
+  if (status.claim) {
+    const claimId = status.claim.id;
+    if (ignoredRun) return { ...out, state: 'held', diagnostic: `claim ${claimId} (${status.claim.transition}) stands, and it cannot be judged while AGENTIC_AUTOPILOT is set, which this command ignores: unset it and run the start again` };
+    if (status.mine !== true && status.liveness !== 'gone') {
+      return { ...out, state: 'held', diagnostic: `claim ${claimId} (${status.claim.transition}) is held by ${status.claim.executor.host} session ${status.claim.executor.session}, ${status.liveness === 'live' ? 'still running' : `whose liveness cannot be judged: once that session is known to be gone, end it with continue-claim --op abandon --claim-id ${claimId}`}` };
+    }
+    const ended = status.mine === true ? await claim({ op: 'release', claimId, outcome: 'stopped', ...at }) : await claim({ op: 'abandon', claimId, ...at });
+    if (!CONTINUE_RELEASE_ENDED.has(ended.state) && ended.state !== 'abandoned') return { ...out, state: 'held', diagnostic: ended.diagnostic ?? `claim ${claimId} did not end (${ended.state})` };
+    out.ended = claimId;
+    after(ended);
+  }
+  if (host === 'claude' && status.state === 'current') {
+    const opened = await claim({ op: 'open', ...at });
+    out.budget = opened.state;
+    after(opened);
+  }
+  const left = await read();
+  const last = claimState(left.frontmatter[CONTINUE_CLAIM_KEY]);
+  if (last.state === 'unreadable') return { ...out, state: 'unreadable', diagnostic: last.diagnostic };
+  const held = last.claim;
+  if (held !== null || moved || projectRevision(left.frontmatter) !== expected) return { ...out, state: 'held', diagnostic: held !== null ? `claim ${held.id} (${held.transition}) was taken while the lifecycle was taken up` : 'the workflow was written while the lifecycle was taken up: run the start again' };
+  return { ...out, revision: expected, digest: publicationDigest(left.frontmatter, left.body) };
 }
 
 // -----------------------------------------------------------------------------
@@ -14495,15 +14719,27 @@ async function holdFacts({ fm, leaving, facts }) {
 // holds anything but refine leaving a critique), the refine record, and at
 // the commit the Phase 7 facts. `completedVerb` is the verb of the step the
 // boundary follows; `target` is {kind: verb|phase|commit|close, verb, phase}.
-async function targetFacts({ workflowPath, fm, checkout, completedVerb, target, facts, ctx, seams }) {
+// The engineer's Phase 3 verifies its plan under the verb critique: that is no
+// critique of the deliverable (W1b). `planVerified` says the phase completed is
+// that one, so no critique outcome is read; and a target phase the plan
+// approval follows is no critique the interactive cap governs: its plan-verify
+// settles under compose, which the cap never counts.
+async function targetFacts({ workflowPath, fm, checkout, completedVerb, planVerified = false, target, facts, ctx, seams }) {
   const proposedVerb = target.kind === 'verb' ? target.verb : target.kind === 'phase' ? target.phase.verb : null;
   ctx.transition = target.kind === 'verb' ? `verb:${target.verb}` : target.kind === 'phase' ? `phase:${target.phase.id}` : target.kind;
-  if (proposedVerb === 'critique') {
+  if (proposedVerb === 'critique' && target.phase?.gate !== 'plan-approval') {
     const cap = interactiveCapState(fm);
     facts.cap = { governs: true, atCap: cap.at_cap, why: cap.state === 'unreadable' ? `the interactive critique count cannot be read (${cap.diagnostic})` : `the interactive critique cap is reached (${cap.rounds} of ${cap.limit} rounds)` };
   }
   await holdFacts({ fm, leaving: target.kind === 'commit' || target.kind === 'close', facts });
-  if (completedVerb === 'critique' && proposedVerb !== 'refine' && !capabilityOn('dispatch_target')) {
+  if (planVerified) {
+    // The plan's records decide (approvalFact, planApprovalStop). A CRITICAL
+    // this phase's critique recorded stands all the same.
+    const outcome = decodeCritiqueOutcome(fm[CRITIQUE_OUTCOME_KEY]);
+    if (outcome.state !== 'ok' && outcome.state !== 'absent') facts.unreadable ??= { what: 'the critique outcome', why: `it cannot be read (${outcome.diagnostic ?? outcome.state}), so whether a CRITICAL is open cannot be told` };
+    const open = outcome.state === 'ok' && outcome.doc.run === critiqueRunIdentity(fm, ctx.body) ? outcome.doc.open_critical ?? 0 : 0;
+    if (open > 0) facts.critique = { criticalOpen: true, why: `${open} CRITICAL finding(s) are open in the plan verification's critique outcome` };
+  } else if (completedVerb === 'critique' && proposedVerb !== 'refine' && !capabilityOn('dispatch_target')) {
     facts.unreadable ??= { what: 'the critique outcome', why: `${personaName()} records no critique outcome, so whether a CRITICAL is open cannot be told` };
   } else if (completedVerb === 'critique' && proposedVerb !== 'refine') {
     const identity = critiqueRunIdentity(fm, ctx.body);
@@ -14565,7 +14801,12 @@ export function approvalFact(fm, body, { completedVerb, profile = null, gate = n
   if (gate === null && proposedVerb === 'refine') return { reason: 'owner-approval', why: 'a standalone refine is asked for by hand: its confirmation of each change stays the owner\'s (ADR-0074 Decision 3)' };
   const direction = gate === 'direction-approval' || (gate === null && completedVerb === 'decide');
   if (direction) {
-    if (engineer && directionBinding(fm, body).approval.state === 'current') return null;
+    // In a lifecycle the approval answers this decide phase: one recorded
+    // before the phase was entered approved an earlier decision, even where
+    // the note reads the same.
+    const approval = engineer ? directionBinding(fm, body).approval : null;
+    const before = gate === null ? null : phaseEntries(body, { revision: projectRevision(fm) }).at(-1)?.approval ?? null;
+    if (approval?.state === 'current' && approval.doc.id !== before) return null;
     return { reason: 'direction-approval', why: 'the direction approval stays the owner\'s (ADR-0074 Decision 3, item 2)' };
   }
   if (engineer && (gate === 'plan-approval' || (gate === null && completedVerb === 'compose' && profile === 'plan'))) return planApprovalStop(fm, body);
@@ -14915,6 +15156,9 @@ export async function continueBegin({
   const out = await planStep({ continueDir, host });
   if (out.plan.kind === 'stop') return { go: false, plan: out.plan, lines: out.lines };
   const stepBytes = readFileSync(join(continueDir, 'step.json'));
+  // What the owner types for the step: a lifecycle phase has no command of its
+  // own, and the persona's start resumes the lifecycle at it.
+  const stepCommand = out.plan.command ?? `${host === 'codex' ? '$' : '/'}${personaName()}:start, which resumes the lifecycle`;
   const base = {
     v: 1, transition: out.plan.claim.transition, host, checkout: resolvePath(repoRoot),
     invocation_digest: createHash('sha256').update(stepBytes).digest('hex'),
@@ -14939,7 +15183,7 @@ export async function continueBegin({
   });
   if (!continueClaimGoes(taken.state, taken.outcome)) {
     const action = CLAIM_STOP_ACTIONS[taken.state] ?? 'type the step yourself';
-    return stopWith(`claim-${taken.state}`, `${taken.diagnostic ? `${taken.diagnostic}; ` : ''}${action} (${out.plan.command})`);
+    return stopWith(`claim-${taken.state}`, `${taken.diagnostic ? `${taken.diagnostic}; ` : ''}${action} (${stepCommand})`);
   }
   // The basis the step's first write compares: the workflow as the claim's
   // write left it. A write in between (another writer, after the claim) is
@@ -14968,7 +15212,7 @@ export async function continueBegin({
     const digest = publicationDigest(frontmatter, body);
     if (projectRevision(frontmatter) !== taken.revision || digest !== out.plan.claim.expect_digest || claimId === null) {
       const left = await endStopped();
-      return stopWith('claim-basis-moved', `the workflow was written right after the claim was taken; ${CLAIM_STOP_ACTIONS['basis-moved']} (${out.plan.command})${left}`);
+      return stopWith('claim-basis-moved', `the workflow was written right after the claim was taken; ${CLAIM_STOP_ACTIONS['basis-moved']} (${stepCommand})${left}`);
     }
     await atomicWrite(join(continueDir, 'basis.json'), `${JSON.stringify({ ...base, workflow_path: real, claim_id: claimId, revision: taken.revision, digest })}\n`);
   } catch (err) {
@@ -15101,6 +15345,17 @@ function regularFileProblem(p) {
   } catch (err) {
     return `${p}: ${err?.code ?? err?.message ?? err}`;
   }
+}
+
+// W1b — whether `phase`'s last write completed it, from its record.
+function phaseStepFact(fm, phase, digest) {
+  const incomplete = (why) => ({ completed: false, why });
+  if (fm.verb !== phase.verb) return incomplete(`the workflow's verb is ${fm.verb}, not ${phase.id}'s ${phase.verb}`);
+  const done = projectPhaseDone(fm, { digest });
+  if (done.state === 'absent') return incomplete(`no write recorded ${phase.id} as completed`);
+  if (done.state !== 'current') return incomplete(`the record of ${phase.id}'s completion is ${done.state} (${done.diagnostic})`);
+  const unaccounted = unaccountedWrites(fm, done.doc);
+  return unaccounted === null ? { completed: true } : incomplete(unaccounted);
 }
 
 async function gatherContinueCheck({
@@ -15265,27 +15520,49 @@ async function gatherContinueCheck({
       facts.step = { completed: false, unrecognized: true, why: `the phase ${JSON.stringify(fm.current_phase)} is not one ${persona}'s lifecycle declares` };
       return finish();
     }
-    // The start lifecycle records no completion of a phase this version can
-    // verify: a phase's entry moves the verb and the phase and keeps earlier
-    // results, and a failed run settles a result too, so neither shows the
-    // phase's last write succeeded (Decision 5, item 2). Until the
-    // lifecycle's wiring records it (W1a), every phase reads incomplete.
-    facts.step = { completed: false, why: fm.verb !== phase.verb ? `the workflow's verb is ${fm.verb}, not ${phase.id}'s ${phase.verb}` : `the start lifecycle records no completion of ${phase.id} this version can verify` };
+    // W1b (Decision 5, item 2) — only the record the phase's last write left
+    // (`phase_done`) shows it completed: a phase's entry moves the verb and
+    // the phase and keeps earlier results, and a failed run settles a result
+    // too. It is read as it stands now, with no write since that the claim
+    // record does not account for.
+    facts.step = phaseStepFact(fm, phase, ctx.digest);
     ctx.evidence.phase = phase.id;
     let toId = to;
     if (boundary === 'commit') toId = 'end';
+    // The critique whose gate offers another round, a critique or the end; the
+    // engineer's plan verification is none, and goes on to its one phase.
+    const feedsRefine = phase.verb === 'critique' && phase.next.some((id) => lifecycle.phases.find((p) => p.id === id)?.verb === 'refine');
     if (toId === null || toId === undefined) {
-      if (phase.next.length === 1) toId = phase.next[0];
+      if (feedsRefine && ownerChoseEnd(fm)) toId = 'end';
+      else if (phase.next.length === 1) toId = phase.next[0];
       else {
         facts.next = { state: 'missing', why: phase.next.length === 0 ? `${phase.id} leads to no phase: the lifecycle waits on the owner here` : `${phase.id} leads to ${phase.next.join(' or ')}: name the one taken (--to)` };
       }
     }
-    if (toId !== null && toId !== undefined && !phase.next.includes(toId)) {
+    // The owner accepted the open findings at the gate the critique met and
+    // chose the end: it follows the critique in every persona, whatever the
+    // phase declares, and the refine phase is not that answer.
+    const endChosen = feedsRefine && ownerChoseEnd(fm);
+    if (toId !== null && toId !== undefined && !phase.next.includes(toId) && !(toId === 'end' && endChosen)) {
       facts.mismatch = { why: `${phase.id} does not lead to ${toId} (it leads to ${phase.next.join(', ') || 'nothing'})` };
       return finish();
     }
     if (boundary === 'plan-approval' && phase.gate !== 'plan-approval') {
       facts.mismatch = { why: `a plan-approval boundary follows the plan's verification, and ${phase.id} is not that phase` };
+      return finish();
+    }
+    if (toId !== null && toId !== undefined && toId !== 'end' && endChosen) {
+      facts.mismatch = { why: `the recorded next step is the ${fm.next_step_kind === 'commit' ? 'commit' : 'end'}, and ${toId} does not lead there: name end (--to)` };
+      return finish();
+    }
+    // The refine they chose there is not the end.
+    if (toId === 'end' && feedsRefine && fm.terminal_marker !== true && fm.next_step_kind === 'verb' && fm.next_step_verb === 'refine') {
+      facts.mismatch = { why: 'the recorded next step is the refine phase, and end does not lead there' };
+      return finish();
+    }
+    // Another critique they chose there is this phase entered again.
+    if (feedsRefine && fm.terminal_marker !== true && fm.next_step_kind === 'verb' && fm.next_step_verb === 'critique') {
+      facts.mismatch = { why: `the recorded next step is another critique: enter ${phase.id} again` };
       return finish();
     }
     conflictFacts(fm, path, facts);
@@ -15298,7 +15575,7 @@ async function gatherContinueCheck({
         facts.edge = { kind: 'owner-publish', why: `${persona}'s lifecycle ends at the owner's publish` };
       } else {
         try {
-          await targetFacts({ workflowPath: path, fm, checkout, completedVerb: phase.verb, target, facts, ctx, seams: s });
+          await targetFacts({ workflowPath: path, fm, checkout, completedVerb: phase.verb, planVerified: phase.gate === 'plan-approval', target, facts, ctx, seams: s });
         } catch (err) {
           unreadable('the step\'s admission facts', String(err?.message ?? err));
         }
@@ -15989,11 +16266,15 @@ function cliPrintHelp() {
       '          --next-step-confidence HIGH|MEDIUM|LOW [--next-step-verb <verb>]]',
       '         [--clear-next-step true|false] [--clear-terminal-marker true|false]',
       '         [--require-open true|false]',
+      '         [--phase-done <phase id> [--phase-no-run <reason>]]',
       '         [--event created|updated|snapshot|resumed]',
       '    Append a phase note to an existing workflow. Default event=resumed.',
       '    ADR-0063 D6 — the --next-step-* flags replace all three next_step_*',
       '    keys at once (--next-step-verb exactly when the kind is verb);',
-      '    --clear-next-step true deletes them and cannot be combined with them.',
+      '    --clear-next-step true deletes them and cannot be combined with them;',
+      '    with --require-open true in a start, outside an active autopilot run, it',
+      '    keeps an owner\'s step (owner-decision, or commit or done with no',
+      '    terminal marker), which the next phase\'s entry clears.',
       ...NEXT_STEP_DETAIL_HELP,
       ...FIRST_WRITE_BASIS_HELP,
       '    --clear-next-step false is the default and changes nothing.',
@@ -16005,6 +16286,12 @@ function cliPrintHelp() {
       '    close-complete; without a commit surface, summary-complete with the next',
       '    step commit or done), writing nothing, and turns off a terminal marker',
       '    a verb left mid-lifecycle in the write; a file without the marker is open.',
+      '    --phase-done (ADR-0074 Decision 5, item 2: a start phase\'s last write)',
+      '    records phase_done when what settled since the phase was entered (the',
+      '    append with --verb and --current-phase) completes it; otherwise the',
+      '    write lands without the record, and standard error says why.',
+      '    --phase-no-run names why an investigate, frame or decide phase launched',
+      '    no peer (peer-unavailable, local-only, privacy-gate, owner-skip).',
       '',
       '  snapshot --workflow-path <path> --host <host> --trigger pre-compact|stop',
       '           [--status-digest <hex>]',
@@ -16228,7 +16515,7 @@ function cliPrintHelp() {
       '    Exit 0 continue, 2 stop, 1 an error (no JSON).',
       '  continue-step --op plan --continue-dir <d> --host <h> [--format text|json]',
       '    W1a — the step the answer saved in <d>/answer.json leads to (stop,',
-      '    dispatch, close, archive, done-parent), from its typed invocation,',
+      '    dispatch, phase, close, archive, done-parent), from its typed invocation,',
       '    never its text. Writes <d>/step.json (and <d>/args.json for a verb).',
       '    At a stop it prints the proposal\'s session lines from <d>/advice.json',
       '    when there is one, as session-advice does. Exit 0 go on, 2 stop.',
@@ -16241,13 +16528,20 @@ function cliPrintHelp() {
       '    on (enter with <d>), 4 go on with the basis in the command (close-done:',
       '    the macro\'s done; --input-file the close result, no --workflow-path),',
       '    2 stop (a claim refused included), 1 error.',
-      '  continue-step --op basis --continue-dir <d> --workflow-path <p> --repo-root <checkout> --host <h> --transition <verb:<verb>|close>',
+      '  continue-step --op basis --continue-dir <d> --workflow-path <p> --repo-root <checkout> --host <h> --transition <verb:<verb>|phase:<phase>|close>',
       '    W1a — the continued step\'s entry: <d>/basis.json checked against this',
       '    workflow, host, checkout and the claim held; prints "<revision> <digest>".',
       '  continue-step --op release --continue-dir <d> --repo-root <checkout> --host <h>',
       '                --outcome done|stopped [--workflow-path <p>]',
       '    W1a — the end of the continued step\'s claim (the basis file\'s id);',
       '    a claim no longer held is reported, never an error.',
+      '  continue-resume --workflow-path <p> --repo-root <checkout> --host <h>',
+      '    W1b — a start lifecycle taken up again, before its first write: ends the',
+      '    claim an interrupted step left and opens the owner\'s new budget after a',
+      '    stop. Prints {state, position: completed|open, phase, ...}: completed,',
+      '    the phase had made its last write. Exit 0, or 2 when another session',
+      '    holds the claim or the record cannot be read: nothing written, unless',
+      '    ended or budget says what it did before a session took a new claim.',
       '  next-step-detail-check --next-step-kind <kind> --next-step-confidence <c>',
       '              [--next-step-verb <verb>] --next-step-detail-file <path>',
       "    ADR-0074 Decision 5, item 2 — read next-step.json (at most 16384 bytes,",
@@ -16820,7 +17114,11 @@ async function cliRun(subcommand, flags) {
           recordDetail: cliNextStep(flags) !== undefined,
           nextStepDetail: cliNextStepDetail(flags),
           basis: cliFirstWriteBasis(flags),
+          // W1b — the last write of a start phase.
+          phaseDone: flags['phase-done'],
+          phaseNoRun: flags['phase-no-run'],
         });
+        if (appended.phaseDone?.recorded === false) process.stderr.write(`phase-done: ${flags['phase-done']} is not recorded as completed (${appended.phaseDone.why}); the write landed, and continuation stops here\n`);
         cliWrittenPath(flags, appended);
         return 0;
       }
@@ -17347,7 +17645,7 @@ async function cliRun(subcommand, flags) {
       case 'refine-batch': {
         // Only its own flags: a misspelt one (--reject-files) would otherwise
         // leave its decision out, and record the batch accepted.
-        cliTmpdirOnly(flags, ['workflow-path', 'repo-root', 'action', 'pass-id', 'host', 'baseline', 'row-file', 'table-file', 'reject-file', 'abandon', 'restored', 'kept-unreviewed-file']);
+        cliTmpdirOnly(flags, ['workflow-path', 'repo-root', 'action', 'pass-id', 'host', 'baseline', 'row-file', 'table-file', 'reject-file', 'abandon', 'restored', 'kept-unreviewed-file', 'continued']);
         cliRequire(flags, ['workflow-path', 'action', 'pass-id']);
         if (flags.host !== undefined) validateHost(flags.host);
         const row = flags['row-file'] === undefined ? undefined : readRowFile(flags['row-file']);
@@ -17377,6 +17675,7 @@ async function cliRun(subcommand, flags) {
           reject,
           abandon: cliBoolean(flags, 'abandon', false),
           restored: cliBoolean(flags, 'restored', false),
+          continued: cliBoolean(flags, 'continued', false),
           keptUnreviewed: flags['kept-unreviewed-file'] === undefined ? undefined : readListFile(flags['kept-unreviewed-file'], '--kept-unreviewed-file', isRepoPath, 'a repository-relative path'),
           host: flags.host,
         });
@@ -18150,6 +18449,15 @@ async function cliRun(subcommand, flags) {
       // step.json there (and args.json for a verb's dispatch), and prints the
       // proposal's lines. It reads no workflow. Exit 0 when the step goes on,
       // 2 at a stop, 1 an error.
+      // W1b — a start lifecycle taken up again, before its first write.
+      case 'continue-resume': {
+        cliTmpdirOnly(flags, ['workflow-path', 'repo-root', 'host']);
+        cliRequire(flags, ['workflow-path', 'repo-root', 'host']);
+        const r = await continueResume({ workflowPath: flags['workflow-path'], repoRoot: flags['repo-root'], host: flags.host });
+        process.stdout.write(`${JSON.stringify(r)}\n`);
+        return r.state === 'held' || r.state === 'unreadable' ? 2 : 0;
+      }
+
       case 'continue-step': {
         cliTmpdirOnly(flags, ['op', 'continue-dir', 'host', 'format', 'workflow-path', 'repo-root', 'boundary', 'to', 'input-file', 'outcome', 'transition']);
         cliRequire(flags, ['op', 'continue-dir', 'host']);

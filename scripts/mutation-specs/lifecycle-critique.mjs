@@ -19,7 +19,7 @@ const T = 'tests/persona-pipeline/test-lifecycle-critique.mjs';
 
 const REF = 'plugins/founder/core/skills/_shared/references/lifecycle-critique.md';
 const LIB = 'plugins/founder/scripts/lib/review-scope.mjs';
-const START = 'plugins/engineer/commands/start.md';
+const START = 'plugins/engineer/core/skills/_shared/references/phase-boundary.md';
 
 export const TESTS = [T];
 
@@ -50,8 +50,8 @@ export const MUTATIONS = [
   },
   {
     id: 'L5', file: START, tests: [T],
-    from: '    enter|closed|not-lifecycle|autopilot) ;;',
-    to: '    enter|closed|not-lifecycle|autopilot|scope|review|reconcile) ;;',
+    from: '      enter|closed|autopilot) ;;',
+    to: '      enter|closed|autopilot|scope|review|reconcile) ;;',
     why: 'the engineer\'s Phase 5 block, run again during its critique, notes a second marker for one critique',
   },
   {
@@ -80,7 +80,7 @@ export const MUTATIONS = [
   },
   {
     id: 'L10', file: START, tests: [T],
-    from: 'lifecycle-critique.md says what comes next); nothing was written." >&2\n      exit 1 ;;',
+    from: 'lifecycle-critique.md says what comes next); nothing was written." >&2; exit 1 ;;',
     to: 'lifecycle-critique.md says what comes next); nothing was written." >&2 ;;',
     why: 'the engineer\'s Phase 5 block, run while an owner gate is pending, falls through to a second marker',
   },

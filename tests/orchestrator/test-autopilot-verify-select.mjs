@@ -389,6 +389,11 @@ describe('verify-select — what a module may read (R4)', () => {
     assert.equal(vs.mayRead(info("const top = join(ROOT, 'docs');\nreaddirSync(join(top, 'adr'));"), 'docs/adr/0001-x.md', 'tests/x/test-a.mjs'), null);
   });
 
+  it('(c) reads a module of more tokens than one call takes arguments', () => {
+    const src = `${'f(a);\n'.repeat(60000)}for (const f of readdirSync(join(ROOT, 'tests', 'fixtures'))) use(f);`;
+    assert.equal(vs.mayRead(info(src), 'tests/fixtures/b.json', 'tests/x/test-a.mjs'), 'dir');
+  });
+
   it('(c) a directory of one segment, which a walk takes: in its arguments or through the names it is assigned to', () => {
     const T = 'tests/x/test-a.mjs';
     const deep = "function walkTree(dir) { for (const e of readdirSync(dir)) walkTree(join(dir, e)); }\n";

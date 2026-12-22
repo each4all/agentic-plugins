@@ -506,10 +506,12 @@ for (const persona of personasFor('scripts/state.mjs')) {
       await dispose(granted.wf, granted.dir, { settledRunId: gid, findingsBytes: crit });
       await S.clearAwaitingOwner({ workflowPath: granted.wf, host: 'claude', gate: 'critique-cap', nextStep: { kind: 'verb', verb: 'refine', confidence: 'HIGH' }, grantCritiqueRounds: 1, env: {} });
       const after = await readFile(granted.wf, 'utf8');
-      // Engineer finds the attempt judged (another findings file is refused);
-      // founder and designer write nothing below the cap.
+      // Every persona finds the attempt judged, whatever the limit or the
+      // level is now (F36, F38); engineer refuses another findings file.
       const retry = await dispose(granted.wf, granted.dir, { settledRunId: gid, findingsBytes: crit });
-      deepStrictEqual([retry.disposition, retry.already], P.capabilities.dispatch_target ? ['gate', true] : ['below-cap', undefined]);
+      deepStrictEqual([retry.disposition, retry.already, retry.resolved], ['gate', true, true]);
+      const offAfter = await dispose(granted.wf, granted.dir, { settledRunId: gid, findingsBytes: crit, resolveLevel: OFF });
+      deepStrictEqual([offAfter.disposition, offAfter.resolved], ['gate', true]);
       if (P.capabilities.dispatch_target) await rejects(dispose(granted.wf, granted.dir, { settledRunId: gid, findingsBytes: findings([]) }), /from another findings file/);
       strictEqual(await readFile(granted.wf, 'utf8'), after);
 

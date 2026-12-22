@@ -666,10 +666,10 @@ export function unrecordedCritique(ledger, entries, pending) {
 // critique run the marker before it began is over.
 export const LIFECYCLE_CRITIQUE_CLOSED = '### Lifecycle critique closed';
 // The critique phase a lifecycle enters, by persona. A follow-up hold left to
-// critique puts the lifecycle back at its last declared critique phase, and a
-// persona that declares none (designer, founder) at its first phase, with the
-// verb critique (state.mjs holdLeavePhase): that position is the critique
-// phase too, re-entered.
+// critique puts the lifecycle back at its last declared critique phase (state.mjs
+// holdLeavePhase). A designer or founder release that declared none put it at
+// the lifecycle's first phase, with the verb critique: that position, which a
+// workflow may still hold, is the critique phase too, re-entered.
 export const LIFECYCLE_CRITIQUE_PHASES = Object.freeze({ engineer: 'phase-5-review', designer: 'phase-3-critique', founder: 'phase-3-critique' });
 // What the entry write records beside the phase: the engineer's Phase 5 keeps
 // parallel-review in its metadata (the review scope is the default profile's).
@@ -693,8 +693,8 @@ export const LIFECYCLE_CRITIQUE_STAGES = Object.freeze([
  *   is arriving at the phase (from an earlier one, the commit phase included,
  *   when a commit that stopped sends the change back) or is back at it: the next
  *   step is `critique` (an owner's decision), or a refine note or a follow-up
- *   hold left to critique follows the last critique's close (a resume clears
- *   the next step, never a note). The entry write comes next, the one
+ *   hold left to critique follows the last critique's close (a note no
+ *   resume clears). The entry write comes next, the one
  *   critique-run marker.
  * - `scope`: the entry is noted, and the ledger holds no generation of this
  *   critique run (none yet, one abandoned, or no ledger: a critique the ledger
@@ -713,8 +713,8 @@ export const LIFECYCLE_CRITIQUE_STAGES = Object.freeze([
  *   phase, the engineer's Phase 3 plan-verify: never entered over).
  *
  * `decided_since`: an owner's gate was resolved after the critique's note. A
- * resume clears the next step that decision recorded, so at `closed` the
- * decision's own note says whether the critique runs again.
+ * start's resume keeps the next step that decision recorded; one an older
+ * release cleared is told by the decision's own note.
  *
  * `ledger` is the ledger read from disk, `null` for none, or `{ unreadable:
  * true }`.

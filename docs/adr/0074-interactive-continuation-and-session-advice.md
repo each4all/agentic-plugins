@@ -468,8 +468,16 @@ principle 2).
    check, which needs no write since, also accounts for the revisions
    between the record's and now (its own claims); whether the phase may
    lead on, and from which result, is the check's. Its reader ships a
-   release before its writer (Decision 7, item 2), and until then the check
-   takes no phase as complete. *Amended 2026-12-20
+   release before its writer (Decision 7, item 2). Each phase is entered by
+   one write that notes in the workflow where the phase's evidence begins,
+   and its last write records `phase_done` only when what settled since
+   then completes it: the phase's own review with a usable outcome or a
+   recorded reason none ran, a refine run that ended complete, for the
+   plan's verification the plan-verify that followed the direction, with no
+   gate, conflict or run open. An edit of the record or of the workflow
+   after it makes it stale, and the check stops. *Amended 2026-12-21 (the
+   writer): [history](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-21--decision-5-item-2-the-start-lifecycle-wired-w1b).*
+   *Amended 2026-12-20
    (`phase_done`): [history](history/0074-interactive-continuation-and-session-advice.md#amendment-2026-12-20--decision-5-item-2-phase_done-the-start-phases-record-w1b0).*
 3. **The close is explicit, with its own transitions.** Under continuation
    a verb's terminal marker does not end the chain, and neither host's Stop

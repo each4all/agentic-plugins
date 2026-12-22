@@ -33,6 +33,12 @@ resumed or abandoned there before anything else is edited (ADR-0073 Decision
 7, item 3). A `refine-cap` gate stays pending through the resume: only the
 reference's Owner decision step clears it.
 
+The block ends first what an interrupted continuation left, and prints
+`RESUME_POSITION` with the phase: `completed` when that phase had made its
+last write and the next one was not entered, `open` when the lifecycle goes on
+inside it. `core/skills/_shared/references/phase-boundary.md` § Take a
+lifecycle up again says what follows each.
+
 ```bash
 ROOT_OVERRIDE="$(printenv {{root_env}} || true)"
 CLAUDE_PLUGIN_ROOT="${ROOT_OVERRIDE:-${CLAUDE_PLUGIN_ROOT}}"
@@ -49,8 +55,10 @@ WF_JSON="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" read --workflow-path "$A
 WF_TYPE="$(printf '%s' "$WF_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{try{process.stdout.write(JSON.parse(s).workflow_type||"verb-chain")}catch{process.stdout.write("verb-chain")}})')"
 # Resuming into the lifecycle clears the next step the last phase recorded, so
 # a phase that stops before its own last write leaves none behind (ADR-0063
-# D6); the position (verb, phase, next action) is kept. Any other workflow is
-# refused, unwritten: the lifecycle never takes a single-verb workflow into
+# D6); the position (verb, phase, next action) is kept, and so is a next step
+# that is the owner's (a judgment left to them, the end they chose at a gate, or
+# the verb they chose at a critique's), which the next phase's entry clears.
+# Any other workflow is refused, unwritten: the lifecycle never takes a single-verb workflow into
 # its phase space (ADR-0020 §Sub-decision 4).
 # C109 — a start whose lifecycle ended (not yet archived) is refused too,
 # under the append's own lock, writing nothing: archive it, then start again;
@@ -62,10 +70,34 @@ set --
 if grep -q -e "'require-open'" "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" 2>/dev/null; then
   set -- --require-open true
 fi
+RESUME_POSITION=''
 if [ "$WF_TYPE" = start ]; then
+  # ADR-0074 Decision 4, item 3 (W1b) — before the resume's own write, which
+  # makes a phase's completion record stale: what an interrupted chain left
+  # is ended, and where the phase stood is read. Exit 2: another session holds
+  # the step, the workflow was written meanwhile, or the claim record cannot be
+  # read, and the resume's own write is not made.
+  # The resume's write below compares the workflow as this left it.
+{{#capability dispatch_target}}
+  # Under an autopilot run the driver decides, and it answers so, reading
+  # nothing; whether AGENTIC_AUTOPILOT names a run in force is its to judge.
+{{/capability}}
+  if grep -q -e "case 'continue-resume'" "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" 2>/dev/null; then
+    LEFT="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" continue-resume \
+      --workflow-path "$ACTIVE" --repo-root "$REPO_ROOT" --host "${AGENTIC_HOST:-claude}")" \
+      || { echo "✗ The lifecycle was not resumed: ${LEFT:-its continuation record cannot be read (the reason is above)}. The resume wrote no phase; a claim it ended or a budget it opened first is named in that answer (ended, budget)." >&2; exit 1; }
+    RESUME_POSITION="$(printf '%s' "$LEFT" | node -e 'let r;try{r=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(1)}process.stdout.write(!r.phase?"":(r.position==="completed"?"completed ":"open ")+r.phase)')" || exit $?
+    LEFT_BASIS="$(printf '%s' "$LEFT" | node -e 'let r;try{r=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(1)}process.stdout.write(r.digest?r.revision+" "+r.digest:"")')" || exit $?
+    [ -z "$LEFT_BASIS" ] || set -- "$@" --expect-revision "${LEFT_BASIS%% *}" --expect-digest "${LEFT_BASIS#* }"
+  elif [ $? -gt 1 ]; then
+    # Status 1 is an older install; anything above it, a search that failed.
+    echo "✗ The lifecycle was not resumed: whether the installed state.mjs has continue-resume could not be read. Nothing was written." >&2
+    exit 1
+  fi
   node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" append \
     --workflow-path "$ACTIVE" --host "${AGENTIC_HOST:-claude}" \
     --clear-next-step true --event resumed "$@" || exit $?
+  [ -z "$RESUME_POSITION" ] || printf 'RESUME_POSITION=%s\n' "$RESUME_POSITION"
 else
   echo "✗ The active workflow on this branch is workflow_type=${WF_TYPE}, not start: /${PERSONA}:start does not take a single-verb workflow into its lifecycle." >&2
   echo "  Active workflow: $ACTIVE" >&2

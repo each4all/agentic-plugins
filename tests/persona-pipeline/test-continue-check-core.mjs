@@ -219,6 +219,18 @@ for (const persona of personasFor('scripts/lib/continue-check.mjs')) {
         deepStrictEqual([phase.kind, phase.reason], ['stop', 'transition-unsupported']);
         strictEqual(C.continueStepPlan(go('commit'), { persona }).reason, 'transition-unsupported');
       });
+      it('enters a lifecycle phase in the same turn, from a start boundary only, and never the commit', () => {
+        for (const boundary of ['start-phase', 'plan-approval']) {
+          const a = go('phase:phase-3-plan', {}, { boundary });
+          const plan = C.continueStepPlan(a, { persona });
+          deepStrictEqual([plan.kind, plan.persona, plan.phase, plan.claim.transition], ['phase', persona, 'phase-3-plan', 'phase:phase-3-plan']);
+          strictEqual(C.continueStepLines(plan, { answer: a }).at(-1), "continue: phase:phase-3-plan — the lifecycle's phase-3-plan, entered in this turn");
+          // A phase has no command: an answer naming one is not run.
+          strictEqual(C.continueStepPlan({ ...a, invocation: { command: `${persona}:compose`, args: {} } }, { persona }).reason, 'invocation-unrepresentable');
+        }
+        // ADR-0074 Decision 7, item 3: the commit keeps its confirmation.
+        strictEqual(C.continueStepPlan(go('commit', {}, { boundary: 'start-phase' }), { persona }).kind, 'stop');
+      });
       it('plans the close, the archive and the macro\'s done', () => {
         deepStrictEqual([C.continueStepPlan(go('close'), { persona }).kind, C.continueStepPlan(go('close'), { persona }).command], ['close', `/${persona}:commit`]);
         strictEqual(C.continueStepPlan(go('archive'), { persona }).kind, 'archive');

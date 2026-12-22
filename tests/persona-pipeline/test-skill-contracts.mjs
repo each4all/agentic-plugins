@@ -531,7 +531,11 @@ describe('skill regions: the contracts hold for every enrolled persona', () => {
               ];
               deepStrictEqual(order, [...order].sort((a, b) => a - b), 'in the command\'s order');
               // Contract: the resume predicate — only a start workflow resumes into the lifecycle.
-              ok(intro.includes('`workflow_type` `start` → resume: `state.mjs append'), 'only workflow_type start resumes');
+              ok(intro.includes('`workflow_type` `start` → resume. First,'), 'only workflow_type start resumes');
+              // Contract: ADR-0074 Decision 4, item 3 — what a chain left is ended before the
+              // resume's own write, which compares the workflow as that left it.
+              const resumes = [at('state.mjs continue-resume --workflow-path <found> --repo-root <root> --host codex'), at('--expect-revision <its revision> --expect-digest <its digest>')];
+              ok(resumes[0] < order[3] && order[3] < resumes[1], 'continue-resume, then the append that compares');
               // Contract: the owner-gate clear — said once, and only on the start branch, so a
               // workflow the lifecycle refuses is never written to.
               const clear = at('clear it with the phase the lifecycle continues at');

@@ -459,16 +459,19 @@ export function continueCheckText(answer) {
 //
 // What a runbook does with a persona's answer, as data, so that no runbook
 // dispatches from text: `stop` (show the proposal and end), `dispatch` (run
-// the verb its typed invocation names, with these arguments), `close` (the
+// the verb its typed invocation names, with these arguments), `phase` (enter
+// the lifecycle phase the transition names, in place), `close` (the
 // persona's commit close), `archive` (the persona's checked archive) or
 // `done-parent` (the macro's done for the archived child's subtask). A
 // continue whose invocation cannot be told (no command, or one the display
 // grammar refuses: over 512 characters, a control character) stops before
 // any dispatch: the resume command never stands in for an admitted step.
 
-export const STEP_KINDS = Object.freeze(['stop', 'dispatch', 'close', 'archive', 'done-parent']);
+export const STEP_KINDS = Object.freeze(['stop', 'dispatch', 'phase', 'close', 'archive', 'done-parent']);
 // The planner's own stops, beside the check's reasons.
 export const STEP_STOPS = Object.freeze(['invocation-unrepresentable', 'transition-unsupported']);
+// The boundaries that stand between two phases of a start lifecycle.
+export const PHASE_BOUNDARIES = Object.freeze(['start-phase', 'plan-approval']);
 const ARG_KEYS = Object.freeze(['profile', 'request', 'target', 'decision_size']);
 const HEX64 = /^[0-9a-f]{64}$/;
 const VERB_NAME = /^[a-z][a-z0-9-]{0,62}$/;
@@ -531,6 +534,13 @@ export function continueStepPlan(answer, { persona }) {
     if (!rendersAs(answer.next_command)) return unrepresentable('the answer\'s command is not the one its invocation renders');
     return go('dispatch', { persona, verb: tname, args, command: answer.next_command });
   }
+  // W1b — a lifecycle phase has no command: the start runbook that ran the
+  // boundary enters it in place, its first write comparing the claim's basis
+  // under this very transition. Only a boundary between phases leads to one.
+  if (tkind === 'phase' && PHASE_BOUNDARIES.includes(answer.boundary)) {
+    if (inv !== null) return unrepresentable('a lifecycle phase has no command, and the answer names one');
+    return go('phase', { persona, phase: answer.transition.slice('phase:'.length) });
+  }
   if (tkind === 'close') {
     if (inv === null || inv?.command !== `${persona}:commit` || typeof answer.next_command !== 'string') return unrepresentable(`the close's invocation is not ${persona}:commit`);
     if (!rendersAs(answer.next_command)) return unrepresentable('the answer\'s command is not the one its invocation renders');
@@ -575,6 +585,7 @@ export function continueStepLines(plan, { answer, adviceLines = null }) {
     return [...lines, `stop: ${plan.reason}${gate}${plan.message ? ` — ${plan.message}` : ''}`];
   }
   const lines = answer.session_advice ? sessionAdviceLines(answer.session_advice) : [];
-  const what = plan.kind === 'dispatch' || plan.kind === 'close' || plan.kind === 'done-parent' ? plan.command : `the ${plan.persona}'s checked archive`;
+  const what = plan.kind === 'dispatch' || plan.kind === 'close' || plan.kind === 'done-parent' ? plan.command
+    : plan.kind === 'phase' ? `the lifecycle's ${plan.phase}, entered in this turn` : `the ${plan.persona}'s checked archive`;
   return [...lines, `continue: ${plan.transition} — ${what}`];
 }

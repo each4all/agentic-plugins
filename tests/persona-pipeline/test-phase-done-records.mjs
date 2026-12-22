@@ -1,12 +1,12 @@
 // ADR-0074 Decision 5, item 2 and ADR-0063 D6 (W1b0): `phase_done`, the
-// record that a /<persona>:start phase's last write succeeded, is read a
-// release before any writer emits it. Its shape (the phase id by grammar
+// record that a /<persona>:start phase's last write succeeded, was read a
+// release before its writer (W1b) emitted it. Its shape (the phase id by grammar
 // only, the four forms of its result) and its projection are held in
 // process through the pure module; its place among the digests, its carry
 // by the writers this release has and its projection through the CLI's
-// functions on a real workflow file. No writer emits it here, and
-// continue-check never reads it as a phase's completion
-// (test-continue-check-cli.mjs holds that).
+// functions on a real workflow file. Its writer is test-phase-done-writer.mjs's
+// subject, and the check that reads it as a phase's completion
+// test-continue-check-cli.mjs's.
 
 import { describe, it } from 'node:test';
 import { deepStrictEqual, match, notStrictEqual, ok, strictEqual } from 'node:assert/strict';

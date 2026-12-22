@@ -2911,8 +2911,8 @@ export const MUTATIONS = [
   // where a new record would be created (the default state root once shared
   // creation is on), not where it is.
   { id: 'RE17', file: ENG_RE, tests: [W_RE],
-    from: '    await writeWorkflow(workflowPath, frontmatter, newBody, ownership, { nextStep: nextStepWrite !== null, detail });\n    // ADR-0067 Decision 8 — a gate set again over itself',
-    to: "    const updateDir = join(creationRoot(resolvePath(workflowPath, '../../../../..')).root, stateDirRel(), 'workflows');\n    await ensureDir(updateDir, 0o700);\n    await writeWorkflow(join(updateDir, basename(workflowPath)), frontmatter, newBody, ownership, { nextStep: nextStepWrite !== null, detail });\n    // ADR-0067 Decision 8 — a gate set again over itself",
+    from: '    await writeWorkflow(workflowPath, frontmatter, newBody, ownership, { nextStep: nextStepWrite !== null && !keepsStep, detail, completion });\n    // ADR-0067 Decision 8 — a gate set again over itself',
+    to: "    const updateDir = join(creationRoot(resolvePath(workflowPath, '../../../../..')).root, stateDirRel(), 'workflows');\n    await ensureDir(updateDir, 0o700);\n    await writeWorkflow(join(updateDir, basename(workflowPath)), frontmatter, newBody, ownership, { nextStep: nextStepWrite !== null && !keepsStep, detail, completion });\n    // ADR-0067 Decision 8 — a gate set again over itself",
     why: 'append writes a local record under the creation root', killed_by: /updated in place, never copied/ },
   { id: 'RE18', file: ORCH_RE, tests: [O_RE],
     from: '    await atomicWrite(\n      workflowPath,\n      revisedText(frontmatter, newBody),\n      { lockPath, token },\n    );\n    return {\n      frontmatter, workflowPath, promoted, allTerminal,\n',

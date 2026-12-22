@@ -781,7 +781,15 @@ before→after of every non-trivial change (unit economics, a gate-relevant
 claim, a primary flow, a shared component, a non-trivial diff); and its gate
 impact. The table names rows that depend on one another. A re-critique-only
 pass (Decision 1 item 1) has no batch and no table: it skips this
-confirmation and goes straight to its verification. *Amended 2026-12-06
+confirmation and goes straight to its verification.
+
+In an engineer refine phase that interactive continuation entered (ADR-0074
+Decision 3), this confirmation and Step 1's pass without the owner: the batch
+is begun, its rows and its table are recorded as below, the table is shown,
+and the accept is taken only while the session holds the claim of that phase.
+Rejecting or abandoning a batch stays the owner's, and so does every
+confirmation of a founder's or a designer's batch. *Amended 2026-12-21 (the
+pass under continuation): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-21--decision-6-the-batch-under-interactive-continuation-adr-0074-w1b).* *Amended 2026-12-06
 (K-2): [history](history/0073-bounded-interactive-refine.md#amendment-2026-12-06--the-refine-run-record-and-the-re-critique-only-pass-s2-k-2).*
 
 The owner accepts the batch or rejects rows. Rejecting a row is a rollback:

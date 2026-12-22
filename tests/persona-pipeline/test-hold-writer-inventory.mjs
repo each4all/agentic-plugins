@@ -538,6 +538,9 @@ const READER_SUBCOMMANDS = [
   // W1a — the step a saved answer leads to: writes its plan into the
   // continuation directory, and no workflow.
   'continue-step',
+  // W1b — ends an interrupted step's claim and opens the owner's budget,
+  // through continue-claim's own operations.
+  'continue-resume',
 ];
 
 // What every other script and hook imports from state.mjs: each writer among

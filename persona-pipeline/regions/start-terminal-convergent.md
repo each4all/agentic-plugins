@@ -1,6 +1,9 @@
 This lifecycle closes only once Phase 4 converged
-(`terminal_requires_convergence`). Set `CONVERGED` in the block to `yes` only
-when the Phase 4 re-critique converged; anything else, an unset value
+(`terminal_requires_convergence`), or once the owner accepted the open findings
+at the critique's `critique-cap` gate and the boundary led from there to `end`
+with no refine phase. Set `CONVERGED` in the block to `yes` only in those two
+cases, and in the second list the accepted findings with the saved deliverable
+as its known limits; anything else, an unset value
 included, reads as not converged. Converged, the last write is `finish-verb`.
 Not converged, the last write is an `append` that records the next step
 resolving the flagged item (`refine`, `decide` or `investigate`) and turns off
@@ -65,8 +68,9 @@ ACTIVE="$(node "$CLAUDE_PLUGIN_ROOT/scripts/state.mjs" find-active --repo-root "
 grep -q '[^[:space:]]' "$TEXT_DIR/next-action.txt" 2>/dev/null || { echo "✗ next-action.txt in TEXT_DIR ($TEXT_DIR) is missing or blank; write it with the file tool first. Nothing was written." >&2; exit 1; }
 # FAIL-CLOSED: shell state does not survive between Bash calls, so a
 # CONVERGED set in the Phase 4 block is gone here, and an unset value reads as
-# not converged, never as success. Assign it here, from the Phase 4 result.
-CONVERGED="<yes|no — from the Phase 4 re-critique verdict; unset means no>"
+# not converged, never as success. Assign it here, from the Phase 4 result or
+# the end the owner chose at the critique's gate.
+CONVERGED="<yes|no — from the Phase 4 re-critique verdict, or yes for the owner's acceptance at the critique's gate; unset means no>"
 if [ "${CONVERGED:-no}" = "yes" ]; then
   # ADR-0029 §1 / completion-output contract §2 — next-action.txt holds the
   # COMPACT form (selected_next + one-line why + next_command), which the write

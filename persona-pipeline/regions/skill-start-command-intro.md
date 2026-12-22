@@ -16,10 +16,21 @@ follows the same operational sequence inline, in this order, using the same
    branch), then `state.mjs find-active --repo-root <root>`, then
    `state.mjs autopilot-preflight --workflow-path <found> --host codex`
    before any write: it reports a pending owner gate and writes nothing.
-2. **Active-workflow branching.** `workflow_type` `start` → resume:
+2. **Active-workflow branching.** `workflow_type` `start` → resume. First,
+   outside an autopilot run and when the `state.mjs` usage names it,
+   `state.mjs continue-resume --workflow-path <found> --repo-root <root>
+   --host codex`: it ends what an interrupted continuation left, or exits 2
+   when another session holds the lifecycle's step, and then the start stops
+   there. A step held before the resume wrote anything leaves nothing written;
+   one another session took while the resume ended a gone claim keeps what the
+   resume did (its `ended` and `budget` say it): report those. Its `position` and `phase` say where the
+   lifecycle stood (`../_shared/references/phase-boundary.md` § Take a
+   lifecycle up again). Then
    `state.mjs append --workflow-path <found> --host codex --clear-next-step
-   true --event resumed --require-open true` (the last flag only when the
-   `state.mjs` usage names `--require-open`; an older one resumes without it).
+   true --event resumed --require-open true --expect-revision <its revision>
+   --expect-digest <its digest>` (the last two only after a
+   `continue-resume`; `--require-open` only when the `state.mjs` usage names
+   it; an older one resumes without it).
    It refuses, under its own lock and writing nothing, a start whose
    lifecycle has ended and is not yet archived (C109: Phase 7 recorded its
    commit or closed without one or, without a commit surface, the last write
@@ -150,7 +161,13 @@ matches what execute commits).
 
 **Inside the lifecycle** (both hosts, ADR-0066 PC2b): Phase 0 runs
 `state.mjs autopilot-preflight` once, before any write, and a resumed start
-workflow clears the next step it carried. Each phase writes the texts of its
+workflow clears the next step it carried, unless that step is the owner's (a
+judgment left to them, or what they chose at a gate). Each phase is entered
+once with §
+Enter a phase of `../_shared/references/phase-boundary.md`, ends with its §
+Complete the phase, and is followed by its § The boundary; on Codex, which
+takes no claim, the boundary changes nothing and the lifecycle goes on as its
+text says (ADR-0074 Decision 5, item 2). Each phase writes the texts of its
 own writes (the phase note, the next action, the settle's summary, an
 owner's decision) into a private text directory of its own, made and marked
 with this block (ADR-0059 Decision 9); note the path it prints. Fill
@@ -255,4 +272,7 @@ pauses, and continues at the next phase once the owner's decision clears it
 (`state.mjs awaiting-owner-clear` with that phase as the next step and its
 action as the next action). Both refuse `refine-cap`: only refine's own
 writer, in the release that adds it, records and clears that gate, in the
-lifecycle's refine phase.
+lifecycle's refine phase. The `critique-cap` gate takes a clear of its own: a
+refine or a critique chosen there is refused without the rounds granted, so
+use the command of `../_shared/references/lifecycle-critique.md` § After the
+phase, item 2.
