@@ -169,7 +169,7 @@ operatively accurate?* If no, write a new ADR (Supersede).
 | [0066](0066-persona-pipeline-canonical-source.md) | Persona pipeline — one canonical source, generated into each persona plugin | Accepted |
 | [0067](0067-autopilot-worktree-lanes-and-proposals.md) | Worktree lanes for the autopilot driver, and proposals for worktrees, lanes and consensus | Accepted |
 | [0068](0068-autopilot-lanes-that-keep-going.md) | Autopilot lanes that keep going | Accepted |
-| [0069](0069-review-change-identity.md) | The change a review is bound to | Accepted (slice 1); slice 2 Proposed |
+| [0069](0069-review-change-identity.md) | The change a review is bound to | Accepted; the C184 amendment Proposed |
 | [0070](0070-adr-current-decision-and-history.md) | An ADR states its current decision; its history lives in a companion file | Proposed |
 | [0071](0071-autopilot-step-model-from-settings.md) | Autopilot step model and effort from settings | Proposed |
 | [0072](0072-engineer-gate-rescoping.md) | Re-scoping the engineer path — gates that follow evidence, a critique cap that ends, and a native path for small changes | Accepted |

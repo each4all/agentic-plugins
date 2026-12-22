@@ -4,9 +4,9 @@
 
 - Decisions 1 and 2: Accepted (2026-11-07, the owner explicitly in the main
   session).
-- Decisions 3 and 4: Proposed, with A2b's implementation, in its own change;
-  the owner accepts them on their own. Where Decision 3 narrows Decision 2, the
-  clause is marked Proposed where it stands.
+- Decisions 3 and 4: Accepted (2026-12-23, the owner explicitly in the main
+  session), as A2b implemented them. Their headings keep "(slice 2,
+  Proposed)", since a heading's text is its anchor (ADR-0070 Decision 2).
 - The amendment of 2026-11-30 to Decisions 2 and 3 (C184, a review carried
   across a move of the branch to land on): Proposed; the owner accepts it on
   its own. Each clause it adds is marked Proposed where it stands.
@@ -140,8 +140,8 @@ A review records, with its attempt, the identity of the change it reviewed:
    the landed interval starts from the landing's parent and needs none.
 4. **`result_tree`**: the reviewed result, the tree the review saw, never
    the checkout at settlement; **`source`**, which capture it came from;
-   and **`captured_at`**, the UTC time of that capture. *Proposed (Decision
-   3):* it is recorded and orders nothing; Decision 3 orders reviews by their
+   and **`captured_at`**, the UTC time of that capture. It is recorded
+   and orders nothing; Decision 3 orders reviews by their
    position in the workflow's ledger. *Amended 2026-11-09 (the owner's simplification): [history](history/0069-review-change-identity.md#amendment-2026-11-09--the-owners-simplification-of-the-binding-decisions-3-and-4).*
    The sources:
    - `snapshot`: when the peer launched in a snapshot, the snapshot's
@@ -201,9 +201,8 @@ A review records, with its attempt, the identity of the change it reviewed:
    (measured, P3, through the real capture). The list is recorded, not only
    its digest: the snapshot's trees are referenced by nothing, so `git gc`
    may prune them, and scoped coverage (below) compares entries path by
-   path. A2b may keep a long list beside the workflow with its sha256 in the
-   attempt; the identity is the list. *Proposed (Decision 3, with A2b):* A2b
-   keeps no list beside the workflow, nor each review's list: the record
+   path. The identity is the list. No list is kept beside the workflow, nor
+   each review's list (Decision 3): the record
    keeps, per path, the entry the latest counting review saw, and a record
    past its cap makes the change not comparable. *Amended 2026-11-08: [history](history/0069-review-change-identity.md#amendment-2026-11-08--corrections-from-the-critiques-of-2026-11-07-and-2026-11-08).* *Amended 2026-11-09 (the owner's simplification): [history](history/0069-review-change-identity.md#amendment-2026-11-09--the-owners-simplification-of-the-binding-decisions-3-and-4).*
 6. **`coverage`**: the paths the dispatching verb actually put in the
@@ -358,12 +357,8 @@ for a change when every path touched by the change, or touched by a counting
 review on a path it covers, has, from the counting review whose coverage
 includes it, an entry equal to the change's (a path untouched on both sides
 is equal). Among the counting reviews whose coverage includes a path, the
-latest answers for it: the one with the latest `captured_at`, the time its
-result tree was captured, not when it was registered or settled, since
-reviews finish out of order. Reviews tied on that time answer together, and
-their entries for the path must all equal the change's. *Proposed (Decision
-3):* the latest is the latest by position in the workflow's own ledger, so
-no two tie. *Amended 2026-11-09 (the owner's simplification): [history](history/0069-review-change-identity.md#amendment-2026-11-09--the-owners-simplification-of-the-binding-decisions-3-and-4).* A path the change
+latest answers for it: the latest by position in the workflow's own ledger
+(Decision 3 § The order of reviews), so no two tie. *Amended 2026-11-09 (the owner's simplification): [history](history/0069-review-change-identity.md#amendment-2026-11-09--the-owners-simplification-of-the-binding-decisions-3-and-4).* A path the change
 touches that no counting review covers fails, as does a path whose
 answering review's entry differs: either way the change is not vouched for.
 A `full` review's `covered` holds every path its manifest touches, and a
@@ -379,8 +374,8 @@ pending change deleting it), never when the file was untracked.
 A later counting review of the same workflow answers for such a path in its
 place when two things hold: the later review is `full`, so its subject held
 the whole change at its capture, and the path is not in its `shown` at all.
-It answers for the path as untouched, in its own place (*Proposed, Decision
-3:* its place by ledger position; *Amended 2026-11-09 (the owner's simplification): [history](history/0069-review-change-identity.md#amendment-2026-11-09--the-owners-simplification-of-the-binding-decisions-3-and-4).*): the
+It answers for the path as untouched, in its own place (its
+place by ledger position, Decision 3; *Amended 2026-11-09 (the owner's simplification): [history](history/0069-review-change-identity.md#amendment-2026-11-09--the-owners-simplification-of-the-binding-decisions-3-and-4).*): the
 reviewer was given the whole change and the path was not in it, so its
 content was the base's. A path the later review's subject showed, at any
 content, is answered for only through its `covered` (item 6), so a path it
@@ -390,13 +385,13 @@ review still answers. A review of another workflow, or one that is not
 entry differs from the change's and the change is not vouched for, so the
 clearing never vouches for content no reviewer saw.
 
-*Proposed (Decision 3 § Whose reviews and § After the merge):* the
+As Decision 3 decides (§ Whose reviews and § After the merge), the
 composition reads the committing workflow's reviews alone, an interval
 holding another workflow's commit, or a commit naming none, is not
 comparable, and the landed comparison reads no review, comparing the landed
 manifest with the committed comparison's. The rest of this section, to § The
-same change, states the member rule as it was accepted; the implementation
-applies Decision 3 in its place. *Amended 2026-11-09 (the owner's simplification): [history](history/0069-review-change-identity.md#amendment-2026-11-09--the-owners-simplification-of-the-binding-decisions-3-and-4).*
+same change, states the member rule as it was accepted with this decision;
+Decision 3 applies in its place. *Amended 2026-11-09 (the owner's simplification): [history](history/0069-review-change-identity.md#amendment-2026-11-09--the-owners-simplification-of-the-binding-decisions-3-and-4).*
 
 **The reviews it reads.** The composition reads the reviews of the
 workflows that make up the compared change, its *members*, and of no other
@@ -482,9 +477,8 @@ attempts dropped at the size cap, `truncation`, reviews that predate the
 document, `pre-instrumentation`, results rows pruned unseen, and a document
 it cannot read). How records from before A1a are read is A2b's. The
 manifests Decision 1 adds to each attempt make the size cap easier to
-reach, so A2b keeps a long manifest beside the workflow (item 5) and sizes
-the record so that an ordinary workflow's history stays whole.
-*Proposed (Decision 3, with A2b; amended 2026-11-09):* it keeps no long
+reach, so the record is sized so that an ordinary workflow's history stays
+whole. As Decision 3 decides (amended 2026-11-09), it keeps no long
 manifest beside the workflow, only, per path, the entry the latest counting
 review saw (item 5); a record past its cap makes the change not comparable. Which of the
 reviews read count (their outcome, whether superseded) is Decision 3's.
@@ -494,8 +488,8 @@ reviews read count (their outcome, whether superseded) is Decision 3's.
 - commit metadata: message, author, committer, dates, parents, signatures
   (the identity is unchanged; a message rewritten so that a `Workflow-ID`
   trailer is gone changes which reviews the comparison reads, § The
-  reviews it reads; *Proposed, Decision 3 § Whose reviews:* such a commit
-  makes the change `not-comparable`; *Amended 2026-11-09 (the owner's simplification): [history](history/0069-review-change-identity.md#amendment-2026-11-09--the-owners-simplification-of-the-binding-decisions-3-and-4).*);
+  reviews it reads; such a commit makes the change `not-comparable`,
+  Decision 3 § Whose reviews; *Amended 2026-11-09 (the owner's simplification): [history](history/0069-review-change-identity.md#amendment-2026-11-09--the-owners-simplification-of-the-binding-decisions-3-and-4).*);
 - how the change is committed or landed: one commit or several, amend,
   squash merge, rebase merge, merge commit;
 - the reviewed working-tree capture against the commit that records the
@@ -664,15 +658,15 @@ workflow, active or archived, compares the same commit again and replaces it.
 
 ### Decision 3 — enforcement and the owner's override (slice 2, Proposed)
 
-Status: Proposed.
+Status: Accepted (2026-12-23): [history](history/0069-review-change-identity.md#acceptance-2026-12-23--decisions-3-and-4).
 
 **The default.** A review gate says `same` only where it is certain, and
 `not-comparable` everywhere else: a false halt costs one more critique or an
 owner acceptance; a false pass defeats the gate. Rare arrangements are
 documented limits, not code (the owner's rule of 2026-10-25). Each mechanism
 the owner's simplification removed is in § Alternatives Considered, with its
-cost; where this decision narrows Decision 2's composition, Decision 2 marks
-the clause Proposed and points here. *Amended 2026-11-09 (the owner's simplification, which rewrote this decision): [history](history/0069-review-change-identity.md#amendment-2026-11-09--the-owners-simplification-of-the-binding-decisions-3-and-4).*
+cost; where this decision narrows Decision 2's composition, Decision 2 says so
+at the clause and points here. *Amended 2026-11-09 (the owner's simplification, which rewrote this decision): [history](history/0069-review-change-identity.md#amendment-2026-11-09--the-owners-simplification-of-the-binding-decisions-3-and-4).*
 
 **The comparison has four results**, for a commit and for a landing alike:
 `same`; `different`, with the paths; `not-comparable`, with the reason; and
@@ -881,7 +875,7 @@ check it: an answer that does not match reads `not-comparable`, never `same`.
 
 ### Decision 4 — records written before this release, and a rollback (slice 2, Proposed)
 
-Status: Proposed.
+Status: Accepted (2026-12-23): [history](history/0069-review-change-identity.md#acceptance-2026-12-23--decisions-3-and-4).
 
 **Records stay apart.** What ties a review to a change lives in its own
 frontmatter scalar, `review_bindings`, beside `review_attempts` and not in it.
@@ -989,7 +983,7 @@ version is not read: its workflow's change is `not-comparable`.
   captured again at the end, records no identity, so a peer that edits the
   tree it reviews leaves its review unbound; a change it made and undid
   before ending is not seen.
-- (Slice 2, Proposed) The interval is read through the `Workflow-ID`
+- (Slice 2) The interval is read through the `Workflow-ID`
   trailer (amended 2026-11-09): a commit of another workflow, or of none (made by hand, or
   reworded or squashed locally), makes the change not comparable. So a second
   workflow on a branch an earlier one committed to never binds before the
@@ -1201,3 +1195,4 @@ The records behind this decision, in [the history file](history/0069-review-chan
 - 2026-11-09, implementation note: [Implementation of slices 1 and 2 (A2b)](history/0069-review-change-identity.md#implementation-of-slices-1-and-2-a2b)
 - 2026-11-14, superseded text: [the Status section before the ADR-0070 migration](history/0069-review-change-identity.md#superseded-text-2026-11-14--the-status-section-before-the-adr-0070-migration)
 - 2026-11-30, amendment: [the integration carry (C184)](history/0069-review-change-identity.md#amendment-2026-11-30--the-integration-carry-c184)
+- 2026-12-23, acceptance: [Decisions 3 and 4](history/0069-review-change-identity.md#acceptance-2026-12-23--decisions-3-and-4)
