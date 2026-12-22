@@ -220,7 +220,12 @@
   },
   "lifecycle": {
     "phases": [
-      { "id": "phase-1-discover", "verb": "investigate", "next": [], "gate": "direction-approval" },
+      { "id": "phase-1-discover", "verb": "investigate", "next": ["phase-1-frame"], "gate": "none" },
+      { "id": "phase-1-frame", "verb": "frame", "next": ["phase-1-decide"], "gate": "none" },
+      { "id": "phase-1-decide", "verb": "decide", "next": ["phase-2-compose"], "gate": "direction-approval" },
+      { "id": "phase-2-compose", "verb": "compose", "next": ["phase-3-critique"], "gate": "owner-approval" },
+      { "id": "phase-3-critique", "verb": "critique", "next": ["phase-4-refine"], "gate": "none" },
+      { "id": "phase-4-refine", "verb": "refine", "next": ["end"], "gate": "none" },
       { "id": "phase-8-refine-cap-hold", "verb": "refine", "next": [], "gate": "owner-approval" }
     ],
     "end": "owner-publish"

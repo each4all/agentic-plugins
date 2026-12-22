@@ -97,10 +97,21 @@ follows the same operational sequence inline, in this order, using the same
    branch), then `state.mjs find-active --repo-root <root>`, then
    `state.mjs autopilot-preflight --workflow-path <found> --host codex`
    before any write: it reports a pending owner gate and writes nothing.
-2. **Active-workflow branching.** `workflow_type` `start` → resume:
+2. **Active-workflow branching.** `workflow_type` `start` → resume. First,
+   outside an autopilot run and when the `state.mjs` usage names it,
+   `state.mjs continue-resume --workflow-path <found> --repo-root <root>
+   --host codex`: it ends what an interrupted continuation left, or exits 2
+   when another session holds the lifecycle's step, and then the start stops
+   there. A step held before the resume wrote anything leaves nothing written;
+   one another session took while the resume ended a gone claim keeps what the
+   resume did (its `ended` and `budget` say it): report those. Its `position` and `phase` say where the
+   lifecycle stood (`../_shared/references/phase-boundary.md` § Take a
+   lifecycle up again). Then
    `state.mjs append --workflow-path <found> --host codex --clear-next-step
-   true --event resumed --require-open true` (the last flag only when the
-   `state.mjs` usage names `--require-open`; an older one resumes without it).
+   true --event resumed --require-open true --expect-revision <its revision>
+   --expect-digest <its digest>` (the last two only after a
+   `continue-resume`; `--require-open` only when the `state.mjs` usage names
+   it; an older one resumes without it).
    It refuses, under its own lock and writing nothing, a start whose
    lifecycle has ended and is not yet archived (C109: Phase 7 recorded its
    commit or closed without one or, without a commit surface, the last write
@@ -165,7 +176,13 @@ dirty tree. `.agentic-plugins/state/**` is excluded from the dirty check.
 
 **Inside the lifecycle** (both hosts, ADR-0066 PC2b): Phase 0 runs
 `state.mjs autopilot-preflight` once, before any write, and a resumed start
-workflow clears the next step it carried. Each phase writes the texts of its
+workflow clears the next step it carried, unless that step is the owner's (a
+judgment left to them, or what they chose at a gate). Each phase is entered
+once with §
+Enter a phase of `../_shared/references/phase-boundary.md`, ends with its §
+Complete the phase, and is followed by its § The boundary; on Codex, which
+takes no claim, the boundary changes nothing and the lifecycle goes on as its
+text says (ADR-0074 Decision 5, item 2). Each phase writes the texts of its
 own writes (the phase note, the next action, the settle's summary, an
 owner's decision) into a private text directory of its own, made and marked
 with this block (ADR-0059 Decision 9); note the path it prints. Fill
@@ -329,7 +346,10 @@ pauses, and continues at the next phase once the owner's decision clears it
 (`state.mjs awaiting-owner-clear` with that phase as the next step and its
 action as the next action). Both refuse `refine-cap`: only refine's own
 writer, in the release that adds it, records and clears that gate, in the
-lifecycle's refine phase.
+lifecycle's refine phase. The `critique-cap` gate takes a clear of its own: a
+refine or a critique chosen there is refused without the rounds granted, so
+use the command of `../_shared/references/lifecycle-critique.md` § After the
+phase, item 2.
 <!-- pipeline:end start-command-intro -->
 
 <!-- pipeline:extension start-archetype -->
@@ -404,8 +424,11 @@ quality tradeoff before proceeding.
 
 Execute each sub-phase's verb skill in-place by reading its SKILL.md "When
 invoked by command" mode and applying its presentation + ensemble protocol
-within this runbook context. Rotate the workflow's `verb` field at each
-sub-phase entry.
+within this runbook context. Each sub-phase is a phase of its own, entered when
+the one before it has completed (`../_shared/references/phase-boundary.md` §
+Enter a phase, which rotates the workflow's `verb`): `phase-1-discover`,
+`phase-1-frame`, `phase-1-decide`. The last completes once the direction is
+approved.
 
 - **1a — Investigate** (`--profile=design-brief`): scan heuristic /
   accessibility standards, the design system, competitor UX, and the design
@@ -438,7 +461,7 @@ is a request for context, not evidence of safety.
 
 ### Phase 2 — Compose the design artifact
 
-Execute `../compose/SKILL.md` with the appropriate profile (`spec` default /
+Enter `phase-2-compose`. Execute `../compose/SKILL.md` with the appropriate profile (`spec` default /
 `flow` / `wireframe`) to produce the artifact — user flows, wireframe specs,
 CTA copy, information architecture, component specs — every element
 annotated with its **accessibility + consistency acceptance criteria**, and
@@ -457,7 +480,8 @@ generation and never calls an image generation API; `image` generates only
 through Codex's integrated gpt-image tool. See
 `../_shared/references/orchestration.md` § image L2 composition boundary.
 
-**Do not proceed to Phase 3 until the user approves the spec.** If the spec
+**Do not proceed to Phase 3 until the user approves the spec.**
+The phase completes once the spec is approved. If the spec
 reads as a multi-surface program, surface it: *"This spans multiple
 surfaces. `designer:start` is single-pass. Consider running it per surface,
 or hand the settled parts to the engineer persona."* The user decides —
@@ -465,7 +489,7 @@ abort or proceed single-pass.
 
 ### Phase 3 — Critique the artifact
 
-Execute `../critique/SKILL.md` across the four active lenses (usability /
+Enter `phase-3-critique`. Execute `../critique/SKILL.md` across the four active lenses (usability /
 a11y / conversion / consistency), all four held to the single internalized
 `../critique/references/quality-criteria.md`. Input is the composed spec
 **and**, when the surface already ships, the rendered screen (host-direct
@@ -500,7 +524,7 @@ critique runs as it always has.
 
 ### Phase 4 — Refine to convergence
 
-Execute `../refine/SKILL.md` to address the Phase 3 findings, then re-verify
+Enter `phase-4-refine`. Execute `../refine/SKILL.md` to address the Phase 3 findings, then re-verify
 the design reconciles (acceptance criteria intact; the measurable UX success
 metrics still honored; `[to be validated]` markers intact) and — the
 load-bearing design gate — that the revision did **not** open a new
@@ -523,14 +547,15 @@ convergence.
 **The refine phase is bounded and recorded (ADR-0073).** Run interactively,
 the refine phase is one refine run: two passes, plus one final pass only the
 owner grants, counted on the workflow so that a resume counts nothing twice.
-Once the phase's own write has made the workflow a refine (where this text
-gives no block for it, the reference's § Enter the refine phase), follow
+Once the phase's entry (`phase-boundary.md` § Enter a phase) has made the
+workflow a refine, follow
 `../_shared/references/bounded-refine.md` from its position block, which prints `MODE=lifecycle`.
 It starts or resumes the run (reading the review ledger's carry when the
 critique phase left a ledger), keeps refine Step 1's confirmation of which
 findings to address, and applies each pass's revisions as one batch the owner
 confirms once, after applying and before its refine-verify, in place of the
-confirmation of each change; a re-critique-only pass has no batch. It settles
+confirmation of each change; a re-critique-only pass has no batch.
+It settles
 every pass, the last included, judges each against the budget and the
 recurring-finding gate, sets the `refine-cap` gate when the run cannot
 complete, and records the run's end (§ Finalize in a lifecycle). No pass
@@ -561,7 +586,9 @@ for the post-code quality pass.
 
 <!-- pipeline:begin start-finish-convergent -->
 This lifecycle closes only once Phase 4 converged
-(`terminal_requires_convergence`). Not converged, it leaves the workflow open
+(`terminal_requires_convergence`), or once the owner accepted the open findings
+at the critique's `critique-cap` gate and the boundary led from there to `end`
+(the accepted findings go with the saved deliverable as its known limits). Not converged, it leaves the workflow open
 and prints no footer: the last write is an `append` that records the next step
 resolving the flagged item (`refine`, `decide` or `investigate`) and turns off
 a terminal marker an earlier write left (`--clear-terminal-marker true`), so

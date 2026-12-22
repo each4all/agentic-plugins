@@ -523,5 +523,5 @@ export function routePosition({ route, persona, start }) {
   if (!start) return { verb, phase: null };
   if (route === 'follow-up') return { verb, phase: HOLD_PHASE };
   if (persona === 'engineer') return { verb, phase: route === 'decide' ? 'phase-1-brainstorm-decide' : 'phase-1-brainstorm-investigate' };
-  return { verb, phase: 'phase-1-discover' };
+  return { verb, phase: route === 'decide' ? 'phase-1-decide' : 'phase-1-discover' };
 }
