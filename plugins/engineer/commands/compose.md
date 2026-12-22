@@ -1543,7 +1543,8 @@ whether interactive continuation is on or not). After Phase 2's finalize (its
 `Phase 1: Compose (synthesized)` note is the plan the mark is bound to),
 judge the plan against the approved direction and record it: follow "Record
 the plan's mark" in `core/skills/_shared/references/direction-approval.md`.
-`HIGH` only when no finding the plan took in changes the direction and no
+`HIGH` only when no finding the plan took in changes the direction, no
+CRITICAL its plan-verify raised is still open in the plan, and no
 deliverable is added or dropped; `MEDIUM` when it stays within the
 direction otherwise; no mark (`NONE`) when the owner must decide. With no
 direction approval recorded the block writes nothing. The mark does not lift

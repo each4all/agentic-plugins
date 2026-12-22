@@ -20,9 +20,10 @@ workflow, written whether interactive continuation is on or not:
   adds nor drops a deliverable; `MEDIUM` otherwise within the direction; no
   mark when the owner must decide ("Record the plan's mark" below).
 
-Neither record changes a stop today: the direction approval still stops the
-workflow, and so does the plan approval of Phase 3 and of a standalone plan
-compose. Under interactive continuation (once its check ships) a plan
+With interactive continuation off, and on Codex, neither record changes a stop:
+the owner approves the direction, and the plan of Phase 3 and of a standalone
+plan compose. Under interactive continuation the direction is still the
+owner's to approve, and its recorded answer is what leads on; a plan
 approval passes without another question only when the approval is current,
 the latest `plan-verify` attempt after it reads `passed` or `concerns`, and
 the mark is `HIGH` for the latest plan note against that approval.
@@ -291,7 +292,8 @@ printf '%s\n' "$CONTEXT"
 ```
 
 3. Set `CONFIDENCE` to `HIGH` only when the approval is `current`, no
-   finding the plan took in changes the direction, the plan neither adds nor
+   finding the plan took in changes the direction, no CRITICAL its plan-verify
+   raised is still open in the plan as recorded, the plan neither adds nor
    drops a deliverable, and no owner gate is pending (outside a start
    lifecycle, the proposal you recorded must also be `HIGH`); to `MEDIUM` when the plan stays within the direction but you
    are not sure of it. A plan that changes the direction, or adds or drops a
