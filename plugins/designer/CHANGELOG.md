@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.28.0...plugin-designer-v0.29.0) (2026-12-22)
+
+
+### Features
+
+* **designer:** continue the start lifecycle from phase to phase ([5498332](https://github.com/each4all/agentic-plugins/commit/549833277eedf9659da1abf1f624ef75653d877c))
+
 ## [0.28.0](https://github.com/each4all/agentic-plugins/compare/plugin-designer-v0.27.0...plugin-designer-v0.28.0) (2026-12-20)
 
 

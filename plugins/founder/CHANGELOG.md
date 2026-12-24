@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.0](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.29.0...plugin-founder-v0.30.0) (2026-12-22)
+
+
+### Features
+
+* **founder:** continue the start lifecycle from phase to phase ([365b8b7](https://github.com/each4all/agentic-plugins/commit/365b8b77d16b164c32a79496aa6ba915bb34e71d))
+
 ## [0.29.0](https://github.com/each4all/agentic-plugins/compare/plugin-founder-v0.28.0...plugin-founder-v0.29.0) (2026-12-20)
 
 
